@@ -1,0 +1,15 @@
+-std=c++20
+-Iinclude
+-Isrc/core
+-Isrc/gpu
+-isystemvendor/volk
+-isystemvendor/Vulkan-Headers/include
+-isystemvendor/VulkanMemoryAllocator/include
+-isystemvendor/glfw/include
+-isystemvendor/stb
+-DVLX_DEBUG
+-DVK_USE_PLATFORM_WIN32_KHR
+-DVK_NO_PROTOTYPES
+-DGLFW_INCLUDE_NONE
+-DNOMINMAX
+-DWIN32_LEAN_AND_MEAN

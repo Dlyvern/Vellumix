@@ -1,0 +1,36 @@
+#ifndef VLX_GPU_SWAPCHAIN_HPP
+#define VLX_GPU_SWAPCHAIN_HPP
+
+#include <memory>
+
+#include "device.hpp"
+#include "texture.hpp"
+
+namespace vlx::platform
+{
+    class Window;
+} //namespace vlx::platform
+
+namespace vlx::gpu
+{
+    class Swapchain
+    {
+    public:
+        static std::unique_ptr<Swapchain> create(Device& device, platform::Window& window);
+        ~Swapchain();
+        Swapchain(const Swapchain&) = delete;
+        Swapchain& operator=(const Swapchain&) = delete;
+
+        TextureHandle acquireImage();
+        void present();
+
+        struct Impl;
+
+        Impl& impl();
+    private:
+        explicit Swapchain(std::unique_ptr<Impl> impl);
+        std::unique_ptr<Impl> m_impl;
+    };
+} //namespace vlx::gpu
+
+#endif //VLX_GPU_SWAPCHAIN_HPP

@@ -1,0 +1,32 @@
+#ifndef VLX_GPU_DEVICE_HPP
+#define VLX_GPU_DEVICE_HPP
+
+#include <memory>
+#include <string>
+
+namespace vlx::gpu
+{
+    struct DeviceDesc
+    {
+        std::string applicationName;
+        bool useValidation{false};
+    };
+
+    class Device
+    {
+    public:
+        static std::unique_ptr<Device> create(const DeviceDesc& desc);
+        ~Device();
+        Device(const Device&) = delete;
+        Device& operator=(const Device&) = delete;
+
+        struct Impl;
+        Impl& impl() { return *m_impl; }
+    private:
+        explicit Device(std::unique_ptr<Impl> impl);
+        std::unique_ptr<Impl> m_impl{nullptr};
+    };
+
+} //namespace vlx::gpu
+
+#endif //VLX_GPU_DEVICE_HPP

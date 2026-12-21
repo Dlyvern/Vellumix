@@ -1,0 +1,76 @@
+#ifndef VLX_GPU_VK_RESOURCES_POOL_HPP
+#define VLX_GPU_VK_RESOURCES_POOL_HPP
+
+#include <vector>
+#include <cstdint>
+#include <utility>
+
+namespace vlx::gpu::vk
+{
+    template <typename T, typename HandleT>
+    class Pool
+    {
+    public:
+        HandleT add(T value)
+        {
+            uint32_t index;
+
+            if (!m_free.empty())
+            {
+                index = m_free.back();
+                m_free.pop_back();
+            }
+            else
+            {
+                index = static_cast<uint32_t>(m_slots.size());
+                m_slots.emplace_back();
+            }
+
+            m_slots[index].value = std::move(value);
+            m_slots[index].alive = true;
+
+            return HandleT{index, m_slots[index].generation};
+        }
+
+        T* get(HandleT handle)
+        {
+            if (handle.index >= m_slots.size())
+                return nullptr;
+
+            Slot& slot = m_slots[handle.index];
+
+            return (slot.alive && slot.generation == handle.generation) ? &slot.value : nullptr;
+        }
+
+        void remove(HandleT handle)
+        {
+            if (!get(handle))
+                return;
+
+            m_slots[handle.index].alive = false;
+            m_slots[handle.index].generation++;      // old handles stop matching
+            m_free.push_back(handle.index);
+        }
+
+        template <typename Fn>
+        void forEach(Fn&& fn)
+        {
+            for (Slot& slot : m_slots)
+                if (slot.alive)
+                    fn(slot.value);
+        }
+
+    private:
+        struct Slot
+        {
+            T value{};
+            uint32_t generation{1};
+            bool alive{false};
+        };
+
+        std::vector<Slot> m_slots;
+        std::vector<uint32_t> m_free;
+    };
+} //namespace vlx::gpu::vk
+
+#endif //VLX_GPU_VK_RESOURCES_POOL_HPP
