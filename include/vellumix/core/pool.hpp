@@ -1,11 +1,11 @@
-#ifndef VLX_GPU_VK_RESOURCES_POOL_HPP
-#define VLX_GPU_VK_RESOURCES_POOL_HPP
+#ifndef VLX_CORE_POOL_HPP
+#define VLX_CORE_POOL_HPP
 
 #include <vector>
 #include <cstdint>
 #include <utility>
 
-namespace vlx::gpu::vk
+namespace vlx::core
 {
     template <typename T, typename HandleT>
     class Pool
@@ -42,6 +42,16 @@ namespace vlx::gpu::vk
             return (slot.alive && slot.generation == handle.generation) ? &slot.value : nullptr;
         }
 
+        const T* get(HandleT handle) const
+        {
+            if (handle.index >= m_slots.size())
+                return nullptr;
+
+            const Slot& slot = m_slots[handle.index];
+
+            return (slot.alive && slot.generation == handle.generation) ? &slot.value : nullptr;
+        }
+
         void remove(HandleT handle)
         {
             if (!get(handle))
@@ -71,6 +81,6 @@ namespace vlx::gpu::vk
         std::vector<Slot> m_slots;
         std::vector<uint32_t> m_free;
     };
-} //namespace vlx::gpu::vk
+} //namespace vlx::core
 
-#endif //VLX_GPU_VK_RESOURCES_POOL_HPP
+#endif //VLX_CORE_POOL_HPP

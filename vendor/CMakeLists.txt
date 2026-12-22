@@ -34,3 +34,10 @@ target_link_libraries(VulkanMemoryAllocator INTERFACE Vulkan::Headers)
 # stb
 add_library(stb_image INTERFACE)
 target_include_directories(stb_image INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/stb)
+
+
+# glm
+set(GLM_BUILD_LIBRARY OFF CACHE BOOL "Use glm header-only" FORCE)
+set(GLM_BUILD_TESTS OFF CACHE BOOL "Disable glm tests" FORCE)
+set(GLM_BUILD_INSTALL OFF CACHE BOOL "Disable glm install target" FORCE)
+add_subdirectory(glm)

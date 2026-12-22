@@ -92,11 +92,12 @@ namespace vlx::core
 
     void logMessage(LogLevel level, std::string_view message)
     {
-        std::lock_guard lock(g_mutex);
+      // TODO check if msg is repeated and log it only once
+      std::lock_guard lock(g_mutex);
 
-        if (g_sink)
-            g_sink(level, message);
-        else
-            defaultSink(level, message);
+      if (g_sink)
+        g_sink(level, message);
+      else
+        defaultSink(level, message);
     }
 } //namespace vlx::core

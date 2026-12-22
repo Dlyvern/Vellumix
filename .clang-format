@@ -1,0 +1,21 @@
+BasedOnStyle: LLVM
+IndentWidth: 4
+AccessModifierOffset: -4
+NamespaceIndentation: All
+BreakBeforeBraces: Allman
+PointerAlignment: Left
+ColumnLimit: 0
+SortIncludes: Never
+FixNamespaceComments: false
+IndentCaseLabels: true
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLambdasOnASingleLine: Empty
+AlignAfterOpenBracket: DontAlign
+LambdaBodyIndentation: OuterScope
+SpaceBeforeParens: Custom
+SpaceBeforeParensOptions:
+  AfterControlStatements: false
+SpacesInLineCommentPrefix:
+  Minimum: 0

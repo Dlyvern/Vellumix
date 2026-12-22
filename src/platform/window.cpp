@@ -43,6 +43,7 @@ namespace vlx::platform
         auto impl = std::make_unique<Impl>();
 
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        glfwWindowHint(GLFW_VISIBLE, !desc.hiddenOnCreation);
 
         impl->window = glfwCreateWindow(desc.width, desc.height, desc.title.c_str(), nullptr, nullptr);
 

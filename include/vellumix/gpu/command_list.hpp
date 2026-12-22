@@ -1,9 +1,12 @@
 #ifndef VLX_GPU_COMMAND_LIST_HPP
 #define VLX_GPU_COMMAND_LIST_HPP
 
+#include <cstdint>
 #include <memory>
 
 #include "texture.hpp"
+#include "pipeline.hpp"
+#include "buffer.hpp"
 
 namespace vlx::gpu
 {
@@ -24,9 +27,16 @@ namespace vlx::gpu
         CommandList(const CommandList&) = delete;
         CommandList& operator=(const CommandList&) = delete;
 
-        void beginRendering(TextureHandle target, const ClearColor& clear);
+        // False if rendering did not start, then do not draw or call endRendering
+        [[nodiscard]] bool beginRendering(TextureHandle target, const ClearColor& clear, TextureHandle depth = {});
         void endRendering();
 
+        void bindPipeline(const GraphicsPipelineDesc& desc);
+        void draw(uint32_t vertexCount);
+        void drawIndexed(uint32_t indexCount);
+        void bindVertexBuffer(Buffer& buffer);
+        void bindIndexBuffer(Buffer& buffer);
+        void pushConstants(const void* data, uint32_t size);
 
         Impl& impl();
 

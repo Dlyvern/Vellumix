@@ -2,12 +2,16 @@
 -Iinclude
 -Isrc/core
 -Isrc/gpu
+-Iengine/include
 -isystemvendor/volk
 -isystemvendor/Vulkan-Headers/include
 -isystemvendor/VulkanMemoryAllocator/include
 -isystemvendor/glfw/include
 -isystemvendor/stb
+-isystemvendor/glm
 -DVLX_DEBUG
+-DGLM_FORCE_DEPTH_ZERO_TO_ONE
+-DVLX_SHADER_DIR=""
 -DVK_USE_PLATFORM_WIN32_KHR
 -DVK_NO_PROTOTYPES
 -DGLFW_INCLUDE_NONE

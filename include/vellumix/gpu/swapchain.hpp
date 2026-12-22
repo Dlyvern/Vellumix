@@ -5,6 +5,7 @@
 
 #include "device.hpp"
 #include "texture.hpp"
+#include "vellumix/gpu/format.hpp"
 
 namespace vlx::platform
 {
@@ -23,6 +24,9 @@ namespace vlx::gpu
 
         TextureHandle acquireImage();
         void present();
+
+        Format getImageFormat() const;
+        Extent2D getExtent() const;
 
         struct Impl;
 

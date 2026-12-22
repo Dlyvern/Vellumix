@@ -85,6 +85,10 @@ namespace vlx::gpu
                 auto commandListImpl = std::make_unique<CommandList::Impl>();
                 commandListImpl->commandBuffer = impl->slots[index].commandBuffer;
                 commandListImpl->texturePool = device.impl().texturePool.get();
+                commandListImpl->pipelinePool =
+                    device.impl().pipelinePool.get();
+                commandListImpl->bufferPool = device.impl().bufferPool.get();
+                commandListImpl->bindlessSet = device.impl().bindlessSet.get();
 
                 auto commandList = std::make_unique<CommandList>(std::move(commandListImpl));
 

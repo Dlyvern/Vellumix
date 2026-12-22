@@ -1,5 +1,6 @@
 #include "context.hpp"
 
+#include "surface.hpp"
 #include "vk_errors.hpp"
 
 #include "vellumix/core/log.hpp"
@@ -90,7 +91,7 @@ namespace vlx::gpu::vk
             {
                 const bool graphics = (families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
 
-                const bool present = vkGetPhysicalDeviceWin32PresentationSupportKHR(physicalDevice, index) == VK_TRUE;
+                const bool present = canPresent(physicalDevice, index);
 
                 if (graphics && present)
                     return index;
@@ -147,7 +148,7 @@ namespace vlx::gpu::vk
 
         std::vector<const char*> extensions = {
             VK_KHR_SURFACE_EXTENSION_NAME,
-            VK_KHR_WIN32_SURFACE_EXTENSION_NAME,
+            platformSurfaceExtension(),
         };
 
         std::vector<const char*> layers;

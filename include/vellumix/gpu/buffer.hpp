@@ -1,0 +1,42 @@
+#ifndef VLX_GPU_BUFFER_HPP
+#define VLX_GPU_BUFFER_HPP
+
+#include <cstdint>
+#include <memory>
+
+#include "vellumix/core/handle.hpp"
+
+#include "device.hpp"
+
+namespace vlx::gpu
+{
+    enum class BufferUsage { Vertex, Index };
+
+    using BufferHandle = core::Handle<struct BufferTag>;
+
+    struct BufferDesc
+    {
+        BufferUsage usage{BufferUsage::Vertex};
+        const void* data{nullptr};
+        uint64_t size{0};
+    };
+
+    class Buffer
+    {
+    public:
+        static std::unique_ptr<Buffer> create(Device& device, const BufferDesc& desc);
+        ~Buffer();
+        Buffer(const Buffer&) = delete;
+        Buffer& operator=(const Buffer&) = delete;
+
+        struct Impl;
+        Impl& impl();
+
+    private:
+        explicit Buffer(std::unique_ptr<Impl> impl);
+        std::unique_ptr<Impl> m_impl;
+    };
+
+} //namespace vlx::gpu
+
+#endif //VLX_GPU_BUFFER_HPP

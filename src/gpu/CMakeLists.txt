@@ -6,8 +6,19 @@ add_library(vellumix_gpu STATIC
     vk/texture_pool.cpp
     vk/command_list.cpp
     vk/command_queue.cpp
+    vk/pipeline_pool.cpp
+    vk/buffer_pool.cpp
+    vk/buffer.cpp
+    vk/texture.cpp
+    vk/bindless_set.cpp
 )
 add_library(vellumix::gpu ALIAS vellumix_gpu)
+
+if(WIN32)
+    target_sources(vellumix_gpu PRIVATE vk/surface_win32.cpp)
+else()
+    message(FATAL_ERROR "No surface implementation for this platform yet")
+endif()
 
 target_include_directories(vellumix_gpu
     PUBLIC  ${PROJECT_SOURCE_DIR}/include

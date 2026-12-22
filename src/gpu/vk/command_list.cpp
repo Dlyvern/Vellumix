@@ -1,5 +1,7 @@
 #include "command_list_impl.hpp"
 #include "vellumix/core/log.hpp"
+#include "vk/context.hpp"
+#include "buffer_impl.hpp"
 
 namespace vlx::gpu
 {
@@ -8,41 +10,140 @@ namespace vlx::gpu
         return *m_impl;
     }
 
-    void CommandList::beginRendering(TextureHandle target, const ClearColor& clear)
+    void CommandList::bindVertexBuffer(Buffer& buffer)
+    {
+        auto bufferSlot = m_impl->bufferPool->get(buffer.impl().handle);
+
+        if(!bufferSlot)
+            return;
+
+        VkBuffer vertexBuffers[] = {bufferSlot->buffer};
+        VkDeviceSize offsets[] = {0};
+
+        vkCmdBindVertexBuffers(m_impl->commandBuffer, 0, 1, vertexBuffers, offsets);
+    }
+
+    void CommandList::drawIndexed(uint32_t indexCount)
+    {
+        if(!m_impl->pipelineBound)
+            return;
+
+        vkCmdDrawIndexed(m_impl->commandBuffer, indexCount, 1, 0, 0, 0);
+    }
+
+    void CommandList::bindIndexBuffer(Buffer& buffer)
+    {
+        auto bufferSlot = m_impl->bufferPool->get(buffer.impl().handle);
+
+        if(!bufferSlot)
+            return;
+
+        vkCmdBindIndexBuffer(m_impl->commandBuffer, bufferSlot->buffer, 0, VK_INDEX_TYPE_UINT32);
+    }
+
+    void CommandList::bindPipeline(const GraphicsPipelineDesc& desc)
+    {
+        auto pipeline = m_impl->pipelinePool->getOrCreate(desc);
+        m_impl->pipelineBound = pipeline != nullptr;
+        m_impl->pipelineLayout = pipeline ? pipeline->layout : VK_NULL_HANDLE;
+
+        if(!pipeline)
+            return;
+
+        vkCmdBindPipeline(m_impl->commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline);
+
+        VkDescriptorSet set = m_impl->bindlessSet->getSet();
+
+        vkCmdBindDescriptorSets(m_impl->commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+            pipeline->layout, 0, 1, &set, 0, nullptr);
+    }
+
+    void CommandList::pushConstants(const void* data, uint32_t size)
+    {
+        if(!m_impl->pipelineBound)
+            return;
+
+        if(size > 128)
+        {
+            VLX_ERROR("Push constants too big: {} bytes, max is 128", size);
+            return;
+        }
+
+        vkCmdPushConstants(m_impl->commandBuffer, m_impl->pipelineLayout,
+            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, size, data);
+    }
+
+    void CommandList::draw(uint32_t vertexCount)
+    {
+        if(!m_impl->pipelineBound)
+            return;
+
+        vkCmdDraw(m_impl->commandBuffer, vertexCount, 1, 0, 0);
+    }
+
+    bool CommandList::beginRendering(TextureHandle target, const ClearColor& clear, TextureHandle depth)
     {
         if(!target.valid())
         {
             VLX_ERROR("Not valid rendering target");
-            return;
+            return false;
         }
 
         auto texture = m_impl->texturePool->get(target);
+        auto depthTexture = m_impl->texturePool->get(depth);
+
+        if(!depthTexture && depth.valid())
+        {
+            VLX_ERROR("Depth texture was requested but failed to find");
+            return false;
+        }
 
         if(!texture)
         {
             VLX_ERROR("Failed to find texture to start render");
-            return;
+            return false;
         }
 
-        VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-        barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-        barrier.srcAccessMask = 0;
-        barrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-        barrier.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; 
-        barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image = texture->image;
-        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        //TODO yeah this looks funny
+        std::vector<VkImageMemoryBarrier2> barriers(depthTexture ? 2 : 1);
+
+        barriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        barriers[0].srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        barriers[0].srcAccessMask = 0;
+        barriers[0].dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        barriers[0].dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        barriers[0].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barriers[0].newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        barriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barriers[0].image = texture->image;
+        barriers[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+        if(depthTexture)
+        {
+            barriers[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            barriers[1].srcStageMask = VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            barriers[1].srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            barriers[1].dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            barriers[1].dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            barriers[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            barriers[1].newLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            barriers[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barriers[1].image = depthTexture->image;
+            barriers[1].subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+        }
 
         VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-        dependency.imageMemoryBarrierCount = 1;
-        dependency.pImageMemoryBarriers = &barrier;
+        dependency.imageMemoryBarrierCount = barriers.size();
+        dependency.pImageMemoryBarriers = barriers.data();
 
         vkCmdPipelineBarrier2(m_impl->commandBuffer, &dependency);
         
         texture->layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+        if(depthTexture)
+            depthTexture->layout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
 
         VkRenderingAttachmentInfo colorAttachmentInfo{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         colorAttachmentInfo.imageView = texture->view;
@@ -54,18 +155,51 @@ namespace vlx::gpu
         colorAttachmentInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         colorAttachmentInfo.clearValue.color = {{clear.r, clear.g, clear.b, clear.a}};
 
+        VkRenderingAttachmentInfo depthAttachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+
         VkRenderingInfo renderingInfo{VK_STRUCTURE_TYPE_RENDERING_INFO};
         renderingInfo.renderArea = {
             .offset = {0, 0},
             .extent = texture->extent
         };
+
         renderingInfo.layerCount = 1;
         renderingInfo.colorAttachmentCount = 1;
         renderingInfo.pColorAttachments = &colorAttachmentInfo;
         renderingInfo.pDepthAttachment = nullptr;
         renderingInfo.pStencilAttachment = nullptr;
 
+        //TODO make it better
+        if(depthTexture)
+        {
+            depthAttachment.imageView = depthTexture->view;
+            depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            depthAttachment.clearValue.depthStencil = {1.0f, 0};
+            renderingInfo.pDepthAttachment = &depthAttachment;
+        }
+
         vkCmdBeginRendering(m_impl->commandBuffer, &renderingInfo);
+
+        m_impl->pipelineBound = false;
+
+        VkViewport viewport{};
+        viewport.x = 0.0f;
+        viewport.y = 0.0f;
+        viewport.width = static_cast<float>(texture->extent.width);
+        viewport.height = static_cast<float>(texture->extent.height);
+        viewport.minDepth = 0.0f;
+        viewport.maxDepth = 1.0f;
+
+        VkRect2D scissor{};
+        scissor.extent = texture->extent;
+
+        vkCmdSetViewport(m_impl->commandBuffer, 0, 1, &viewport);
+
+        vkCmdSetScissor(m_impl->commandBuffer, 0, 1, &scissor);
+
+        return true;
     }
 
     void CommandList::endRendering()

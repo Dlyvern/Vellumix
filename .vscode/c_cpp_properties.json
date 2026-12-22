@@ -6,6 +6,7 @@
             "configurationProvider": "ms-vscode.cmake-tools",
             "mergeConfigurations": true,
             "includePath": [
+                "${workspaceFolder}/editor/include",
                 "${workspaceFolder}/include",
                 "${workspaceFolder}/src/core",
                 "${workspaceFolder}/src/gpu",

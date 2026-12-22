@@ -2,16 +2,16 @@
 #include "swapchain_impl.hpp"
 
 #include "device_impl.hpp"
+#include "surface.hpp"
 
+#include "context.hpp"
 #include "vellumix/core/log.hpp"
-#include "vk/vk_errors.hpp"
-#include "vk/context.hpp"
+#include "vk_errors.hpp"
+#include "vk_format.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
-#include <vulkan/vulkan_core.h>
-
 
 namespace vlx::gpu
 {
@@ -299,6 +299,18 @@ namespace vlx::gpu
         return actualExtent;
     }
 
+    Format Swapchain::getImageFormat() const
+    {
+        return vk::fromVkFormat(m_impl->getImageFormat());
+    }
+
+    Extent2D Swapchain::getExtent() const
+    {
+        const auto& extent = m_impl->getExtent();
+
+        return {.width = extent.width, .height = extent.height};
+    }
+
     VkPresentModeKHR Swapchain::Impl::chooseSwapPresentMode(const std::vector<VkPresentModeKHR>&)
     {
         return VK_PRESENT_MODE_FIFO_KHR;
@@ -351,24 +363,23 @@ namespace vlx::gpu
     {
         try 
         {
-            VkWin32SurfaceCreateInfoKHR surfaceCI{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
-            surfaceCI.hwnd = static_cast<HWND>(desc.window->nativeHandle().hwnd);
-            surfaceCI.hinstance = static_cast<HINSTANCE>(desc.window->nativeHandle().hinstance);
-            surfaceCI.flags = 0;
-            surfaceCI.pNext = nullptr;
-
-            if(VkResult result = vkCreateWin32SurfaceKHR(m_swapchainDesc.context->getInstance(), &surfaceCI, nullptr, &m_surface); result != VK_SUCCESS)
-                throw std::runtime_error("Failed to create surface: " + vk::vkResultToString(result));
+            m_surface = vk::createSurface(m_swapchainDesc.context->getInstance(),
+                desc.window->nativeHandle());
 
             createSwapchain();
 
-            VkSemaphoreCreateInfo semaphoreCI{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            VkSemaphoreCreateInfo semaphoreCI{
+                VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
 
             m_imageReady.resize(m_swapchainImageHandles.size());
 
-            for (VkSemaphore& semaphore : m_imageReady)
-                if (VkResult result = vkCreateSemaphore(m_swapchainDesc.context->getDevice(), &semaphoreCI, nullptr, &semaphore); result != VK_SUCCESS)
-                    throw std::runtime_error("Failed to create semaphore: " + vk::vkResultToString(result));
+            for(VkSemaphore& semaphore : m_imageReady)
+                if(VkResult result =
+                        vkCreateSemaphore(m_swapchainDesc.context->getDevice(),
+                            &semaphoreCI, nullptr, &semaphore);
+                    result != VK_SUCCESS)
+                    throw std::runtime_error("Failed to create semaphore: " +
+                                             vk::vkResultToString(result));
         }
         catch (...) 
         {

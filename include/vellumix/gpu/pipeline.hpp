@@ -1,0 +1,37 @@
+#ifndef VLX_GPU_PIPELINE_HPP
+#define VLX_GPU_PIPELINE_HPP
+
+#include "vellumix/core/handle.hpp"
+
+#include "format.hpp"
+#include "vertex.hpp"
+
+#include <cstdint>
+#include <vector>
+
+namespace vlx::gpu
+{
+    using PipelineHandle = core::Handle<struct PipelineTag>;
+
+    enum class CullMode { None, Back };
+
+    struct GraphicsPipelineDesc
+    {
+        std::vector<uint32_t> vertexShader;
+        std::vector<uint32_t> fragmentShader;
+        
+        uint32_t vertexStride{0};
+        std::vector<VertexAttribute> vertexAttributes;
+
+        Format colorFormat{Format::Undefined};
+
+        //Undefined == no depth
+        Format depthFormat{Format::Undefined};
+        CullMode cullMode{CullMode::None};
+
+        bool operator==(const GraphicsPipelineDesc&) const = default;
+    };
+
+} //namespace vlx::gpu
+
+#endif //VLX_GPU_PIPELINE_HPP
