@@ -31,6 +31,11 @@ namespace vlx::gpu::vk
         VkPhysicalDevice getPhysicalDevice() const;
         VkInstance getInstance() const;
         VmaAllocator getAllocator() const;
+        bool hasMemoryBudget() const;
+
+        bool supportsTimestamps() const;
+        float getTimestampPeriod() const;
+        uint64_t getTimestampMask() const;
 
         uint32_t getQueueFamily() const;
         VkQueue getQueue() const;
@@ -56,6 +61,11 @@ namespace vlx::gpu::vk
         VkDevice m_device{VK_NULL_HANDLE};
         VkQueue m_queue{VK_NULL_HANDLE};
         VmaAllocator m_allocator{VK_NULL_HANDLE};
+        bool m_hasMemoryBudget{false};
+
+        bool m_supportsTimestamps{false};
+        float m_timestampPeriod{0.0f};
+        uint64_t m_timestampMask{0};
     };
 } //namespace vlx::gpu::vk
 

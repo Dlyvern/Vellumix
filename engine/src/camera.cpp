@@ -25,6 +25,11 @@ namespace vlx::engine
         return m_up;
     }
 
+    const vlx::math::Vec3& Camera::getRight() const
+    {
+        return m_right;
+    }
+
     vlx::math::Mat4 Camera::getViewMatrix() const
     {
         return vlx::math::lookAt(m_position, m_position + m_forward, m_up);

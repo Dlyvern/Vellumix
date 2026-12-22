@@ -1,25 +1,30 @@
 #include "vellumix/core/log.hpp"
+#include "vellumix/core/profiler.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/swapchain.hpp"
 #include "vellumix/gpu/texture.hpp"
 #include "vellumix/graph/render_graph.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
+#include "vellumix/platform/frame_limiter.hpp"
 #include "vellumix/platform/window.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <vector>
 
-#include "engine/camera.hpp"
 #include "engine/world.hpp"
 #include "engine/components/static_mesh.hpp"
 
 #include "vellumix/math/math.hpp"
 
 #include "stb_image.h"
+
+#include "editor.hpp"
+#include "editor_camera.hpp"
+#include "spirv.hpp"
 
 struct Vertex
 {
@@ -104,27 +109,6 @@ namespace
 
         return texture;
     }
-
-    std::vector<uint32_t> loadSpirv(const std::filesystem::path& path)
-    {
-        std::ifstream file(path, std::ios::binary | std::ios::ate);
-
-        if(!file)
-        {
-            VLX_ERROR("Failed to open shader: {}", path.string());
-            return {};
-        }
-
-        const auto size = static_cast<size_t>(file.tellg());
-
-        std::vector<uint32_t> code(size / sizeof(uint32_t));
-
-        file.seekg(0);
-        file.read(reinterpret_cast<char*>(code.data()),
-            code.size() * sizeof(uint32_t));
-
-        return code;
-    }
 } // namespace
 
 int main(int argc, char** argv)
@@ -139,6 +123,8 @@ int main(int argc, char** argv)
 
     if(!window)
         return 1;
+
+    vlx::core::CpuProfiler profiler;
 
     vlx::gpu::DeviceDesc desc;
     desc.applicationName = "Vellumix Editor";
@@ -187,9 +173,9 @@ int main(int argc, char** argv)
 
     vlx::gpu::GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.vertexShader =
-        loadSpirv(VLX_SHADER_DIR "/static_mesh.vert.spv");
+        vlx::editor::loadSpirv(VLX_SHADER_DIR "/static_mesh.vert.spv");
     pipelineDesc.fragmentShader =
-        loadSpirv(VLX_SHADER_DIR "/static_mesh.frag.spv");
+        vlx::editor::loadSpirv(VLX_SHADER_DIR "/static_mesh.frag.spv");
     pipelineDesc.colorFormat = swapchain->getImageFormat();
     pipelineDesc.cullMode = vlx::gpu::CullMode::Back;
     pipelineDesc.depthFormat = vlx::graph::RenderGraph::k_depthFormat;
@@ -216,7 +202,7 @@ int main(int argc, char** argv)
 
     const auto startTime = std::chrono::steady_clock::now();
 
-    vlx::engine::Camera camera;
+    vlx::editor::EditorCamera editorCamera;
 
     vlx::engine::World world;
     auto& scene = world.createScene("Test");
@@ -241,6 +227,7 @@ int main(int argc, char** argv)
 
         cube.transform().rotation = vlx::math::angleAxis(time, {0.0f, 1.0f, 0.0f});
 
+        auto& camera = editorCamera.getCamera();
         camera.setAspect(aspect);
 
         const vlx::math::Mat4 viewProjection = camera.getProjectionMatrix() * camera.getViewMatrix();
@@ -261,21 +248,80 @@ int main(int argc, char** argv)
 
     renderGraph->addPass(std::move(pass));
 
+    auto editor = vlx::editor::Editor::create(*device, *swapchain, *renderGraph, profiler, *window);
+
+    if(!editor)
+        return 1;
+
+    editor->setScene(&scene);
+
+    auto uiPass = std::make_unique<vlx::graph::RenderGraphPass>();
+    uiPass->name = "Editor UI";
+    uiPass->useDepth = false;
+    uiPass->execute = [&](vlx::gpu::CommandList& commands)
+    {
+        editor->render(commands);
+    };
+
+    renderGraph->addPass(std::move(uiPass));
+
     window->show();
+
+    auto lastFrame = std::chrono::steady_clock::now();
+
+    vlx::platform::FrameLimiter frameLimiter;
 
     while(!window->shouldClose())
     {
-        if (window->isMinimized())
+        uint32_t framebufferWidth{0}, framebufferHeight{0};
+        window->framebufferSize(framebufferWidth, framebufferHeight);
+
+        if (window->isMinimized() || framebufferWidth == 0 || framebufferHeight == 0)
         {
             window->waitEvents(0.5);
             continue;
         }
 
-        if (window->isFocused())
-            window->pollEvents();
-        else
-            window->waitEvents(0.1);
+        profiler.beginFrame();
 
-        renderGraph->execute();
+        {
+            vlx::core::CpuZone zone(profiler, "Events");
+
+            if (window->isFocused())
+                window->pollEvents();
+            else
+                window->waitEvents(0.1);
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        const float dt = std::min(std::chrono::duration<float>(now - lastFrame).count(), 0.1f);
+        lastFrame = now;
+
+        {
+            vlx::core::CpuZone zone(profiler, "Editor");
+            editor->update(dt);
+        }
+
+        {
+            vlx::core::CpuZone zone(profiler, "Camera");
+
+            if(window->getCursorMode() == vlx::platform::CursorMode::Locked || !editor->wantsMouse())
+                editorCamera.update(window->getInput(), *window, dt);
+        }
+
+        {
+            vlx::core::CpuZone zone(profiler, "Render graph");
+            renderGraph->execute(&profiler);
+        }
+
+        {
+            vlx::core::CpuZone zone(profiler, "Frame cap");
+            frameLimiter.setMaxFps(static_cast<float>(editor->getSettings().maxFps));
+            frameLimiter.wait();
+        }
+
+        profiler.endFrame();
     }
+
+    device->waitIdle();
 }

@@ -1,5 +1,6 @@
 add_library(vellumix_core STATIC
     log.cpp
+    profiler.cpp
 )
 add_library(vellumix::core ALIAS vellumix_core)
 

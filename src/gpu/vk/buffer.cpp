@@ -34,6 +34,11 @@ namespace vlx::gpu
         return *m_impl;
     }
 
+    const Buffer::Impl& Buffer::impl() const
+    {
+        return *m_impl;
+    }
+
     Buffer::Buffer(std::unique_ptr<Impl> impl) : m_impl(std::move(impl))
     {
 

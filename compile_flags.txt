@@ -3,12 +3,14 @@
 -Isrc/core
 -Isrc/gpu
 -Iengine/include
+-Ieditor/include
 -isystemvendor/volk
 -isystemvendor/Vulkan-Headers/include
 -isystemvendor/VulkanMemoryAllocator/include
 -isystemvendor/glfw/include
 -isystemvendor/stb
 -isystemvendor/glm
+-isystemvendor/imgui
 -DVLX_DEBUG
 -DGLM_FORCE_DEPTH_ZERO_TO_ONE
 -DVLX_SHADER_DIR=""
@@ -17,3 +19,5 @@
 -DGLFW_INCLUDE_NONE
 -DNOMINMAX
 -DWIN32_LEAN_AND_MEAN
+-DImTextureID_Invalid=((ImTextureID)-1)
+-DIMGUI_DISABLE_OBSOLETE_FUNCTIONS

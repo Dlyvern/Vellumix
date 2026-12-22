@@ -43,6 +43,7 @@ namespace vlx::gpu
 
         TextureHandle getHandle() const;
         uint32_t getIndex() const;
+        bool update(const void* data);
         Texture(const Texture&) = delete;
         Texture& operator=(const Texture&) = delete;
 

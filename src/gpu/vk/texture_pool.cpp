@@ -198,7 +198,38 @@ namespace vlx::gpu::vk
         if(resource->allocation && resource->image)
             vmaDestroyImage(m_context.getAllocator(), resource->image, resource->allocation);
 
-        remove(handle); 
+        remove(handle);
+    }
+
+    bool TexturePool::update(TextureHandle handle, const void* data, uint64_t dataSize)
+    {
+        auto* slot = get(handle);
+
+        if(!slot)
+        {
+            VLX_ERROR("Failed to find texture to update");
+            return false;
+        }
+
+        if(!slot->sampled)
+        {
+            VLX_ERROR("Only sampled textures can be updated");
+            return false;
+        }
+
+        if(!m_uploadPool)
+        {
+            VLX_ERROR("Cannot update texture, upload command pool is missing");
+            return false;
+        }
+
+        TextureInfo info;
+        info.format = slot->format;
+        info.extent = slot->extent;
+        info.data = data;
+        info.dataSize = dataSize;
+
+        return upload(*slot, info);
     }
 
     TexturePool::~TexturePool()
@@ -284,11 +315,11 @@ namespace vlx::gpu::vk
         }
 
         VkImageMemoryBarrier2 toTransfer{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-        toTransfer.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+        toTransfer.srcStageMask = slot.layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         toTransfer.srcAccessMask = 0;
         toTransfer.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
         toTransfer.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        toTransfer.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        toTransfer.oldLayout = slot.layout;
         toTransfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;

@@ -21,6 +21,7 @@ namespace vlx::engine
         [[nodiscard]] const vlx::math::Vec3& getPosition() const;
         [[nodiscard]] const vlx::math::Vec3& getForward() const;
         [[nodiscard]] const vlx::math::Vec3& getUp() const;
+        [[nodiscard]] const vlx::math::Vec3& getRight() const;
         [[nodiscard]] vlx::math::Mat4 getViewMatrix() const;
         [[nodiscard]] float getPitch() const;
         [[nodiscard]] float getYaw() const;

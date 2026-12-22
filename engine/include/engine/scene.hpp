@@ -55,6 +55,7 @@ namespace vlx::engine
         template<typename T, typename Fn> void each(Fn&& fn);
 
         const std::string& getName() const;
+        uint32_t getEntityCount() const;
 
     private:
         // Per-entity access goes through Entity only

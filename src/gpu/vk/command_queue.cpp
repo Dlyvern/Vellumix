@@ -6,28 +6,96 @@
 #include "swapchain_impl.hpp"
 #include "vk_errors.hpp"
 #include "vellumix/core/log.hpp"
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <stdexcept>
+#include <vector>
 
 namespace vlx::gpu
 {
+
     struct FrameSlot
     {
         VkCommandPool pool{VK_NULL_HANDLE};
         VkCommandBuffer commandBuffer{VK_NULL_HANDLE};
         VkFence fence{VK_NULL_HANDLE};
+        BufferHandle frameMemory;
         std::unique_ptr<CommandList> commands;
     };
 
     struct CommandQueue::Impl
     {
         vk::Context* context{nullptr};
+        vk::BufferPool* bufferPool{nullptr};
         std::array<FrameSlot, 2> slots;
         uint32_t current{0};
+        static constexpr uint64_t k_frameMemorySize = 8 * 1024 * 1024;
+
+        static constexpr uint32_t k_maxQueries = 64;
+
+        float fenceWaitMs{0.0f};
+        uint64_t frameMemoryPeak{0};
+        FrameStats lastStats;
+
+        std::vector<uint64_t> queryResults;
+        float gpuFrameMs{0.0f};
+        std::vector<GpuZoneStats> gpuZones;
 
         ~Impl()
         {
             clear();
+        }
+
+        void readTimestamps(CommandList::Impl& commands)
+        {
+            if(!commands.queryPool)
+                return;
+
+            VkDevice device = context->getDevice();
+            const uint32_t count = commands.queryCount;
+            constexpr VkDeviceSize stride = 2 * sizeof(uint64_t);
+
+            VkResult result = vkGetQueryPoolResults(device, commands.queryPool, 0, count, count * stride, queryResults.data(), stride,
+                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+
+            if(result != VK_SUCCESS && result != VK_NOT_READY)
+                VLX_ERROR("Failed to read GPU timestamps: {}", vk::vkResultToString(result));
+            else
+            {
+                const uint64_t mask = context->getTimestampMask();
+                const double period = context->getTimestampPeriod();
+
+                auto available = [&](uint32_t query)
+                {
+                    return queryResults[query * 2 + 1] != 0;
+                };
+
+                auto elapsedMs = [&](uint32_t begin, uint32_t end)
+                {
+                    const uint64_t ticks = (queryResults[end * 2] - queryResults[begin * 2]) & mask;
+                    return static_cast<float>(static_cast<double>(ticks) * period / 1'000'000.0);
+                };
+
+                if(available(CommandList::Impl::k_frameBeginQuery) && available(CommandList::Impl::k_frameEndQuery))
+                {
+                    gpuFrameMs = elapsedMs(CommandList::Impl::k_frameBeginQuery, CommandList::Impl::k_frameEndQuery);
+
+                    gpuZones.resize(commands.zoneCount);
+
+                    for(uint32_t i = 0; i < commands.zoneCount; ++i)
+                    {
+                        const CommandList::Impl::ZoneRecord& zone = commands.zones[i];
+                        GpuZoneStats& stats = gpuZones[i];
+
+                        stats.name = zone.name;
+                        stats.depth = zone.depth;
+                        stats.ms = available(zone.beginQuery) && available(zone.endQuery) ? elapsedMs(zone.beginQuery, zone.endQuery) : 0.0f;
+                    }
+                }
+            }
+
+            vkResetQueryPool(device, commands.queryPool, 0, commands.queryCapacity);
         }
 
         void clear()
@@ -44,7 +112,12 @@ namespace vlx::gpu
 
                 if(slots[index].fence)
                     vkDestroyFence(context->getDevice(), slots[index].fence, nullptr);
-                    
+
+                if(slots[index].frameMemory.valid())
+                    bufferPool->destroy(slots[index].frameMemory);
+
+                if(slots[index].commands && slots[index].commands->impl().queryPool)
+                    vkDestroyQueryPool(context->getDevice(), slots[index].commands->impl().queryPool, nullptr);
             }
         }
     };
@@ -53,6 +126,7 @@ namespace vlx::gpu
     {
         auto impl = std::make_unique<Impl>();
         impl->context = device.impl().context.get();
+        impl->bufferPool = device.impl().bufferPool.get();
 
         try 
         {
@@ -82,6 +156,11 @@ namespace vlx::gpu
                     result != VK_SUCCESS)
                     throw std::runtime_error("Failed to create fence: " + vk::vkResultToString(result));
 
+                impl->slots[index].frameMemory = impl->bufferPool->createMapped(Impl::k_frameMemorySize);
+
+                if(!impl->slots[index].frameMemory.valid())
+                    throw std::runtime_error("Failed to create frame memory");
+
                 auto commandListImpl = std::make_unique<CommandList::Impl>();
                 commandListImpl->commandBuffer = impl->slots[index].commandBuffer;
                 commandListImpl->texturePool = device.impl().texturePool.get();
@@ -89,6 +168,31 @@ namespace vlx::gpu
                     device.impl().pipelinePool.get();
                 commandListImpl->bufferPool = device.impl().bufferPool.get();
                 commandListImpl->bindlessSet = device.impl().bindlessSet.get();
+
+                const vk::BufferSlot* frameMemorySlot = impl->bufferPool->get(impl->slots[index].frameMemory);
+                commandListImpl->frameMemory = impl->slots[index].frameMemory;
+                commandListImpl->frameMemoryData = static_cast<std::byte*>(frameMemorySlot->mapped);
+                commandListImpl->frameMemoryCapacity = frameMemorySlot->size;
+
+                if(impl->context->supportsTimestamps())
+                {
+                    VkQueryPoolCreateInfo queryPoolCI{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                    queryPoolCI.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                    queryPoolCI.queryCount = Impl::k_maxQueries;
+
+                    if(VkResult result = vkCreateQueryPool(impl->context->getDevice(), &queryPoolCI, nullptr, &commandListImpl->queryPool);
+                        result != VK_SUCCESS)
+                    {
+                        VLX_WARN("Failed to create timestamp query pool, GPU timings are disabled: {}", vk::vkResultToString(result));
+                        commandListImpl->queryPool = VK_NULL_HANDLE;
+                    }
+                    else
+                    {
+                        vkResetQueryPool(impl->context->getDevice(), commandListImpl->queryPool, 0, Impl::k_maxQueries);
+                        commandListImpl->queryCapacity = Impl::k_maxQueries;
+                        impl->queryResults.resize(Impl::k_maxQueries * 2);
+                    }
+                }
 
                 auto commandList = std::make_unique<CommandList>(std::move(commandListImpl));
 
@@ -118,11 +222,25 @@ namespace vlx::gpu
     {
         m_impl->current = (m_impl->current + 1) % m_impl->slots.size();
 
+        const auto waitStart = std::chrono::steady_clock::now();
+
         if(VkResult result = vkWaitForFences(m_impl->context->getDevice(), 1, &m_impl->slots[m_impl->current].fence,
         VK_TRUE, UINT64_MAX); result != VK_SUCCESS)
         {
             VLX_ERROR("Failed to wait on fences: {}", vk::vkResultToString(result));
         }
+
+        m_impl->fenceWaitMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - waitStart).count();
+
+        CommandList::Impl& commands = m_impl->slots[m_impl->current].commands->impl();
+        commands.frameMemoryOffset = 0;
+        commands.drawCalls = 0;
+        commands.pipelineBinds = 0;
+
+        m_impl->readTimestamps(commands);
+        commands.queryCount = CommandList::Impl::k_firstZoneQuery;
+        commands.zoneCount = 0;
+        commands.zoneStack.clear();
 
         if(VkResult result = vkResetCommandPool(m_impl->context->getDevice(), m_impl->slots[m_impl->current].pool, 0); result != VK_SUCCESS)
         {
@@ -138,10 +256,13 @@ namespace vlx::gpu
            VLX_ERROR("Failed to begin command buffer: {}", vk::vkResultToString(result));
         }
 
+        if(commands.queryPool)
+            vkCmdWriteTimestamp2(commands.commandBuffer, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, commands.queryPool, CommandList::Impl::k_frameBeginQuery);
+
         return *m_impl->slots[m_impl->current].commands;
     }
 
-    void CommandQueue::submit(CommandList& commands, Swapchain* presentTo)
+    bool CommandQueue::submit(CommandList& commands, Swapchain* presentTo)
     {
         if(presentTo)
         {
@@ -150,7 +271,7 @@ namespace vlx::gpu
             if(!slot)
             {
                 VLX_ERROR("Failed to get current swapchain image");
-                return;
+                return false;
             }
 
             VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
@@ -174,15 +295,26 @@ namespace vlx::gpu
             slot->layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
         }
 
+        CommandList::Impl& recording = commands.impl();
+
+        if(recording.queryPool)
+        {
+            if(!recording.zoneStack.empty())
+            {
+                VLX_WARN("{} GPU zone(s) were not ended before submit", recording.zoneStack.size());
+
+                while(!recording.zoneStack.empty())
+                    commands.endGpuZone();
+            }
+
+            vkCmdWriteTimestamp2(recording.commandBuffer, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, recording.queryPool, CommandList::Impl::k_frameEndQuery);
+        }
+
         if(VkResult result = vkEndCommandBuffer(m_impl->slots[m_impl->current].commandBuffer);
             result != VK_SUCCESS)
         {
             VLX_ERROR("Failed to end command buffer: {}", vk::vkResultToString(result));
-        }
-
-        if(VkResult result = vkResetFences(m_impl->context->getDevice(), 1, &m_impl->slots[m_impl->current].fence); result != VK_SUCCESS)
-        {
-            VLX_ERROR("Failed to reset fences: {}", vk::vkResultToString(result));
+            return false;
         }
 
         VkCommandBufferSubmitInfo commandBufferSI{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
@@ -210,11 +342,52 @@ namespace vlx::gpu
             submitInfo.pSignalSemaphoreInfos = &signal;
         }
 
-        if(VkResult result = vkQueueSubmit2(m_impl->context->getQueue(), 1, &submitInfo, m_impl->slots[m_impl->current].fence);
+        VkFence& fence = m_impl->slots[m_impl->current].fence;
+        VkDevice device = m_impl->context->getDevice();
+
+        if(VkResult result = vkResetFences(device, 1, &fence); result != VK_SUCCESS)
+        {
+            VLX_ERROR("Failed to reset fences: {}", vk::vkResultToString(result));
+            return false;
+        }
+
+        if(VkResult result = vkQueueSubmit2(m_impl->context->getQueue(), 1, &submitInfo, fence);
             result != VK_SUCCESS)
         {
             VLX_ERROR("Failed to submit: {}", vk::vkResultToString(result));
+
+            vkDestroyFence(device, fence, nullptr);
+            fence = VK_NULL_HANDLE;
+
+            VkFenceCreateInfo fenceCI{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            fenceCI.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+
+            if(VkResult fenceResult = vkCreateFence(device, &fenceCI, nullptr, &fence); fenceResult != VK_SUCCESS)
+                VLX_ERROR("Failed to recreate fence: {}", vk::vkResultToString(fenceResult));
+
+            return false;
         }
 
+        const CommandList::Impl& recorded = commands.impl();
+        m_impl->frameMemoryPeak = std::max(m_impl->frameMemoryPeak, recorded.frameMemoryOffset);
+
+        FrameStats& stats = m_impl->lastStats;
+        stats.drawCalls = recorded.drawCalls;
+        stats.pipelineBinds = recorded.pipelineBinds;
+        stats.frameMemoryUsed = recorded.frameMemoryOffset;
+        stats.frameMemoryPeak = m_impl->frameMemoryPeak;
+        stats.frameMemoryCapacity = recorded.frameMemoryCapacity;
+        stats.fenceWaitMs = m_impl->fenceWaitMs;
+
+        stats.gpuTimingAvailable = recorded.queryPool != VK_NULL_HANDLE;
+        stats.gpuFrameMs = m_impl->gpuFrameMs;
+        stats.gpuZones = m_impl->gpuZones;
+
+        return true;
+    }
+
+    const FrameStats& CommandQueue::getLastFrameStats() const
+    {
+        return m_impl->lastStats;
     }
 } //namespace vlx::gpu

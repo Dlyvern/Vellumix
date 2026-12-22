@@ -41,3 +41,21 @@ set(GLM_BUILD_LIBRARY OFF CACHE BOOL "Use glm header-only" FORCE)
 set(GLM_BUILD_TESTS OFF CACHE BOOL "Disable glm tests" FORCE)
 set(GLM_BUILD_INSTALL OFF CACHE BOOL "Disable glm install target" FORCE)
 add_subdirectory(glm)
+
+# imgui
+add_library(imgui STATIC
+    ${CMAKE_CURRENT_LIST_DIR}/imgui/imgui.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/imgui/imgui_demo.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/imgui/imgui_draw.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/imgui/imgui_tables.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/imgui/imgui_widgets.cpp
+)
+
+target_include_directories(imgui PUBLIC
+    ${CMAKE_CURRENT_LIST_DIR}/imgui
+)
+
+target_compile_definitions(imgui PUBLIC
+    "ImTextureID_Invalid=((ImTextureID)-1)"
+    IMGUI_DISABLE_OBSOLETE_FUNCTIONS
+)

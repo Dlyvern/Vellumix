@@ -40,4 +40,9 @@ namespace vlx::engine
     {
         return m_name;
     }
+
+    uint32_t Scene::getEntityCount() const
+    {
+        return m_entities.getCount();
+    }
 } //namespace vlx::engine

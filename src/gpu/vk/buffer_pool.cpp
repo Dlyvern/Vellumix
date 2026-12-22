@@ -1,6 +1,7 @@
 #include "buffer_pool.hpp"
 
 #include "vellumix/core/log.hpp"
+#include "vk/context.hpp"
 #include "vk_usage.hpp"
 #include "vk_errors.hpp"
 
@@ -20,6 +21,46 @@ namespace vlx::gpu::vk
             if (slot.buffer && slot.allocation)
                 vmaDestroyBuffer(m_context.getAllocator(), slot.buffer, slot.allocation);
         });
+    }
+
+    BufferHandle BufferPool::createMapped(uint64_t size)
+    {
+        if(size <= 0)
+        {
+            VLX_ERROR("Buffer size is 0, rejecting it");
+            return {};
+        }
+
+        BufferSlot bufferSlot{};
+
+        VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bufferInfo.size = size;
+        bufferInfo.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+
+        VmaAllocationCreateInfo allocInfo{};
+        allocInfo.usage = VMA_MEMORY_USAGE_AUTO;
+        allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+
+        VmaAllocationInfo allocationInfo{};
+
+        if(VkResult result = vmaCreateBuffer(m_context.getAllocator(), &bufferInfo, &allocInfo, &bufferSlot.buffer, &bufferSlot.allocation, &allocationInfo); result != VK_SUCCESS)
+        {
+            VLX_ERROR("Failed to create buffer: {}", vkResultToString(result));
+            return {};
+        }
+
+        if(!allocationInfo.pMappedData)
+        {
+            VLX_ERROR("Mapped buffer has no mapped pointer");
+            vmaDestroyBuffer(m_context.getAllocator(), bufferSlot.buffer, bufferSlot.allocation);
+            return {};
+        }
+
+        bufferSlot.mapped = allocationInfo.pMappedData;
+
+        bufferSlot.size = size;
+
+        return add(bufferSlot);
     }
 
     BufferHandle BufferPool::create(const BufferDesc& desc)
@@ -59,7 +100,6 @@ namespace vlx::gpu::vk
 
                 return {};
             }
-
         }
 
         return add(bufferSlot);
@@ -74,9 +114,9 @@ namespace vlx::gpu::vk
 
         vkDeviceWaitIdle(m_context.getDevice());
 
-        if (slot->buffer && slot->allocation)
+        if(slot->buffer && slot->allocation)
             vmaDestroyBuffer(m_context.getAllocator(), slot->buffer, slot->allocation);
-    
+
         remove(handle);
     }
 } //namespace vlx::gpu::vk

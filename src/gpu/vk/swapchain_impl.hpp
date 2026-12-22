@@ -15,7 +15,7 @@
 
 namespace vlx::gpu
 {
-    struct SwapchainDesc
+    struct SwapchainDependencies
     {
         vk::Context* context{nullptr};
         platform::Window* window{nullptr};
@@ -25,7 +25,7 @@ namespace vlx::gpu
     struct Swapchain::Impl
     {
     public:
-        explicit Impl(const SwapchainDesc& desc);
+        Impl(const SwapchainDependencies& desc, PresentMode presentMode);
         ~Impl();
         Impl(const Impl&) = delete;
         Impl& operator=(const Impl&) = delete;
@@ -43,6 +43,10 @@ namespace vlx::gpu
         void present();
 
         void recreateSwapchain();
+
+        void setPresentMode(PresentMode mode);
+        PresentMode getPresentMode() const;
+        bool isPresentModeSupported(PresentMode mode) const;
 
     private:
         struct SwapChainSupportDetails
@@ -70,11 +74,16 @@ namespace vlx::gpu
         VkSwapchainKHR m_swapchain{VK_NULL_HANDLE};
         VkSurfaceKHR m_surface{VK_NULL_HANDLE};
 
-        SwapchainDesc m_swapchainDesc;
+        SwapchainDependencies m_dependencies;
 
         std::vector<VkSemaphore> m_imageReady;
         std::vector<VkSemaphore> m_renderDone;
         VkSemaphore m_currentImageReady{VK_NULL_HANDLE};
+
+        PresentMode m_requestedPresentMode{PresentMode::Fifo};
+        PresentMode m_activePresentMode{PresentMode::Fifo};
+        std::vector<VkPresentModeKHR> m_supportedPresentModes;
+        bool m_presentModeDirty{false};
     };
 } //namespace vlx::gpu
 

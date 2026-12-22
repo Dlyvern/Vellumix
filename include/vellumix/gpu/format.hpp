@@ -8,7 +8,8 @@ namespace vlx::gpu
         Undefined,
         BGRA8Srgb,
         D32Sfloat,
-        RGBA8Srgb
+        RGBA8Srgb,
+        RGBA8Unorm
     };
 } //namespace vlx::gpu  
 

@@ -39,7 +39,9 @@ namespace vlx::gpu::vk
             features.v12.runtimeDescriptorArray = VK_TRUE;
             features.v12.descriptorBindingPartiallyBound = VK_TRUE;
             features.v12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+            features.v12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
             features.v12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+            features.v12.hostQueryReset = VK_TRUE;
 
             features.v13.dynamicRendering = VK_TRUE;
             features.v13.synchronization2 = VK_TRUE;
@@ -56,7 +58,9 @@ namespace vlx::gpu::vk
             if (!supported.v12.runtimeDescriptorArray) return "runtimeDescriptorArray";
             if (!supported.v12.descriptorBindingPartiallyBound) return "descriptorBindingPartiallyBound";
             if (!supported.v12.descriptorBindingSampledImageUpdateAfterBind) return "descriptorBindingSampledImageUpdateAfterBind";
+            if (!supported.v12.descriptorBindingUpdateUnusedWhilePending) return "descriptorBindingUpdateUnusedWhilePending";
             if (!supported.v12.shaderSampledImageArrayNonUniformIndexing) return "shaderSampledImageArrayNonUniformIndexing";
+            if (!supported.v12.hostQueryReset) return "hostQueryReset";
 
             if (!supported.v13.dynamicRendering) return "dynamicRendering";
             if (!supported.v13.synchronization2) return "synchronization2";
@@ -256,9 +260,14 @@ namespace vlx::gpu::vk
         queueCI.queueCount = 1;
         queueCI.pQueuePriorities = &queuePriority;
 
-        const char* const extensions[] = {
+        std::vector<const char*> extensions = {
             VK_KHR_SWAPCHAIN_EXTENSION_NAME,
         };
+
+        m_hasMemoryBudget = hasDeviceExtension(m_physicalDevice, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+
+        if(m_hasMemoryBudget)
+            extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 
         BaselineFeatures features;
         enableBaselineFeatures(features);
@@ -267,8 +276,8 @@ namespace vlx::gpu::vk
         deviceCI.pNext = &features.core;
         deviceCI.queueCreateInfoCount = 1;
         deviceCI.pQueueCreateInfos = &queueCI;
-        deviceCI.enabledExtensionCount = static_cast<uint32_t>(std::size(extensions));
-        deviceCI.ppEnabledExtensionNames = extensions;
+        deviceCI.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+        deviceCI.ppEnabledExtensionNames = extensions.data();
 
         if (VkResult result = vkCreateDevice(m_physicalDevice, &deviceCI, nullptr, &m_device); result != VK_SUCCESS)
             throw std::runtime_error("Failed to create Vulkan device: " + vkResultToString(result));
@@ -276,12 +285,33 @@ namespace vlx::gpu::vk
         volkLoadDevice(m_device);
 
         vkGetDeviceQueue(m_device, m_queueFamily, 0, &m_queue);
+
+        uint32_t familyCount{0};
+        vkGetPhysicalDeviceQueueFamilyProperties(m_physicalDevice, &familyCount, nullptr);
+
+        std::vector<VkQueueFamilyProperties> families(familyCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(m_physicalDevice, &familyCount, families.data());
+
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(m_physicalDevice, &properties);
+
+        const uint32_t validBits = families[m_queueFamily].timestampValidBits;
+
+        m_timestampPeriod = properties.limits.timestampPeriod;
+        m_timestampMask = validBits >= 64 ? ~0ull : (1ull << validBits) - 1;
+        m_supportsTimestamps = validBits > 0 && m_timestampPeriod > 0.0f;
+
+        if(!m_supportsTimestamps)
+            VLX_WARN("GPU timestamps are not supported on this queue, GPU timings are disabled");
     }
 
     void Context::createAllocator()
     {
         VmaAllocatorCreateInfo allocatorCI{};
         allocatorCI.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+
+        if(m_hasMemoryBudget)
+            allocatorCI.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
         allocatorCI.instance = m_instance;
         allocatorCI.physicalDevice = m_physicalDevice;
         allocatorCI.device = m_device;
@@ -427,6 +457,26 @@ namespace vlx::gpu::vk
     VmaAllocator Context::getAllocator() const
     {
         return m_allocator;
+    }
+
+    bool Context::hasMemoryBudget() const
+    {
+        return m_hasMemoryBudget;
+    }
+
+    bool Context::supportsTimestamps() const
+    {
+        return m_supportsTimestamps;
+    }
+
+    float Context::getTimestampPeriod() const
+    {
+        return m_timestampPeriod;
+    }
+
+    uint64_t Context::getTimestampMask() const
+    {
+        return m_timestampMask;
     }
 
     uint32_t Context::getQueueFamily() const

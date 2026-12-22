@@ -13,7 +13,19 @@ namespace vlx::gpu
 {
     using PipelineHandle = core::Handle<struct PipelineTag>;
 
-    enum class CullMode { None, Back };
+    enum class CullMode
+    {
+        None,
+        Back
+    };
+
+    enum class BlendMode
+    {
+        Opaque,
+        Alpha,
+        Premultiplied,
+        Additive
+    };
 
     struct GraphicsPipelineDesc
     {
@@ -28,6 +40,10 @@ namespace vlx::gpu
         //Undefined == no depth
         Format depthFormat{Format::Undefined};
         CullMode cullMode{CullMode::None};
+
+        BlendMode blendMode{BlendMode::Opaque};
+        bool depthTest{true};
+        bool depthWrite{true};
 
         bool operator==(const GraphicsPipelineDesc&) const = default;
     };

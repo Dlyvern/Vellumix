@@ -27,6 +27,7 @@ namespace vlx::gpu::vk
         ~PipelinePool();
 
         using Pool::get;
+        using Pool::getCount;
 
         PipelineSlot* getOrCreate(const GraphicsPipelineDesc& desc);
 

@@ -1,7 +1,10 @@
+#include "vellumix/gpu/command_list.hpp"
 #include "command_list_impl.hpp"
 #include "vellumix/core/log.hpp"
 #include "vk/context.hpp"
 #include "buffer_impl.hpp"
+
+#include <algorithm>
 
 namespace vlx::gpu
 {
@@ -10,7 +13,75 @@ namespace vlx::gpu
         return *m_impl;
     }
 
-    void CommandList::bindVertexBuffer(Buffer& buffer)
+    FrameMemory CommandList::allocateFrameMemory(uint64_t size, uint64_t alignment)
+    {
+        if(size == 0 || !m_impl->frameMemoryData)
+            return {};
+
+        alignment = std::max<uint64_t>(alignment, 1);
+
+        const uint64_t aligned = (m_impl->frameMemoryOffset + alignment - 1) / alignment * alignment;
+
+        if(aligned > m_impl->frameMemoryCapacity || size > m_impl->frameMemoryCapacity - aligned)
+        {
+            VLX_ERROR("Frame memory is full: asked {} bytes, {} of {} used", size, m_impl->frameMemoryOffset, m_impl->frameMemoryCapacity);
+            return {};
+        }
+
+        m_impl->frameMemoryOffset = aligned + size;
+
+        FrameMemory memory;
+        memory.data = m_impl->frameMemoryData + aligned;
+        memory.size = size;
+        memory.buffer = m_impl->frameMemory;
+        memory.offset = aligned;
+
+        return memory;
+    }
+
+    void CommandList::bindVertexBuffer(const FrameMemory& memory)
+    {
+        auto bufferSlot = memory.valid() ? m_impl->bufferPool->get(memory.buffer) : nullptr;
+
+        if(!bufferSlot)
+        {
+            VLX_ERROR("Binding invalid frame memory as vertex buffer");
+            return;
+        }
+
+        VkDeviceSize offset = memory.offset;
+
+        vkCmdBindVertexBuffers(m_impl->commandBuffer, 0, 1, &bufferSlot->buffer, &offset);
+    }
+
+    void CommandList::bindIndexBuffer(const FrameMemory& memory, IndexType type)
+    {
+        auto bufferSlot = memory.valid() ? m_impl->bufferPool->get(memory.buffer) : nullptr;
+
+        if(!bufferSlot)
+        {
+            VLX_ERROR("Binding invalid frame memory as index buffer");
+            return;
+        }
+
+        VkIndexType indexType = type == IndexType::Uint16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+
+        vkCmdBindIndexBuffer(m_impl->commandBuffer, bufferSlot->buffer, memory.offset, indexType);
+    }
+
+    void CommandList::setScissor(const Rect2D& rect)
+    {
+        VkRect2D scissor{};
+        scissor.offset.x = std::max(rect.x, 0);
+        scissor.offset.y = std::max(rect.y, 0);
+        scissor.extent.width = rect.x < 0 ? rect.width - std::min(rect.width, static_cast<uint32_t>(-rect.x)) : rect.width;
+        scissor.extent.height = rect.y < 0 ? rect.height - std::min(rect.height, static_cast<uint32_t>(-rect.y)) : rect.height;
+
+        vkCmdSetScissor(m_impl->commandBuffer, 0, 1,
+            &scissor);
+    }
+
+    void CommandList::bindVertexBuffer(const Buffer& buffer)
     {
         auto bufferSlot = m_impl->bufferPool->get(buffer.impl().handle);
 
@@ -23,22 +94,25 @@ namespace vlx::gpu
         vkCmdBindVertexBuffers(m_impl->commandBuffer, 0, 1, vertexBuffers, offsets);
     }
 
-    void CommandList::drawIndexed(uint32_t indexCount)
+    void CommandList::drawIndexed(uint32_t indexCount, uint32_t firstIndex, int32_t vertexOffset)
     {
         if(!m_impl->pipelineBound)
             return;
 
-        vkCmdDrawIndexed(m_impl->commandBuffer, indexCount, 1, 0, 0, 0);
+        vkCmdDrawIndexed(m_impl->commandBuffer, indexCount, 1, firstIndex, vertexOffset, 0);
+        ++m_impl->drawCalls;
     }
 
-    void CommandList::bindIndexBuffer(Buffer& buffer)
+    void CommandList::bindIndexBuffer(const Buffer& buffer, IndexType indexType)
     {
         auto bufferSlot = m_impl->bufferPool->get(buffer.impl().handle);
 
         if(!bufferSlot)
             return;
 
-        vkCmdBindIndexBuffer(m_impl->commandBuffer, bufferSlot->buffer, 0, VK_INDEX_TYPE_UINT32);
+        VkIndexType index = indexType == IndexType::Uint16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+
+        vkCmdBindIndexBuffer(m_impl->commandBuffer, bufferSlot->buffer, 0, index);
     }
 
     void CommandList::bindPipeline(const GraphicsPipelineDesc& desc)
@@ -51,6 +125,7 @@ namespace vlx::gpu
             return;
 
         vkCmdBindPipeline(m_impl->commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline);
+        ++m_impl->pipelineBinds;
 
         VkDescriptorSet set = m_impl->bindlessSet->getSet();
 
@@ -79,9 +154,10 @@ namespace vlx::gpu
             return;
 
         vkCmdDraw(m_impl->commandBuffer, vertexCount, 1, 0, 0);
+        ++m_impl->drawCalls;
     }
 
-    bool CommandList::beginRendering(TextureHandle target, const ClearColor& clear, TextureHandle depth)
+    bool CommandList::beginRendering(TextureHandle target, const std::optional<ClearColor>& clear, TextureHandle depth)
     {
         if(!target.valid())
         {
@@ -109,10 +185,12 @@ namespace vlx::gpu
 
         barriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
         barriers[0].srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-        barriers[0].srcAccessMask = 0;
+        barriers[0].srcAccessMask = clear ? 0 : VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
         barriers[0].dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-        barriers[0].dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-        barriers[0].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barriers[0].dstAccessMask = clear
+                                        ? VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                                        : VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        barriers[0].oldLayout = clear ? VK_IMAGE_LAYOUT_UNDEFINED : texture->layout;
         barriers[0].newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         barriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -151,9 +229,11 @@ namespace vlx::gpu
         colorAttachmentInfo.resolveMode = VK_RESOLVE_MODE_NONE;
         colorAttachmentInfo.resolveImageView = VK_NULL_HANDLE;
         colorAttachmentInfo.resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        colorAttachmentInfo.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        colorAttachmentInfo.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         colorAttachmentInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        colorAttachmentInfo.clearValue.color = {{clear.r, clear.g, clear.b, clear.a}};
+
+        if(clear)
+            colorAttachmentInfo.clearValue.color = {{clear->r, clear->g, clear->b, clear->a}};
 
         VkRenderingAttachmentInfo depthAttachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
 
@@ -205,6 +285,71 @@ namespace vlx::gpu
     void CommandList::endRendering()
     {
         vkCmdEndRendering(m_impl->commandBuffer);
+    }
+
+    void CommandList::beginGpuZone(std::string_view name)
+    {
+        Impl& impl = *m_impl;
+
+        if(!impl.queryPool)
+            return;
+
+        if(impl.queryCount + 2 > impl.queryCapacity)
+        {
+            if(!impl.zoneOverflowReported)
+            {
+                VLX_WARN("Too many GPU zones in one frame (max {}), extra zones are skipped", (impl.queryCapacity - Impl::k_firstZoneQuery) / 2);
+                impl.zoneOverflowReported = true;
+            }
+
+            impl.zoneStack.push_back(Impl::k_skippedZone);
+            return;
+        }
+
+        if(impl.zoneCount == impl.zones.size())
+            impl.zones.emplace_back();
+
+        Impl::ZoneRecord& zone = impl.zones[impl.zoneCount];
+        zone.name.assign(name);
+        zone.depth = static_cast<uint32_t>(impl.zoneStack.size());
+        zone.beginQuery = impl.queryCount++;
+        zone.endQuery = impl.queryCount++;
+
+        vkCmdWriteTimestamp2(impl.commandBuffer, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, impl.queryPool, zone.beginQuery);
+
+        impl.zoneStack.push_back(impl.zoneCount++);
+    }
+
+    void CommandList::endGpuZone()
+    {
+        Impl& impl = *m_impl;
+
+        if(!impl.queryPool)
+            return;
+
+        if(impl.zoneStack.empty())
+        {
+            VLX_ERROR("endGpuZone without beginGpuZone");
+            return;
+        }
+
+        const uint32_t index = impl.zoneStack.back();
+        impl.zoneStack.pop_back();
+
+        if(index == Impl::k_skippedZone)
+            return;
+
+        vkCmdWriteTimestamp2(impl.commandBuffer, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, impl.queryPool, impl.zones[index].endQuery);
+    }
+
+    GpuZone::GpuZone(CommandList& commands, std::string_view name) : m_commands(commands)
+    {
+        m_commands.beginGpuZone(name);
+    }
+
+    GpuZone::~GpuZone()
+    {
+        m_commands.endGpuZone();
     }
 
     CommandList::~CommandList() = default;

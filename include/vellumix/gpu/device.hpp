@@ -1,6 +1,8 @@
 #ifndef VLX_GPU_DEVICE_HPP
 #define VLX_GPU_DEVICE_HPP
 
+#include "stats.hpp"
+
 #include <memory>
 #include <string>
 
@@ -19,6 +21,10 @@ namespace vlx::gpu
         ~Device();
         Device(const Device&) = delete;
         Device& operator=(const Device&) = delete;
+
+        void waitIdle();
+
+        MemoryStats getMemoryStats() const;
 
         struct Impl;
         Impl& impl() { return *m_impl; }

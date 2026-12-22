@@ -15,6 +15,8 @@ namespace vlx::gpu
 {
     struct Device::Impl
     {
+        ~Impl();
+
         std::unique_ptr<vk::Context> context{nullptr};
         std::unique_ptr<vk::BindlessSet> bindlessSet{nullptr};
         std::unique_ptr<vk::TexturePool> texturePool{nullptr};

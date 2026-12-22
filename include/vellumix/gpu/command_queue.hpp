@@ -4,6 +4,7 @@
 #include "command_list.hpp"
 #include "device.hpp"
 #include "swapchain.hpp"
+#include "stats.hpp"
 #include <memory>
 
 namespace vlx::gpu
@@ -19,7 +20,9 @@ namespace vlx::gpu
         CommandList& begin();
 
         //Nullptr for offscreen
-        void submit(CommandList& commands, Swapchain* presentTo = nullptr);
+        [[nodiscard]] bool submit(CommandList& commands, Swapchain* presentTo = nullptr);
+
+        const FrameStats& getLastFrameStats() const;
 
     private:
         struct Impl;

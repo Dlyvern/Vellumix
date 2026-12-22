@@ -39,12 +39,15 @@ namespace vlx::gpu::vk
         ~TexturePool();
 
         using Pool::get;
+        using Pool::getCount;
 
         TextureHandle create(const TextureInfo& info);
 
         TextureHandle adopt(VkImage image, const TextureInfo& info);
 
         void destroy(TextureHandle handle);
+
+        bool update(TextureHandle handle, const void* data, uint64_t dataSize);
 
         bool createDefaultTexture();
         TextureHandle getDefaultTexture() const;

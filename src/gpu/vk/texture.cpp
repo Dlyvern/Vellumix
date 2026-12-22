@@ -74,4 +74,22 @@ namespace vlx::gpu
         return m_impl->handle.index;
     }
 
+    bool Texture::update(const void* data)
+    {
+        if(!data)
+        {
+            VLX_ERROR("Texture update without data");
+            return false;
+        }
+
+        const auto* slot = m_impl->pool->get(m_impl->handle);
+
+        if(!slot)
+            return false;
+
+        const uint64_t dataSize = uint64_t(slot->extent.width) * slot->extent.height * 4;
+
+        return m_impl->pool->update(m_impl->handle, data, dataSize);
+    }
+
 } //namespace vlx::gpu

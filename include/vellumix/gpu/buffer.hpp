@@ -31,6 +31,7 @@ namespace vlx::gpu
 
         struct Impl;
         Impl& impl();
+        const Impl& impl() const;
 
     private:
         explicit Buffer(std::unique_ptr<Impl> impl);

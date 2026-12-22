@@ -9,7 +9,8 @@ namespace vlx::gpu
     {
         Float2,
         Float3,
-        Float4
+        Float4,
+        UByte4Norm
     };
 
     struct VertexAttribute

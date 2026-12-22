@@ -9,6 +9,11 @@
 
 #include "volk.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
 namespace vlx::gpu
 {
     struct CommandList::Impl
@@ -20,6 +25,36 @@ namespace vlx::gpu
         vk::BufferPool* bufferPool{nullptr};
         vk::BindlessSet* bindlessSet{nullptr};
         bool pipelineBound{false};
+
+        BufferHandle frameMemory;
+        std::byte* frameMemoryData{nullptr};
+        uint64_t frameMemoryCapacity{0};
+        uint64_t frameMemoryOffset{0};
+
+        uint32_t drawCalls{0};
+        uint32_t pipelineBinds{0};
+
+        struct ZoneRecord
+        {
+            std::string name;
+            uint32_t depth{0};
+            uint32_t beginQuery{0};
+            uint32_t endQuery{0};
+        };
+
+        static constexpr uint32_t k_frameBeginQuery = 0;
+        static constexpr uint32_t k_frameEndQuery = 1;
+        static constexpr uint32_t k_firstZoneQuery = 2;
+        static constexpr uint32_t k_skippedZone = ~0u;
+
+        VkQueryPool queryPool{VK_NULL_HANDLE};
+        uint32_t queryCapacity{0};
+        uint32_t queryCount{k_firstZoneQuery};
+        bool zoneOverflowReported{false};
+
+        std::vector<ZoneRecord> zones;
+        uint32_t zoneCount{0};
+        std::vector<uint32_t> zoneStack;
     };
 
 } //namespace vlx::gpu

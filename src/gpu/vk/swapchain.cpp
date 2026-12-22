@@ -15,16 +15,43 @@
 
 namespace vlx::gpu
 {
-    std::unique_ptr<Swapchain> Swapchain::create(Device& device, platform::Window& window)
+    namespace
     {
-        SwapchainDesc desc;
+        VkPresentModeKHR toVkPresentMode(PresentMode mode)
+        {
+            switch(mode)
+            {
+                case PresentMode::Fifo: return VK_PRESENT_MODE_FIFO_KHR;
+                case PresentMode::Mailbox: return VK_PRESENT_MODE_MAILBOX_KHR;
+                case PresentMode::Immediate: return VK_PRESENT_MODE_IMMEDIATE_KHR;
+            }
+
+            return VK_PRESENT_MODE_FIFO_KHR;
+        }
+
+        const char* presentModeName(PresentMode mode)
+        {
+            switch(mode)
+            {
+                case PresentMode::Fifo: return "Fifo";
+                case PresentMode::Mailbox: return "Mailbox";
+                case PresentMode::Immediate: return "Immediate";
+            }
+
+            return "Unknown";
+        }
+    }
+
+    std::unique_ptr<Swapchain> Swapchain::create(Device& device, platform::Window& window, const SwapchainDesc& swapchainDesc)
+    {
+        SwapchainDependencies desc;
         desc.context = device.impl().context.get();
         desc.texturePool = device.impl().texturePool.get();
         desc.window = &window;
 
         try
         {
-            auto impl = std::make_unique<Impl>(desc);
+            auto impl = std::make_unique<Impl>(desc, swapchainDesc.presentMode);
 
             return std::unique_ptr<Swapchain>(new Swapchain(std::move(impl)));
         }
@@ -49,6 +76,43 @@ namespace vlx::gpu
         return m_impl->present();
     }
 
+    void Swapchain::setPresentMode(PresentMode mode)
+    {
+        m_impl->setPresentMode(mode);
+    }
+
+    PresentMode Swapchain::getPresentMode() const
+    {
+        return m_impl->getPresentMode();
+    }
+
+    bool Swapchain::isPresentModeSupported(PresentMode mode) const
+    {
+        return m_impl->isPresentModeSupported(mode);
+    }
+
+    void Swapchain::Impl::setPresentMode(PresentMode mode)
+    {
+        if(mode == m_requestedPresentMode)
+            return;
+
+        m_requestedPresentMode = mode;
+        m_presentModeDirty = true;
+    }
+
+    PresentMode Swapchain::Impl::getPresentMode() const
+    {
+        return m_activePresentMode;
+    }
+
+    bool Swapchain::Impl::isPresentModeSupported(PresentMode mode) const
+    {
+        if(mode == PresentMode::Fifo)
+            return true;
+
+        return std::find(m_supportedPresentModes.begin(), m_supportedPresentModes.end(), toVkPresentMode(mode)) != m_supportedPresentModes.end();
+    }
+
     void Swapchain::Impl::present()
     {
         VkSemaphore renderDone = m_renderDone[m_imageIndex];
@@ -60,7 +124,7 @@ namespace vlx::gpu
         presentInfo.pSwapchains = &m_swapchain;
         presentInfo.pImageIndices = &m_imageIndex;
 
-        VkResult result = vkQueuePresentKHR(m_swapchainDesc.context->getQueue(), &presentInfo);
+        VkResult result = vkQueuePresentKHR(m_dependencies.context->getQueue(), &presentInfo);
 
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
         {
@@ -96,7 +160,7 @@ namespace vlx::gpu
 
     void Swapchain::Impl::recreateSwapchain()
     {
-        vkDeviceWaitIdle(m_swapchainDesc.context->getDevice());
+        vkDeviceWaitIdle(m_dependencies.context->getDevice());
         cleanup();
 
         try
@@ -114,10 +178,16 @@ namespace vlx::gpu
     {
         uint32_t width{0}, height{0};
 
-        m_swapchainDesc.window->framebufferSize(width, height);
+        m_dependencies.window->framebufferSize(width, height);
 
         if(width == 0 || height == 0)
             return {};
+
+        if(m_presentModeDirty)
+        {
+            m_presentModeDirty = false;
+            recreateSwapchain();
+        }
 
         if (!m_swapchain)
         {
@@ -127,7 +197,7 @@ namespace vlx::gpu
 
         VkSemaphore semaphore = m_imageReady[m_frameCounter % m_imageReady.size()];
 
-        VkResult result = vkAcquireNextImageKHR(m_swapchainDesc.context->getDevice(),
+        VkResult result = vkAcquireNextImageKHR(m_dependencies.context->getDevice(),
         m_swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &m_imageIndex);
 
         if (result == VK_ERROR_OUT_OF_DATE_KHR)
@@ -175,42 +245,42 @@ namespace vlx::gpu
 
     Swapchain::Impl::~Impl()
     {
-        vkDeviceWaitIdle(m_swapchainDesc.context->getDevice());
+        vkDeviceWaitIdle(m_dependencies.context->getDevice());
 
         cleanup();
 
         if(m_surface)
-            vkDestroySurfaceKHR(m_swapchainDesc.context->getInstance(), m_surface, nullptr);
+            vkDestroySurfaceKHR(m_dependencies.context->getInstance(), m_surface, nullptr);
 
         for(const auto& semaphore : m_imageReady)
             if(semaphore)
-                vkDestroySemaphore(m_swapchainDesc.context->getDevice(), semaphore, nullptr);
+                vkDestroySemaphore(m_dependencies.context->getDevice(), semaphore, nullptr);
 
         for(const auto& semaphore : m_renderDone)
             if(semaphore)
-                vkDestroySemaphore(m_swapchainDesc.context->getDevice(), semaphore, nullptr);
+                vkDestroySemaphore(m_dependencies.context->getDevice(), semaphore, nullptr);
     }
 
     void Swapchain::Impl::cleanup()
     {
         for (const auto& handle : m_swapchainImageHandles)
-            m_swapchainDesc.texturePool->destroy(handle);
+            m_dependencies.texturePool->destroy(handle);
 
         m_swapchainImageHandles.clear();
 
         if (m_swapchain)
         {
-            vkDestroySwapchainKHR(m_swapchainDesc.context->getDevice(), m_swapchain, nullptr);
+            vkDestroySwapchainKHR(m_dependencies.context->getDevice(), m_swapchain, nullptr);
             m_swapchain = VK_NULL_HANDLE;
         }
     }
 
     void Swapchain::Impl::createSwapchain()
     {
-        SwapChainSupportDetails swapChainSupport = querySwapChainSupport(m_swapchainDesc.context->getPhysicalDevice(), m_surface);
+        SwapChainSupportDetails swapChainSupport = querySwapChainSupport(m_dependencies.context->getPhysicalDevice(), m_surface);
         VkSurfaceFormatKHR surfaceFormat = chooseSwapSurfaceFormat(swapChainSupport.formats);
         VkPresentModeKHR presentMode = chooseSwapPresentMode(swapChainSupport.presentModes);
-        VkExtent2D extent = chooseSwapExtent(swapChainSupport.capabilities, m_swapchainDesc.window);
+        VkExtent2D extent = chooseSwapExtent(swapChainSupport.capabilities, m_dependencies.window);
 
         uint32_t imageCount = swapChainSupport.capabilities.minImageCount + 1;
 
@@ -234,16 +304,16 @@ namespace vlx::gpu
         swapchainCI.clipped = VK_TRUE;
         swapchainCI.oldSwapchain = m_swapchain;
 
-        if(VkResult result = vkCreateSwapchainKHR(m_swapchainDesc.context->getDevice(), &swapchainCI, nullptr, &m_swapchain); result != VK_SUCCESS)
+        if(VkResult result = vkCreateSwapchainKHR(m_dependencies.context->getDevice(), &swapchainCI, nullptr, &m_swapchain); result != VK_SUCCESS)
             throw std::runtime_error("Failed to create swapchain: " + vk::vkResultToString(result));
 
         uint32_t swapchainCount;
-        if(VkResult result = vkGetSwapchainImagesKHR(m_swapchainDesc.context->getDevice(), m_swapchain, &swapchainCount, nullptr); result != VK_SUCCESS)
+        if(VkResult result = vkGetSwapchainImagesKHR(m_dependencies.context->getDevice(), m_swapchain, &swapchainCount, nullptr); result != VK_SUCCESS)
             throw std::runtime_error("Failed to get swapchain images: " + vk::vkResultToString(result));
 
         std::vector<VkImage> images(swapchainCount);
 
-        if(VkResult result = vkGetSwapchainImagesKHR(m_swapchainDesc.context->getDevice(), m_swapchain, &swapchainCount, images.data()); result != VK_SUCCESS)
+        if(VkResult result = vkGetSwapchainImagesKHR(m_dependencies.context->getDevice(), m_swapchain, &swapchainCount, images.data()); result != VK_SUCCESS)
             throw std::runtime_error("Failed to get swapchain images: " + vk::vkResultToString(result));
 
         m_imageFormat = surfaceFormat.format;
@@ -260,7 +330,7 @@ namespace vlx::gpu
             textureInfo.format = m_imageFormat;
             textureInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 
-            auto handle = m_swapchainDesc.texturePool->adopt(image, textureInfo);
+            auto handle = m_dependencies.texturePool->adopt(image, textureInfo);
 
             if(!handle.valid())
                 throw std::runtime_error("Failed to get swapchain image view");
@@ -274,7 +344,7 @@ namespace vlx::gpu
         {
             VkSemaphore semaphore{VK_NULL_HANDLE};
 
-            if (VkResult result = vkCreateSemaphore(m_swapchainDesc.context->getDevice(), &semaphoreCI, nullptr, &semaphore); result != VK_SUCCESS)
+            if (VkResult result = vkCreateSemaphore(m_dependencies.context->getDevice(), &semaphoreCI, nullptr, &semaphore); result != VK_SUCCESS)
                 throw std::runtime_error("Failed to create semaphore: " + vk::vkResultToString(result));
 
             m_renderDone.push_back(semaphore);
@@ -311,8 +381,21 @@ namespace vlx::gpu
         return {.width = extent.width, .height = extent.height};
     }
 
-    VkPresentModeKHR Swapchain::Impl::chooseSwapPresentMode(const std::vector<VkPresentModeKHR>&)
+    VkPresentModeKHR Swapchain::Impl::chooseSwapPresentMode(const std::vector<VkPresentModeKHR>& availablePresentModes)
     {
+        m_supportedPresentModes = availablePresentModes;
+
+        if(isPresentModeSupported(m_requestedPresentMode))
+        {
+            m_activePresentMode = m_requestedPresentMode;
+            return toVkPresentMode(m_activePresentMode);
+        }
+
+        VLX_WARN("Present mode {} is not supported, using Fifo", presentModeName(m_requestedPresentMode));
+
+        m_requestedPresentMode = PresentMode::Fifo;
+        m_activePresentMode = PresentMode::Fifo;
+
         return VK_PRESENT_MODE_FIFO_KHR;
     }
 
@@ -359,11 +442,12 @@ namespace vlx::gpu
         return details;
     }
 
-    Swapchain::Impl::Impl(const SwapchainDesc& desc) : m_swapchainDesc(desc)
+    Swapchain::Impl::Impl(const SwapchainDependencies& desc, PresentMode presentMode) :
+    m_dependencies(desc), m_requestedPresentMode(presentMode)
     {
         try 
         {
-            m_surface = vk::createSurface(m_swapchainDesc.context->getInstance(),
+            m_surface = vk::createSurface(m_dependencies.context->getInstance(),
                 desc.window->nativeHandle());
 
             createSwapchain();
@@ -375,7 +459,7 @@ namespace vlx::gpu
 
             for(VkSemaphore& semaphore : m_imageReady)
                 if(VkResult result =
-                        vkCreateSemaphore(m_swapchainDesc.context->getDevice(),
+                        vkCreateSemaphore(m_dependencies.context->getDevice(),
                             &semaphoreCI, nullptr, &semaphore);
                     result != VK_SUCCESS)
                     throw std::runtime_error("Failed to create semaphore: " +
@@ -386,15 +470,15 @@ namespace vlx::gpu
             cleanup();
 
             if(m_surface)
-                vkDestroySurfaceKHR(m_swapchainDesc.context->getInstance(), m_surface, nullptr);
+                vkDestroySurfaceKHR(m_dependencies.context->getInstance(), m_surface, nullptr);
 
             for(const auto& semaphore : m_imageReady)
                 if(semaphore)
-                    vkDestroySemaphore(m_swapchainDesc.context->getDevice(), semaphore, nullptr);
+                    vkDestroySemaphore(m_dependencies.context->getDevice(), semaphore, nullptr);
 
             for(const auto& semaphore : m_renderDone)
                 if(semaphore)
-                    vkDestroySemaphore(m_swapchainDesc.context->getDevice(), semaphore, nullptr);
+                    vkDestroySemaphore(m_dependencies.context->getDevice(), semaphore, nullptr);
 
             throw;
         }

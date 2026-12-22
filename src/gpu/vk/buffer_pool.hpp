@@ -16,6 +16,7 @@ namespace vlx::gpu::vk
         VkBuffer buffer{VK_NULL_HANDLE};
         VmaAllocation allocation{VK_NULL_HANDLE};
         uint64_t size{0};
+        void* mapped{nullptr};
     };
 
     class BufferPool : private core::Pool<BufferSlot, BufferHandle>
@@ -25,8 +26,11 @@ namespace vlx::gpu::vk
         ~BufferPool();
 
         using Pool::get;
+        using Pool::getCount;
 
         BufferHandle create(const BufferDesc& desc);
+        BufferHandle createMapped(uint64_t size);
+
         void destroy(BufferHandle handle);
 
     private:

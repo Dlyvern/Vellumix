@@ -70,6 +70,11 @@ namespace vlx::core
                     fn(slot.value);
         }
 
+        uint32_t getCount() const
+        {
+            return static_cast<uint32_t>(m_slots.size() - m_free.size());
+        }
+
     private:
         struct Slot
         {
