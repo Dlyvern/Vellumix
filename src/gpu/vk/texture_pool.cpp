@@ -3,7 +3,12 @@
 #include "vellumix/core/log.hpp"
 #include "vk/context.hpp"
 #include "vk_errors.hpp"
+#include "vk_format.hpp"
 #include <vulkan/vulkan_core.h>
+
+#include <algorithm>
+#include <bit>
+#include <vector>
 
 namespace vlx::gpu::vk
 {
@@ -69,6 +74,14 @@ namespace vlx::gpu::vk
             return {};
         }
 
+        const uint32_t maxMipLevels = std::bit_width(std::max(info.extent.width, info.extent.height));
+
+        if(info.mipLevels == 0 || info.mipLevels > maxMipLevels)
+        {
+            VLX_ERROR("Invalid mip level count {} for {}x{} texture", info.mipLevels, info.extent.width, info.extent.height);
+            return {};
+        }
+
         if(info.data && info.dataSize == 0)
         {
             VLX_ERROR("Texture has data but dataSize is 0");
@@ -84,13 +97,14 @@ namespace vlx::gpu::vk
         TextureSlot textureSlot{};
         textureSlot.extent = info.extent;
         textureSlot.format = info.format;
+        textureSlot.mipLevels = info.mipLevels;
 
         VkImageCreateInfo imageCI{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         imageCI.extent = {info.extent.width, info.extent.height, 1};
         imageCI.usage = info.usage;
         imageCI.format = info.format;
         imageCI.imageType = VK_IMAGE_TYPE_2D;
-        imageCI.mipLevels = 1;
+        imageCI.mipLevels = info.mipLevels;
         imageCI.arrayLayers = 1;
         imageCI.tiling = VK_IMAGE_TILING_OPTIMAL;
         imageCI.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -114,7 +128,7 @@ namespace vlx::gpu::vk
         imageViewCI.image = textureSlot.image;
         imageViewCI.viewType = VK_IMAGE_VIEW_TYPE_2D;
         imageViewCI.format = textureSlot.format;
-        imageViewCI.subresourceRange = {aspect, 0, 1, 0, 1};
+        imageViewCI.subresourceRange = {aspect, 0, info.mipLevels, 0, 1};
 
         if (VkResult result = vkCreateImageView(m_context.getDevice(), &imageViewCI, nullptr, &textureSlot.view); result != VK_SUCCESS)
         {
@@ -226,6 +240,7 @@ namespace vlx::gpu::vk
         TextureInfo info;
         info.format = slot->format;
         info.extent = slot->extent;
+        info.mipLevels = slot->mipLevels;
         info.data = data;
         info.dataSize = dataSize;
 
@@ -324,22 +339,32 @@ namespace vlx::gpu::vk
         toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         toTransfer.image = slot.image;
-        toTransfer.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        toTransfer.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, info.mipLevels, 0, 1};
 
         VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         dependency.imageMemoryBarrierCount = 1;
         dependency.pImageMemoryBarriers = &toTransfer;
         vkCmdPipelineBarrier2(commands, &dependency);
 
-        VkBufferImageCopy region{};
-        region.bufferOffset = 0;
-        region.bufferRowLength = 0; // 0 = pixels are tightly packed
-        region.bufferImageHeight = 0;
-        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.imageOffset = {0, 0, 0};
-        region.imageExtent = {info.extent.width, info.extent.height, 1};
+        std::vector<VkBufferImageCopy> regions(info.mipLevels);
+        uint64_t offset = 0;
 
-        vkCmdCopyBufferToImage(commands, staging, slot.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        for(uint32_t level = 0; level < info.mipLevels; ++level)
+        {
+            const VkExtent2D mip = getMipExtent(info.extent, level);
+
+            VkBufferImageCopy& region = regions[level];
+            region.bufferOffset = offset;
+            region.bufferRowLength = 0; // 0 = pixels are tightly packed
+            region.bufferImageHeight = 0;
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+            region.imageOffset = {0, 0, 0};
+            region.imageExtent = {mip.width, mip.height, 1};
+
+            offset += getMipSize(info.format, info.extent, level);
+        }
+
+        vkCmdCopyBufferToImage(commands, staging, slot.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(regions.size()), regions.data());
 
         VkImageMemoryBarrier2 toShader = toTransfer;
         toShader.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;

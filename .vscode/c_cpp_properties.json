@@ -8,13 +8,18 @@
             "includePath": [
                 "${workspaceFolder}/editor/include",
                 "${workspaceFolder}/include",
+                "${workspaceFolder}/engine/include",
+                "${workspaceFolder}/engine/src",
                 "${workspaceFolder}/src/core",
                 "${workspaceFolder}/src/gpu",
                 "${workspaceFolder}/vendor/volk",
                 "${workspaceFolder}/vendor/Vulkan-Headers/include",
                 "${workspaceFolder}/vendor/VulkanMemoryAllocator/include",
                 "${workspaceFolder}/vendor/glfw/include",
-                "${workspaceFolder}/vendor/stb"
+                "${workspaceFolder}/vendor/stb",
+                "${workspaceFolder}/vendor/glm",
+                "${workspaceFolder}/vendor/imgui",
+                "${workspaceFolder}/vendor/ufbx"
             ],
             "defines": [
                 "VLX_DEBUG",

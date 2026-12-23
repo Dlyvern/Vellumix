@@ -59,3 +59,12 @@ target_compile_definitions(imgui PUBLIC
     "ImTextureID_Invalid=((ImTextureID)-1)"
     IMGUI_DISABLE_OBSOLETE_FUNCTIONS
 )
+
+# ufbx
+add_library(ufbx STATIC
+    ${CMAKE_CURRENT_LIST_DIR}/ufbx/ufbx.c
+)
+
+target_include_directories(ufbx PUBLIC
+    ${CMAKE_CURRENT_LIST_DIR}/ufbx
+)

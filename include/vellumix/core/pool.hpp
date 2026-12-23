@@ -57,6 +57,7 @@ namespace vlx::core
             if (!get(handle))
                 return;
 
+            m_slots[handle.index].value = T{};
             m_slots[handle.index].alive = false;
             m_slots[handle.index].generation++;      // old handles stop matching
             m_free.push_back(handle.index);

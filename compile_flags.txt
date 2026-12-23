@@ -3,6 +3,7 @@
 -Isrc/core
 -Isrc/gpu
 -Iengine/include
+-Iengine/src
 -Ieditor/include
 -isystemvendor/volk
 -isystemvendor/Vulkan-Headers/include
@@ -11,6 +12,7 @@
 -isystemvendor/stb
 -isystemvendor/glm
 -isystemvendor/imgui
+-isystemvendor/ufbx
 -DVLX_DEBUG
 -DGLM_FORCE_DEPTH_ZERO_TO_ONE
 -DVLX_SHADER_DIR=""

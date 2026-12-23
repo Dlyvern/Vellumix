@@ -79,6 +79,28 @@ namespace vlx::gpu::vk
             &layoutInfo, nullptr, &pipelineSlot.layout); result != VK_SUCCESS)
             return fail("Failed to create pipeline layout", result);
 
+        //Shaders
+
+        std::vector<VkSpecializationMapEntry> entries;
+        std::vector<uint32_t> values;
+
+        for(int index = 0; index < desc.constants.size(); ++index)
+        {
+            const auto& entry = desc.constants[index];
+
+            values.push_back(entry.value);
+
+            uint32_t offset = index * sizeof(uint32_t);
+
+            entries.push_back({entry.id, offset, sizeof(uint32_t)});
+        }
+
+        VkSpecializationInfo specializationInfo{};
+        specializationInfo.mapEntryCount = entries.size();
+        specializationInfo.pMapEntries = entries.data();
+        specializationInfo.dataSize = values.size() * sizeof(uint32_t);
+        specializationInfo.pData = values.data();
+
         VkShaderModuleCreateInfo shaderModuleCI{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         shaderModuleCI.pNext = nullptr;
         shaderModuleCI.flags = 0;
@@ -109,6 +131,12 @@ namespace vlx::gpu::vk
         stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
         stages[1].module = fragmentShaderModule;
         stages[1].pName = "main";
+
+        if(!entries.empty())
+        {
+            stages[0].pSpecializationInfo = &specializationInfo;
+            stages[1].pSpecializationInfo = &specializationInfo;
+        }
 
         // Vertex input
         VkVertexInputBindingDescription binding{};
@@ -250,7 +278,7 @@ namespace vlx::gpu::vk
         vkDestroyShaderModule(m_context.getDevice(), fragmentShaderModule, nullptr);
 
         return add(pipelineSlot);
-    }   
+    }
 
     void PipelinePool::destroy(PipelineHandle handle)
     {

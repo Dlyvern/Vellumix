@@ -42,8 +42,8 @@ namespace vlx::core
             switch (level)
             {
                 case LogLevel::Trace: return "trace";
-                case LogLevel::Info:  return "info ";
-                case LogLevel::Warn:  return "warn ";
+                case LogLevel::Info: return "info";
+                case LogLevel::Warn: return "warn";
                 case LogLevel::Error: return "error";
             }
 

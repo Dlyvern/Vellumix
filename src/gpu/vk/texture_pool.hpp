@@ -19,6 +19,7 @@ namespace vlx::gpu::vk
         VmaAllocation allocation{VK_NULL_HANDLE};   // null for swapchain images
         VkFormat format{VK_FORMAT_UNDEFINED};
         VkExtent2D extent{};
+        uint32_t mipLevels{1};
         VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
         bool sampled{false};
     };
@@ -28,6 +29,7 @@ namespace vlx::gpu::vk
         VkFormat format{VK_FORMAT_UNDEFINED};
         VkExtent2D extent{};
         VkImageUsageFlags usage{0};
+        uint32_t mipLevels{1};
         const void* data{nullptr}; // null = no upload (render targets)
         uint64_t dataSize{0};
     };

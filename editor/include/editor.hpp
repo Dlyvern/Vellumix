@@ -6,6 +6,7 @@
 #include "imgui_pass.hpp"
 #include "stats_panel.hpp"
 
+#include "engine/asset_store.hpp"
 #include "engine/scene.hpp"
 #include "vellumix/core/profiler.hpp"
 #include "vellumix/gpu/command_list.hpp"
@@ -14,7 +15,9 @@
 #include "vellumix/graph/render_graph.hpp"
 #include "vellumix/platform/window.hpp"
 
+#include <filesystem>
 #include <memory>
+#include <vector>
 
 struct ImGuiContext;
 
@@ -23,7 +26,7 @@ namespace vlx::editor
     class Editor
     {
     public:
-        static std::unique_ptr<Editor> create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window);
+        static std::unique_ptr<Editor> create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window, engine::AssetStore& assets);
         ~Editor();
         Editor(const Editor&) = delete;
         Editor& operator=(const Editor&) = delete;
@@ -39,14 +42,17 @@ namespace vlx::editor
         const EditorSettings& getSettings() const;
 
     private:
-        Editor(platform::Window& window, ImGuiContext* context, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler);
+        Editor(platform::Window& window, ImGuiContext* context, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets);
 
         void drawMenuBar();
         void drawPreferences();
         void applyDisplaySettings();
+        void importModel(const std::filesystem::path& path);
 
         platform::Window& m_window;
         ImGuiContext* m_context{nullptr};
+        gpu::Device& m_device;
+        engine::AssetStore& m_assets;
         gpu::Swapchain& m_swapchain;
         core::CpuProfiler& m_profiler;
         std::unique_ptr<ImguiPass> m_pass;
@@ -54,6 +60,8 @@ namespace vlx::editor
         StatsPanel m_stats;
 
         EditorSettings m_settings;
+
+        engine::Scene* m_scene{nullptr};
 
         bool m_wasFocused{false};
         bool m_showStats{true};

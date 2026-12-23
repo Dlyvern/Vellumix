@@ -19,3 +19,6 @@
 [submodule "vendor/imgui"]
 	path = vendor/imgui
 	url = https://github.com/ocornut/imgui.git
+[submodule "vendor/ufbx"]
+	path = vendor/ufbx
+	url = https://github.com/ufbx/ufbx.git

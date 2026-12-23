@@ -1,6 +1,6 @@
 add_executable(vellumix_editor
     src/main.cpp
-    src/stb_image.cpp
+    src/test_scene.cpp
     src/editor_camera.cpp
     src/editor.cpp
     src/editor_style.cpp
@@ -13,11 +13,9 @@ add_executable(vellumix_editor
 
 target_include_directories(vellumix_editor PRIVATE include)
 
-target_link_libraries(vellumix_editor PRIVATE vellumix::platform vellumix::gpu vellumix::graph vellumix::math vellumix::engine stb_image imgui)
+target_link_libraries(vellumix_editor PRIVATE vellumix::platform vellumix::gpu vellumix::graph vellumix::math vellumix::engine imgui)
 
 vlx_compile_shaders(vellumix_editor
-    shaders/static_mesh.vert
-    shaders/static_mesh.frag
     shaders/imgui.vert
     shaders/imgui.frag
 )

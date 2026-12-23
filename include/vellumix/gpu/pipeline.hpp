@@ -27,6 +27,14 @@ namespace vlx::gpu
         Additive
     };
 
+    struct SpecializationConstant
+    {
+        uint32_t id{0};
+        uint32_t value{0};
+
+        bool operator==(const SpecializationConstant&) const = default;
+    };
+
     struct GraphicsPipelineDesc
     {
         std::vector<uint32_t> vertexShader;
@@ -44,6 +52,8 @@ namespace vlx::gpu
         BlendMode blendMode{BlendMode::Opaque};
         bool depthTest{true};
         bool depthWrite{true};
+
+        std::vector<SpecializationConstant> constants;
 
         bool operator==(const GraphicsPipelineDesc&) const = default;
     };

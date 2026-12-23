@@ -8,6 +8,9 @@
 #include "volk.h"
 #include <vulkan/vulkan_core.h>
 
+#include <algorithm>
+#include <cstdint>
+
 namespace vlx::gpu::vk
 {
     inline VkFormat  toVkVertexFormat(gpu::VertexFormat format)
@@ -92,9 +95,64 @@ namespace vlx::gpu::vk
             case Format::D32Sfloat: return VK_FORMAT_D32_SFLOAT;
             case Format::RGBA8Srgb: return VK_FORMAT_R8G8B8A8_SRGB;
             case Format::RGBA8Unorm: return VK_FORMAT_R8G8B8A8_UNORM;
+            case Format::BC1Unorm: return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+            case Format::BC1Srgb: return VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
+            case Format::BC3Unorm: return VK_FORMAT_BC3_UNORM_BLOCK;
+            case Format::BC3Srgb: return VK_FORMAT_BC3_SRGB_BLOCK;
+            case Format::BC5Unorm: return VK_FORMAT_BC5_UNORM_BLOCK;
+            case Format::BC7Unorm: return VK_FORMAT_BC7_UNORM_BLOCK;
+            case Format::BC7Srgb: return VK_FORMAT_BC7_SRGB_BLOCK;
         }
 
         return VK_FORMAT_UNDEFINED;
+    }
+
+    struct FormatBlock
+    {
+        uint32_t width{1};
+        uint32_t height{1};
+        uint32_t bytes{0};
+    };
+
+    inline FormatBlock getFormatBlock(VkFormat format)
+    {
+        switch (format)
+        {
+            case VK_FORMAT_B8G8R8A8_SRGB:
+            case VK_FORMAT_R8G8B8A8_SRGB:
+            case VK_FORMAT_R8G8B8A8_UNORM:
+            case VK_FORMAT_D32_SFLOAT: return {1, 1, 4};
+            case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+            case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: return {4, 4, 8};
+            case VK_FORMAT_BC3_UNORM_BLOCK:
+            case VK_FORMAT_BC3_SRGB_BLOCK:
+            case VK_FORMAT_BC5_UNORM_BLOCK:
+            case VK_FORMAT_BC7_UNORM_BLOCK:
+            case VK_FORMAT_BC7_SRGB_BLOCK: return {4, 4, 16};
+            default: return {};
+        }
+    }
+
+    inline VkExtent2D getMipExtent(VkExtent2D extent, uint32_t level)
+    {
+        return {std::max(1u, extent.width >> level), std::max(1u, extent.height >> level)};
+    }
+
+    inline uint64_t getMipSize(VkFormat format, VkExtent2D extent, uint32_t level)
+    {
+        const FormatBlock block = getFormatBlock(format);
+        const VkExtent2D mip = getMipExtent(extent, level);
+        const uint64_t blocksX = (mip.width + block.width - 1) / block.width;
+        const uint64_t blocksY = (mip.height + block.height - 1) / block.height;
+        return blocksX * blocksY * block.bytes;
+    }
+
+    inline uint64_t getTextureSize(VkFormat format, VkExtent2D extent, uint32_t mipLevels)
+    {
+        uint64_t size = 0;
+        for (uint32_t level = 0; level < mipLevels; ++level)
+            size += getMipSize(format, extent, level);
+        return size;
     }
 
     inline gpu::Format fromVkFormat(VkFormat format)
@@ -105,6 +163,13 @@ namespace vlx::gpu::vk
             case VK_FORMAT_D32_SFLOAT: return Format::D32Sfloat;
             case VK_FORMAT_R8G8B8A8_SRGB: return Format::RGBA8Srgb;
             case VK_FORMAT_R8G8B8A8_UNORM: return Format::RGBA8Unorm;
+            case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: return Format::BC1Unorm;
+            case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: return Format::BC1Srgb;
+            case VK_FORMAT_BC3_UNORM_BLOCK: return Format::BC3Unorm;
+            case VK_FORMAT_BC3_SRGB_BLOCK: return Format::BC3Srgb;
+            case VK_FORMAT_BC5_UNORM_BLOCK: return Format::BC5Unorm;
+            case VK_FORMAT_BC7_UNORM_BLOCK: return Format::BC7Unorm;
+            case VK_FORMAT_BC7_SRGB_BLOCK: return Format::BC7Srgb;
             default: return Format::Undefined;
         }
     }

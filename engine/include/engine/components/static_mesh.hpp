@@ -1,16 +1,14 @@
 #ifndef VLX_ENGINE_COMPONENTS_STATIC_MESH_HPP
 #define VLX_ENGINE_COMPONENTS_STATIC_MESH_HPP
 
-#include "vellumix/gpu/buffer.hpp"
+#include "engine/asset_store.hpp"
 
 namespace vlx::engine::components
 {
     class StaticMesh
     {
     public:
-        gpu::Buffer* vertexBuffer{nullptr};
-        gpu::Buffer* indexBuffer{nullptr};
-        uint32_t indexCount{0};
+        MeshId mesh;
     };
 } //namespace vlx::engine::components
 

@@ -33,11 +33,11 @@ namespace vlx::gpu
         vk::TextureInfo textureInfo{};
         textureInfo.extent = {.width = desc.extent.width, .height = desc.extent.height};
         textureInfo.format = vk::toVkFormat(desc.format);
+        textureInfo.mipLevels = desc.mipLevels;
         textureInfo.data = desc.data;
 
-        // RGBA8: 4 bytes per pixel
         if(desc.data)
-            textureInfo.dataSize = uint64_t(desc.extent.width) * desc.extent.height * 4;
+            textureInfo.dataSize = vk::getTextureSize(textureInfo.format, textureInfo.extent, desc.mipLevels);
 
         if(desc.usage == TextureUsage::ColorTarget)
             textureInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
@@ -87,9 +87,9 @@ namespace vlx::gpu
         if(!slot)
             return false;
 
-        const uint64_t dataSize = uint64_t(slot->extent.width) * slot->extent.height * 4;
+        const uint64_t dataSize = vk::getTextureSize(slot->format, slot->extent, slot->mipLevels);
 
         return m_impl->pool->update(m_impl->handle, data, dataSize);
     }
 
-} //namespace vlx::gpu
+} //namespace vlx::gpu

@@ -1,7 +1,16 @@
 #include "editor.hpp"
 #include "editor_style.hpp"
 
+#include "engine/assets/model_data.hpp"
+#include "engine/assets/texture_data.hpp"
+#include "engine/components/static_mesh.hpp"
+#include "engine/upload.hpp"
+
 #include "imgui.h"
+#include "vellumix/core/log.hpp"
+
+#include <chrono>
+#include <vector>
 
 namespace vlx::editor
 {
@@ -20,7 +29,7 @@ namespace vlx::editor
         }
     }
 
-    std::unique_ptr<Editor> Editor::create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window)
+    std::unique_ptr<Editor> Editor::create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window, engine::AssetStore& assets)
     {
         IMGUI_CHECKVERSION();
 
@@ -31,7 +40,7 @@ namespace vlx::editor
 
         applyVellumStyle(ImGui::GetStyle());
 
-        auto editor = std::unique_ptr<Editor>(new Editor(window, context, device, swapchain, renderGraph, profiler));
+        auto editor = std::unique_ptr<Editor>(new Editor(window, context, device, swapchain, renderGraph, profiler, assets));
 
         editor->m_pass = ImguiPass::create(device, swapchain.getImageFormat());
 
@@ -43,8 +52,8 @@ namespace vlx::editor
         return editor;
     }
 
-    Editor::Editor(platform::Window& window, ImGuiContext* context, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler) :
-    m_window(window), m_context(context), m_swapchain(swapchain), m_profiler(profiler), m_stats(device, renderGraph, profiler)
+    Editor::Editor(platform::Window& window, ImGuiContext* context, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets) :
+    m_window(window), m_context(context), m_device(device), m_assets(assets), m_swapchain(swapchain), m_profiler(profiler), m_stats(device, renderGraph, profiler)
     {
 
     }
@@ -94,7 +103,122 @@ namespace vlx::editor
 
     void Editor::setScene(engine::Scene* scene)
     {
+        m_scene = scene;
         m_stats.setScene(scene);
+    }
+
+    void Editor::importModel(const std::filesystem::path& path)
+    {
+        if(!m_scene)
+        {
+            VLX_WARN("No scene to import {} into", path.string());
+            return;
+        }
+
+        engine::assets::ModelData model;
+
+        if(!engine::assets::loadModel(path, model))
+            return;
+
+        const auto textureStart = std::chrono::steady_clock::now();
+
+        const size_t textureCount = model.texturesData.size();
+        std::vector<engine::TextureId> textureIds(textureCount);
+        std::vector<bool> hasAlpha(textureCount, false);
+        std::vector<bool> used(textureCount, false);
+
+        for(const engine::assets::MaterialData& material : model.materialsData)
+        {
+            if(material.baseColorTexture < textureCount)
+                used[material.baseColorTexture] = true;
+        }
+
+        size_t loadedTextures = 0;
+        uint64_t textureBytes = 0;
+
+        for(size_t i = 0; i < textureCount; ++i)
+        {
+            if(!used[i])
+                continue;
+
+            const engine::assets::TextureRef& ref = model.texturesData[i];
+
+            engine::assets::TextureData data;
+            if(!engine::assets::loadTexture(ref.path, data))
+                continue;
+
+            auto texture = engine::uploadTexture(m_device, data, ref.srgb);
+
+            if(!texture)
+            {
+                VLX_ERROR("Failed to upload texture {}", ref.path.string());
+                continue;
+            }
+
+            textureIds[i] = m_assets.add(std::move(texture));
+            hasAlpha[i] = data.format == gpu::Format::BC3Unorm;
+            textureBytes += data.bytes.size();
+            ++loadedTextures;
+        }
+
+        const double textureMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - textureStart).count();
+
+        std::vector<engine::MaterialId> materialIds;
+        materialIds.reserve(model.materialsData.size());
+
+        for(const engine::assets::MaterialData& materialData : model.materialsData)
+        {
+            engine::Material material;
+            material.name = materialData.name;
+            material.baseColorFactor = materialData.baseColor;
+            material.doubleSided = materialData.doubleSided;
+            material.alphaMode = materialData.alphaMode;
+            material.alphaCutoff = materialData.alphaCutoff;
+
+            if(materialData.baseColorTexture < textureCount)
+            {
+                material.baseColor = textureIds[materialData.baseColorTexture];
+
+                if(hasAlpha[materialData.baseColorTexture])
+                    material.alphaMode = engine::assets::AlphaMode::Mask;
+            }
+
+            materialIds.push_back(m_assets.add(std::move(material)));
+        }
+
+        const auto uploadStart = std::chrono::steady_clock::now();
+
+        std::vector<engine::MeshId> meshIds;
+        meshIds.reserve(model.meshes.size());
+
+        for(const engine::assets::MeshData& meshData : model.meshes)
+        {
+            engine::Mesh mesh;
+
+            if(!engine::uploadMesh(m_device, meshData, materialIds, mesh))
+            {
+                VLX_ERROR("Failed to import {}", path.string());
+                return;
+            }
+
+            meshIds.push_back(m_assets.add(std::move(mesh)));
+        }
+
+        for(const engine::assets::MeshInstance& instance : model.instances)
+        {
+            engine::Entity entity = m_scene->createEntity();
+            entity.transform().position = instance.position;
+            entity.transform().rotation = instance.rotation;
+            entity.transform().scale = instance.scale;
+            entity.add<engine::components::StaticMesh>(engine::components::StaticMesh{meshIds[instance.meshIndex]});
+        }
+
+        const double uploadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStart).count();
+
+        VLX_INFO("Imported {}: {} meshes, {} instances, {} tris, load {:.1f} ms, upload {:.1f} ms",
+            path.filename().string(), model.meshes.size(), model.instances.size(), model.getTriangleCount(), model.loadMs, uploadMs);
+        VLX_INFO("Textures: {} loaded, {:.1f} MB, {:.1f} ms", loadedTextures, textureBytes / (1024.0 * 1024.0), textureMs);
+        VLX_INFO("Asset store: {} meshes, {} materials, {} textures", m_assets.getMeshCount(), m_assets.getMaterialCount(), m_assets.getTextureCount());
     }
 
     Editor::~Editor()
@@ -152,6 +276,15 @@ namespace vlx::editor
     {
         if(!ImGui::BeginMainMenuBar())
             return;
+
+        if(ImGui::BeginMenu("File"))
+        {
+            if(ImGui::MenuItem("Load fbx", nullptr, nullptr))
+            {
+                importModel("C:/Users/User/Downloads/EmeraldSquare_v4_1/EmeraldSquare_v4_1/EmeraldSquare_Dusk.fbx");
+            }
+            ImGui::EndMenu();
+        }
 
         if(ImGui::BeginMenu("Edit"))
         {

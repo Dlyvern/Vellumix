@@ -30,7 +30,8 @@ namespace vlx::gpu
         Format format{Format::Undefined};
         Extent2D extent;
         TextureUsage usage{TextureUsage::ColorTarget};
-        const void* data{nullptr}; // Sampled: tightly packed pixels, width * height * 4 bytes
+        uint32_t mipLevels{1};
+        const void* data{nullptr};
     };
 
     using TextureHandle = core::Handle<struct TextureTag>;
