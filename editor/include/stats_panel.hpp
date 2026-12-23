@@ -23,6 +23,7 @@ namespace vlx::editor
         void setScene(engine::Scene* scene);
 
         void tick(bool record);
+        void resetFrameTimes();
         void draw(bool* open);
 
     private:

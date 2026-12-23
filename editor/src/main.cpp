@@ -78,7 +78,9 @@ int main(int argc, char** argv)
 
     sceneRenderer->setScene(&scene);
     sceneRenderer->setCamera(&editorCamera.getCamera());
-    sceneRenderer->addPasses(*renderGraph);
+    const vlx::graph::TargetHandle viewport = renderGraph->createTarget({"Viewport", swapchain->getImageFormat(), {1280, 720}});
+
+    sceneRenderer->addPasses(*renderGraph, viewport);
 
     auto editor = vlx::editor::Editor::create(*device, *swapchain, *renderGraph, profiler, *window, assets);
 
@@ -86,10 +88,13 @@ int main(int argc, char** argv)
         return 1;
 
     editor->setScene(&scene);
+    editor->setViewport(viewport);
 
     auto uiPass = std::make_unique<vlx::graph::RenderGraphPass>();
     uiPass->name = "Editor UI";
-    uiPass->useDepth = false;
+    uiPass->color = renderGraph->getBackbuffer();
+    uiPass->clear = {0.09f, 0.098f, 0.11f, 1.0f};
+    uiPass->reads = {viewport};
     uiPass->execute = [&](vlx::gpu::CommandList& commands)
     {
         editor->render(commands);
@@ -137,10 +142,13 @@ int main(int argc, char** argv)
         {
             vlx::core::CpuZone zone(profiler, "Camera");
 
-            if(window->getCursorMode() == vlx::platform::CursorMode::Locked || !editor->wantsMouse())
+            if(window->getCursorMode() == vlx::platform::CursorMode::Locked || editor->isViewportHovered())
                 editorCamera.update(window->getInput(), *window, dt);
 
-            editorCamera.getCamera().setAspect(float(framebufferWidth) / float(framebufferHeight));
+            const vlx::gpu::Extent2D viewportExtent = renderGraph->getExtent(viewport);
+
+            if(viewportExtent.width > 0 && viewportExtent.height > 0)
+                editorCamera.getCamera().setAspect(float(viewportExtent.width) / float(viewportExtent.height));
         }
 
         {

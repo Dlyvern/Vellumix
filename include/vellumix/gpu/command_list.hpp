@@ -34,6 +34,7 @@ namespace vlx::gpu
         uint64_t size{0};
         BufferHandle buffer;
         uint64_t offset{0};
+        uint64_t deviceAddress{0};
 
         bool valid() const { return data != nullptr; }
     };
@@ -55,7 +56,7 @@ namespace vlx::gpu
 
         void bindPipeline(const GraphicsPipelineDesc& desc);
         void draw(uint32_t vertexCount);
-        void drawIndexed(uint32_t indexCount, uint32_t firstIndex = 0, int32_t vertexOffset = 0);
+        void drawIndexed(uint32_t indexCount, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t instanceCount = 1, uint32_t firstInstance = 0);
         void bindVertexBuffer(const Buffer& buffer);
         void bindIndexBuffer(const Buffer& buffer, IndexType indexType = IndexType::Uint32);
         void pushConstants(const void* data, uint32_t size);
@@ -63,6 +64,8 @@ namespace vlx::gpu
         FrameMemory allocateFrameMemory(uint64_t size, uint64_t alignment = 16);
         void bindVertexBuffer(const FrameMemory& memory);
         void bindIndexBuffer(const FrameMemory& memory, IndexType type = IndexType::Uint32);
+
+        void transition(TextureHandle texture, TextureState state);
 
         void beginGpuZone(std::string_view name);
         void endGpuZone();

@@ -25,6 +25,7 @@ namespace vlx::editor
 
         void tick(bool record);
         void refresh();
+        void reset();
 
         const Summary& getSummary() const;
         uint32_t getCount() const;

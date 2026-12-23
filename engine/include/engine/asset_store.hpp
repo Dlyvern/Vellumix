@@ -24,6 +24,7 @@ namespace vlx::engine
     {
         std::string name;
         TextureId baseColor;
+        TextureId normal;
         math::Vec4 baseColorFactor{1.0f};
         assets::AlphaMode alphaMode{assets::AlphaMode::Opaque};
         float alphaCutoff{0.5f};

@@ -21,8 +21,8 @@ target_include_directories(vellumix_engine
 )
 
 target_link_libraries(vellumix_engine
-    PUBLIC vellumix::core vellumix::math vellumix::gpu
-    PRIVATE vellumix::graph ufbx stb_image
+    PUBLIC vellumix::core vellumix::math vellumix::gpu vellumix::graph
+    PRIVATE ufbx stb_image
 )
 
 vlx_compile_shaders(vellumix_engine

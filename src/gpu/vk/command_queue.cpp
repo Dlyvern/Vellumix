@@ -28,7 +28,7 @@ namespace vlx::gpu
     {
         vk::Context* context{nullptr};
         vk::BufferPool* bufferPool{nullptr};
-        std::array<FrameSlot, 2> slots;
+        std::array<FrameSlot, k_framesInFlight> slots;
         uint32_t current{0};
         static constexpr uint64_t k_frameMemorySize = 8 * 1024 * 1024;
 
@@ -173,6 +173,7 @@ namespace vlx::gpu
                 commandListImpl->frameMemory = impl->slots[index].frameMemory;
                 commandListImpl->frameMemoryData = static_cast<std::byte*>(frameMemorySlot->mapped);
                 commandListImpl->frameMemoryCapacity = frameMemorySlot->size;
+                commandListImpl->frameMemoryAddress = frameMemorySlot->address;
 
                 if(impl->context->supportsTimestamps())
                 {

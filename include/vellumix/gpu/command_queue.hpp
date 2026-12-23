@@ -12,6 +12,8 @@ namespace vlx::gpu
     class CommandQueue
     {
     public:
+        static constexpr uint32_t k_framesInFlight = 2;
+
         static std::unique_ptr<CommandQueue> create(Device& device);
         ~CommandQueue();
         CommandQueue(const CommandQueue&) = delete;

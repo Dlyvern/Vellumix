@@ -25,6 +25,13 @@ namespace vlx::gpu
         Sampled
     };
 
+    enum class TextureState
+    {
+        ColorTarget,
+        DepthTarget,
+        Sampled
+    };
+
     struct TextureDesc
     {
         Format format{Format::Undefined};

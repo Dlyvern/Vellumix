@@ -9,6 +9,7 @@
 #include "imgui.h"
 #include "vellumix/core/log.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <vector>
 
@@ -53,7 +54,7 @@ namespace vlx::editor
     }
 
     Editor::Editor(platform::Window& window, ImGuiContext* context, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets) :
-    m_window(window), m_context(context), m_device(device), m_assets(assets), m_swapchain(swapchain), m_profiler(profiler), m_stats(device, renderGraph, profiler)
+    m_window(window), m_context(context), m_device(device), m_assets(assets), m_swapchain(swapchain), m_renderGraph(renderGraph), m_profiler(profiler), m_stats(device, renderGraph, profiler)
     {
 
     }
@@ -65,6 +66,8 @@ namespace vlx::editor
 
     void Editor::applyDisplaySettings()
     {
+        m_stats.resetFrameTimes();
+
         if(m_settings.vsync)
         {
             m_swapchain.setPresentMode(gpu::PresentMode::Fifo);
@@ -93,7 +96,8 @@ namespace vlx::editor
         ImGui::TextDisabled("Present mode: %s", presentModeLabel(m_swapchain.getPresentMode()));
 
         ImGui::SetNextItemWidth(160.0f);
-        ImGui::DragInt("Max FPS", &m_settings.maxFps, 1.0f, 0, 1000, m_settings.maxFps == 0 ? "unlimited" : "%d", ImGuiSliderFlags_AlwaysClamp);
+        if(ImGui::DragInt("Max FPS", &m_settings.maxFps, 1.0f, 0, 1000, m_settings.maxFps == 0 ? "unlimited" : "%d", ImGuiSliderFlags_AlwaysClamp))
+            m_stats.resetFrameTimes();
 
         if(ImGui::IsItemHovered())
             ImGui::SetTooltip("0 = unlimited. Keeps the GPU and fans calm when vsync is off.");
@@ -131,6 +135,9 @@ namespace vlx::editor
         {
             if(material.baseColorTexture < textureCount)
                 used[material.baseColorTexture] = true;
+
+            if(material.normalTexture < textureCount)
+                used[material.normalTexture] = true;
         }
 
         size_t loadedTextures = 0;
@@ -182,6 +189,9 @@ namespace vlx::editor
                 if(hasAlpha[materialData.baseColorTexture])
                     material.alphaMode = engine::assets::AlphaMode::Mask;
             }
+
+            if(materialData.normalTexture < textureCount)
+                material.normal = textureIds[materialData.normalTexture];
 
             materialIds.push_back(m_assets.add(std::move(material)));
         }
@@ -239,7 +249,9 @@ namespace vlx::editor
 
         drawMenuBar();
 
-        ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
+        const ImGuiID dockspace = ImGui::DockSpaceOverViewport();
+
+        drawViewport(dockspace);
 
         if(m_showStats)
         {
@@ -270,6 +282,51 @@ namespace vlx::editor
     bool Editor::wantsKeyboard() const
     {
         return ImGui::GetIO().WantCaptureKeyboard;
+    }
+
+    bool Editor::isViewportHovered() const
+    {
+        return m_viewportHovered;
+    }
+
+    void Editor::setViewport(graph::TargetHandle target)
+    {
+        m_viewport = target;
+    }
+
+    void Editor::drawViewport(unsigned int dockspace)
+    {
+        m_viewportHovered = false;
+
+        if(!m_viewport.valid())
+            return;
+
+        ImGui::SetNextWindowDockID(dockspace, ImGuiCond_FirstUseEver);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        const bool visible = ImGui::Begin("Viewport");
+        ImGui::PopStyleVar();
+
+        if(visible)
+        {
+            const ImVec2 size = ImGui::GetContentRegionAvail();
+            const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
+
+            const gpu::Extent2D extent{
+                static_cast<uint32_t>(std::max(size.x * scale.x, 1.0f)),
+                static_cast<uint32_t>(std::max(size.y * scale.y, 1.0f))
+            };
+
+            m_renderGraph.resizeTarget(m_viewport, extent);
+
+            ImGui::Image(static_cast<ImTextureID>(m_renderGraph.getTextureIndex(m_viewport)), size);
+
+            m_viewportHovered = ImGui::IsItemHovered();
+
+            if(m_viewportHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+                ImGui::SetWindowFocus();
+        }
+
+        ImGui::End();
     }
 
     void Editor::drawMenuBar()

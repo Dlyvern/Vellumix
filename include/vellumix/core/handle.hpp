@@ -12,6 +12,8 @@ namespace vlx::core
         uint32_t generation{0};
 
         bool valid() const { return generation != 0; }
+
+        bool operator==(const Handle&) const = default;
     };
 }
 

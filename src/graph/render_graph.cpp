@@ -1,6 +1,9 @@
 #include "vellumix/graph/render_graph.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
 
+#include "vellumix/core/log.hpp"
+
+#include <algorithm>
 #include <chrono>
 
 namespace vlx::graph
@@ -18,7 +21,12 @@ namespace vlx::graph
     RenderGraph::RenderGraph(gpu::Device& device, std::unique_ptr<gpu::CommandQueue> queue, gpu::Swapchain& swapchain) :
     m_device(device), m_queue(std::move(queue)), m_swapchain(swapchain)
     {
+        Target backbuffer;
+        backbuffer.desc.name = "Backbuffer";
+        backbuffer.desc.format = m_swapchain.getImageFormat();
+        backbuffer.extent = m_swapchain.getExtent();
 
+        m_backbuffer = m_targets.add(std::move(backbuffer));
     }
 
     RenderGraph::~RenderGraph()
@@ -46,6 +54,9 @@ namespace vlx::graph
             recording = &m_queue->begin();
         }
 
+        ++m_frame;
+        releaseRetired();
+
         gpu::CommandList& commands = *recording;
 
         gpu::TextureHandle backbuffer;
@@ -61,16 +72,22 @@ namespace vlx::graph
         if(!backbuffer.valid())
             return;
 
-        updateDepth();
-
-        const auto depth = m_depth ? m_depth->getHandle() : gpu::TextureHandle{};
+        updateBackbuffer();
 
         for (const auto& pass : m_passes)
         {
             core::CpuZone cpuZone(profiler, pass->name);
             gpu::GpuZone gpuZone(commands, pass->name);
 
-            if(!commands.beginRendering(backbuffer, pass->clear, pass->useDepth ? depth : gpu::TextureHandle{}))
+            for(const TargetHandle read : pass->reads)
+            {
+                const gpu::TextureHandle texture = resolve(read, backbuffer);
+
+                if(texture.valid())
+                    commands.transition(texture, gpu::TextureState::Sampled);
+            }
+
+            if(!commands.beginRendering(resolve(pass->color, backbuffer), pass->clear, resolve(pass->depth, backbuffer)))
                 continue;
 
             if (pass->execute)
@@ -102,25 +119,143 @@ namespace vlx::graph
         return m_lastStats;
     }
 
-    void RenderGraph::updateDepth()
+    TargetHandle RenderGraph::createTarget(const TargetDesc& desc)
     {
-        const auto extent = m_swapchain.getExtent();
+        if(desc.format == gpu::Format::Undefined)
+        {
+            VLX_ERROR("Render target {} has no format", desc.name);
+            return {};
+        }
 
-        if(m_depth && extent.width == m_depthExtent.width && extent.height == m_depthExtent.height)
+        gpu::Extent2D extent = desc.extent;
+
+        if(desc.sizeOf.valid())
+        {
+            const Target* source = m_targets.get(desc.sizeOf);
+
+            if(!source)
+            {
+                VLX_ERROR("Render target {} follows a target that does not exist", desc.name);
+                return {};
+            }
+
+            extent = source->extent;
+        }
+
+        Target target;
+        target.desc = desc;
+
+        const TargetHandle handle = m_targets.add(std::move(target));
+        recreateTarget(*m_targets.get(handle), extent);
+
+        return handle;
+    }
+
+    void RenderGraph::resizeTarget(TargetHandle target, gpu::Extent2D extent)
+    {
+        if(target == m_backbuffer)
+        {
+            VLX_ERROR("The backbuffer is resized by the swapchain");
+            return;
+        }
+
+        Target* found = m_targets.get(target);
+
+        if(!found)
+        {
+            VLX_ERROR("Resizing a render target that does not exist");
+            return;
+        }
+
+        if(found->extent.width == extent.width && found->extent.height == extent.height)
+            return;
+
+        recreateTarget(*found, extent);
+        resizeFollowers(target, extent);
+    }
+
+    TargetHandle RenderGraph::getBackbuffer() const
+    {
+        return m_backbuffer;
+    }
+
+    gpu::Extent2D RenderGraph::getExtent(TargetHandle target) const
+    {
+        const Target* found = m_targets.get(target);
+        return found ? found->extent : gpu::Extent2D{};
+    }
+
+    uint32_t RenderGraph::getTextureIndex(TargetHandle target) const
+    {
+        if(target == m_backbuffer)
+        {
+            VLX_ERROR("The backbuffer can not be sampled");
+            return 0;
+        }
+
+        const Target* found = m_targets.get(target);
+        return found && found->texture ? found->texture->getIndex() : 0;
+    }
+
+    void RenderGraph::recreateTarget(Target& target, gpu::Extent2D extent)
+    {
+        if(target.texture)
+            m_retired.push_back({std::move(target.texture), m_frame});
+
+        target.extent = extent;
+
+        if(extent.width == 0 || extent.height == 0)
             return;
 
         gpu::TextureDesc desc;
-        desc.format = k_depthFormat;
+        desc.format = target.desc.format;
         desc.extent = extent;
-        desc.usage = gpu::TextureUsage::DepthTarget;
+        desc.usage = target.desc.format == k_depthFormat ? gpu::TextureUsage::DepthTarget : gpu::TextureUsage::ColorTarget;
 
-        if(m_depth)
+        target.texture = gpu::Texture::create(m_device, desc);
+
+        if(!target.texture)
+            VLX_ERROR("Failed to create render target {}", target.desc.name);
+    }
+
+    void RenderGraph::resizeFollowers(TargetHandle source, gpu::Extent2D extent)
+    {
+        m_targets.forEach([&](Target& target)
         {
-            m_device.waitIdle();
-            m_depth.reset();
-        }
+            if(target.desc.sizeOf == source && (target.extent.width != extent.width || target.extent.height != extent.height))
+                recreateTarget(target, extent);
+        });
+    }
 
-        m_depth = gpu::Texture::create(m_device, desc);
-        m_depthExtent = extent;
+    void RenderGraph::updateBackbuffer()
+    {
+        Target* backbuffer = m_targets.get(m_backbuffer);
+        const gpu::Extent2D extent = m_swapchain.getExtent();
+
+        if(extent.width == backbuffer->extent.width && extent.height == backbuffer->extent.height)
+            return;
+
+        backbuffer->extent = extent;
+        resizeFollowers(m_backbuffer, extent);
+    }
+
+    void RenderGraph::releaseRetired()
+    {
+        std::erase_if(m_retired, [this](const RetiredTexture& retired)
+        {
+            return m_frame >= retired.frame + gpu::CommandQueue::k_framesInFlight;
+        });
+    }
+
+    gpu::TextureHandle RenderGraph::resolve(TargetHandle target, gpu::TextureHandle backbuffer) const
+    {
+        if(!target.valid())
+            return {};
+
+        if(target == m_backbuffer)
+            return backbuffer;
+
+        const Target* found = m_targets.get(target);
+        return found && found->texture ? found->texture->getHandle() : gpu::TextureHandle{};
     }
 } //namespace vlx::graph

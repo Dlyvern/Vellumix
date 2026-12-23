@@ -28,6 +28,7 @@ namespace vlx::gpu
 
         BufferHandle frameMemory;
         std::byte* frameMemoryData{nullptr};
+        uint64_t frameMemoryAddress{0};
         uint64_t frameMemoryCapacity{0};
         uint64_t frameMemoryOffset{0};
 

@@ -15,6 +15,7 @@ namespace vlx::gpu::vk
     {
         VkBuffer buffer{VK_NULL_HANDLE};
         VmaAllocation allocation{VK_NULL_HANDLE};
+        VkDeviceAddress address{0};
         uint64_t size{0};
         void* mapped{nullptr};
     };

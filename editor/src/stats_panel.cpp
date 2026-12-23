@@ -87,6 +87,11 @@ namespace vlx::editor
         m_scene = scene;
     }
 
+    void StatsPanel::resetFrameTimes()
+    {
+        m_timer.reset();
+    }
+
     void StatsPanel::tick(bool record)
     {
         m_timer.tick(record);

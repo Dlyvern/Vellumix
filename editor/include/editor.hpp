@@ -32,12 +32,14 @@ namespace vlx::editor
         Editor& operator=(const Editor&) = delete;
 
         void setScene(engine::Scene* scene);
+        void setViewport(graph::TargetHandle target);
 
         void update(float dt);
         void render(gpu::CommandList& commands);
 
         bool wantsMouse() const;
         bool wantsKeyboard() const;
+        bool isViewportHovered() const;
 
         const EditorSettings& getSettings() const;
 
@@ -45,6 +47,7 @@ namespace vlx::editor
         Editor(platform::Window& window, ImGuiContext* context, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets);
 
         void drawMenuBar();
+        void drawViewport(unsigned int dockspace);
         void drawPreferences();
         void applyDisplaySettings();
         void importModel(const std::filesystem::path& path);
@@ -54,6 +57,7 @@ namespace vlx::editor
         gpu::Device& m_device;
         engine::AssetStore& m_assets;
         gpu::Swapchain& m_swapchain;
+        graph::RenderGraph& m_renderGraph;
         core::CpuProfiler& m_profiler;
         std::unique_ptr<ImguiPass> m_pass;
         ImguiInput m_input;
@@ -62,6 +66,9 @@ namespace vlx::editor
         EditorSettings m_settings;
 
         engine::Scene* m_scene{nullptr};
+
+        graph::TargetHandle m_viewport;
+        bool m_viewportHovered{false};
 
         bool m_wasFocused{false};
         bool m_showStats{true};

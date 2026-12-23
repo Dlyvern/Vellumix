@@ -40,7 +40,7 @@ namespace vlx::gpu
             textureInfo.dataSize = vk::getTextureSize(textureInfo.format, textureInfo.extent, desc.mipLevels);
 
         if(desc.usage == TextureUsage::ColorTarget)
-            textureInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            textureInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         else if(desc.usage == TextureUsage::DepthTarget)
             textureInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
         else if(desc.usage == TextureUsage::Sampled)
@@ -92,4 +92,4 @@ namespace vlx::gpu
         return m_impl->pool->update(m_impl->handle, data, dataSize);
     }
 
-} //namespace vlx::gpu
+} //namespace vlx::gpu

@@ -2,6 +2,7 @@
 #define VLX_GRAPH_RENDER_GRAPH_HPP
 
 #include "vellumix/core/profiler.hpp"
+#include "vellumix/core/pool.hpp"
 #include "vellumix/gpu/command_queue.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/swapchain.hpp"
@@ -30,22 +31,47 @@ namespace vlx::graph
 
         const gpu::FrameStats& getLastFrameStats() const;
 
+        TargetHandle createTarget(const TargetDesc& desc);
+        void resizeTarget(TargetHandle target, gpu::Extent2D extent);
+
+        TargetHandle getBackbuffer() const;
+        gpu::Extent2D getExtent(TargetHandle target) const;
+        uint32_t getTextureIndex(TargetHandle target) const;
+
     private:
+        struct Target
+        {
+            TargetDesc desc;
+            std::unique_ptr<gpu::Texture> texture;
+            gpu::Extent2D extent;
+        };
+
+        struct RetiredTexture
+        {
+            std::unique_ptr<gpu::Texture> texture;
+            uint64_t frame{0};
+        };
+
         RenderGraph(gpu::Device& device, std::unique_ptr<gpu::CommandQueue> queue, gpu::Swapchain& swapchain);
 
-        void updateDepth();
+        void recreateTarget(Target& target, gpu::Extent2D extent);
+        void resizeFollowers(TargetHandle source, gpu::Extent2D extent);
+        void updateBackbuffer();
+        void releaseRetired();
+        gpu::TextureHandle resolve(TargetHandle target, gpu::TextureHandle backbuffer) const;
 
         gpu::Device& m_device;
         std::unique_ptr<gpu::CommandQueue> m_queue;
         gpu::Swapchain& m_swapchain;
 
-        //TODO becomes one of the named targets when passes declare what they use
-        std::unique_ptr<gpu::Texture> m_depth;
-        gpu::Extent2D m_depthExtent;
-
         std::vector<std::unique_ptr<RenderGraphPass>> m_passes;
 
         gpu::FrameStats m_lastStats;
+
+        core::Pool<Target, TargetHandle> m_targets;
+        std::vector<RetiredTexture> m_retired;
+        TargetHandle m_backbuffer;
+        uint64_t m_frame{0};
     };
 } //namespace vlx::graph
 

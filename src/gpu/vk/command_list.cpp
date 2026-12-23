@@ -3,14 +3,97 @@
 #include "vellumix/core/log.hpp"
 #include "vk/context.hpp"
 #include "buffer_impl.hpp"
+#include "vk_format.hpp"
 
 #include <algorithm>
 
 namespace vlx::gpu
 {
+    namespace
+    {
+        struct LayoutAccess
+        {
+            VkPipelineStageFlags2 stage{VK_PIPELINE_STAGE_2_NONE};
+            VkAccessFlags2 access{VK_ACCESS_2_NONE};
+        };
+
+        LayoutAccess getLayoutAccess(VkImageLayout layout, bool forRead)
+        {
+            switch(layout)
+            {
+                case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+                    return {VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT};
+                case VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL:
+                    return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
+                case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+                    return {VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, forRead ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : VK_ACCESS_2_NONE};
+                default:
+                    return {};
+            }
+        }
+
+        VkImageLayout toVkLayout(TextureState state)
+        {
+            switch(state)
+            {
+                case TextureState::ColorTarget: return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                case TextureState::DepthTarget: return VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+                case TextureState::Sampled: return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+
+            return VK_IMAGE_LAYOUT_UNDEFINED;
+        }
+    } //namespace
+
     CommandList::Impl& CommandList::impl()
     {
         return *m_impl;
+    }
+
+    void CommandList::transition(TextureHandle texture, TextureState state)
+    {
+        auto slot = m_impl->texturePool->get(texture);
+
+        if(!slot)
+        {
+            VLX_ERROR("Failed to find texture to do transition");
+            return;
+        }
+
+        const VkImageLayout newLayout = toVkLayout(state);
+
+        if(newLayout == VK_IMAGE_LAYOUT_UNDEFINED)
+        {
+            VLX_ERROR("Invalid texture state");
+            return;
+        }
+
+        if(slot->layout == newLayout)
+            return;
+
+        const LayoutAccess src = getLayoutAccess(slot->layout, false);
+        const LayoutAccess dst = getLayoutAccess(newLayout, true);
+        const VkImageAspectFlags aspect = vk::isDepthFormat(slot->format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+
+        VkImageMemoryBarrier2 transitionBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        transitionBarrier.srcStageMask = src.stage;
+        transitionBarrier.srcAccessMask = src.access;
+        transitionBarrier.dstStageMask = dst.stage;
+        transitionBarrier.dstAccessMask = dst.access;
+        transitionBarrier.oldLayout = slot->layout;
+        transitionBarrier.newLayout = newLayout;
+        transitionBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        transitionBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        transitionBarrier.image = slot->image;
+        transitionBarrier.subresourceRange = {aspect, 0, slot->mipLevels, 0, 1};
+
+        VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dependency.imageMemoryBarrierCount = 1;
+        dependency.pImageMemoryBarriers = &transitionBarrier;
+
+        vkCmdPipelineBarrier2(m_impl->commandBuffer, &dependency);
+
+        slot->layout = newLayout;
     }
 
     FrameMemory CommandList::allocateFrameMemory(uint64_t size, uint64_t alignment)
@@ -35,6 +118,7 @@ namespace vlx::gpu
         memory.size = size;
         memory.buffer = m_impl->frameMemory;
         memory.offset = aligned;
+        memory.deviceAddress = m_impl->frameMemoryAddress + aligned;
 
         return memory;
     }
@@ -94,12 +178,12 @@ namespace vlx::gpu
         vkCmdBindVertexBuffers(m_impl->commandBuffer, 0, 1, vertexBuffers, offsets);
     }
 
-    void CommandList::drawIndexed(uint32_t indexCount, uint32_t firstIndex, int32_t vertexOffset)
+    void CommandList::drawIndexed(uint32_t indexCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t instanceCount, uint32_t firstInstance)
     {
         if(!m_impl->pipelineBound)
             return;
 
-        vkCmdDrawIndexed(m_impl->commandBuffer, indexCount, 1, firstIndex, vertexOffset, 0);
+        vkCmdDrawIndexed(m_impl->commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
         ++m_impl->drawCalls;
     }
 
@@ -184,7 +268,7 @@ namespace vlx::gpu
         std::vector<VkImageMemoryBarrier2> barriers(depthTexture ? 2 : 1);
 
         barriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-        barriers[0].srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        barriers[0].srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
         barriers[0].srcAccessMask = clear ? 0 : VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
         barriers[0].dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
         barriers[0].dstAccessMask = clear

@@ -68,6 +68,13 @@ namespace vlx::editor
         }
     }
 
+    void FrameTimer::reset()
+    {
+        m_head = 0;
+        m_count = 0;
+        m_summary = {};
+    }
+
     const FrameTimer::Summary& FrameTimer::getSummary() const
     {
         return m_summary;
