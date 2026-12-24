@@ -1,6 +1,9 @@
 #include "test_scene.hpp"
 
 #include "engine/assets/texture_data.hpp"
+#include "engine/components/light.hpp"
+#include "engine/components/name.hpp"
+#include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
 #include "engine/primitives.hpp"
 #include "engine/upload.hpp"
@@ -13,6 +16,9 @@ namespace vlx::editor
     {
         engine::Material material;
         material.name = "Cube";
+        material.baseColorFactor = math::Vec4(0.8f, 0.8f, 0.8f, 1.0f);
+        material.roughness = 0.5f;
+        material.metallic = 0.0f;
 
         if(!texturePath.empty())
         {
@@ -36,12 +42,24 @@ namespace vlx::editor
 
         TestScene testScene;
         testScene.spinningCube = scene.createEntity();
+        testScene.spinningCube.add<engine::components::Name>(engine::components::Name{"Spinning cube"});
         testScene.spinningCube.add<engine::components::StaticMesh>(engine::components::StaticMesh{cubeMesh});
 
         engine::Entity smallCube = scene.createEntity();
+        smallCube.add<engine::components::Name>(engine::components::Name{"Cube"});
         smallCube.transform().position = {1.5f, 0.0f, -1.0f};
         smallCube.transform().scale = math::Vec3(0.5f);
         smallCube.add<engine::components::StaticMesh>(engine::components::StaticMesh{cubeMesh});
+
+        engine::Entity sun = scene.createEntity();
+        sun.add<engine::components::Name>(engine::components::Name{"Sun"});
+        sun.transform().position = {0.0f, 3.0f, 0.0f};
+        sun.transform().rotation = math::angleAxis(math::radians(50.0f), {0.0f, 1.0f, 0.0f}) * math::angleAxis(math::radians(-60.0f), {1.0f, 0.0f, 0.0f});
+        sun.add<engine::components::DirectionalLight>();
+
+        engine::Entity sky = scene.createEntity();
+        sky.add<engine::components::Name>(engine::components::Name{"Sky"});
+        sky.add<engine::components::Sky>();
 
         return testScene;
     }

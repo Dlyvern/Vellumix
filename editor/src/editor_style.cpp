@@ -97,4 +97,17 @@ namespace vlx::editor
         colors[ImGuiCol_ModalWindowDimBg] = ImVec4(0.090f, 0.098f, 0.110f, 0.60f);
     }
 
+    void applyVellumGizmoStyle(ImGuizmo::Style& style)
+    {
+        ImVec4* colors = style.Colors;
+
+        colors[ImGuizmo::DIRECTION_X] = ImVec4(0.851f, 0.361f, 0.333f, 1.00f);
+        colors[ImGuizmo::DIRECTION_Y] = ImVec4(0.549f, 0.761f, 0.361f, 1.00f);
+        colors[ImGuizmo::DIRECTION_Z] = ImVec4(0.361f, 0.561f, 0.863f, 1.00f);
+        colors[ImGuizmo::PLANE_X] = ImVec4(0.851f, 0.361f, 0.333f, 0.38f);
+        colors[ImGuizmo::PLANE_Y] = ImVec4(0.549f, 0.761f, 0.361f, 0.38f);
+        colors[ImGuizmo::PLANE_Z] = ImVec4(0.361f, 0.561f, 0.863f, 0.38f);
+        colors[ImGuizmo::SELECTION] = ImVec4(0.863f, 0.784f, 0.620f, 1.00f);
+    }
+
 } //namespace vlx::editor

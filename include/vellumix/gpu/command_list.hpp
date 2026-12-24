@@ -22,6 +22,12 @@ namespace vlx::gpu
         float a{1};
     };
 
+    struct DepthAttachment
+    {
+        TextureHandle texture;
+        bool store{false};
+    };
+
     enum class IndexType
     {
         Uint16,
@@ -49,10 +55,11 @@ namespace vlx::gpu
         CommandList& operator=(const CommandList&) = delete;
 
         // False if rendering did not start, then do not draw or call endRendering
-        [[nodiscard]] bool beginRendering(TextureHandle target, const std::optional<ClearColor>& clear, TextureHandle depth = {});
+        [[nodiscard]] bool beginRendering(TextureHandle target, const std::optional<ClearColor>& clear, const DepthAttachment& depth = {});
         void endRendering();
 
         void setScissor(const Rect2D& rect);
+        void setViewport(const Rect2D& rect);
 
         void bindPipeline(const GraphicsPipelineDesc& desc);
         void draw(uint32_t vertexCount);
@@ -66,6 +73,7 @@ namespace vlx::gpu
         void bindIndexBuffer(const FrameMemory& memory, IndexType type = IndexType::Uint32);
 
         void transition(TextureHandle texture, TextureState state);
+        void copyToBuffer(TextureHandle texture, const Buffer& buffer);
 
         void beginGpuZone(std::string_view name);
         void endGpuZone();

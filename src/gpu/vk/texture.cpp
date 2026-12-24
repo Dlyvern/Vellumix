@@ -40,9 +40,11 @@ namespace vlx::gpu
             textureInfo.dataSize = vk::getTextureSize(textureInfo.format, textureInfo.extent, desc.mipLevels);
 
         if(desc.usage == TextureUsage::ColorTarget)
-            textureInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            textureInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         else if(desc.usage == TextureUsage::DepthTarget)
             textureInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        else if(desc.usage == TextureUsage::SampledDepthTarget)
+            textureInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         else if(desc.usage == TextureUsage::Sampled)
             textureInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         else

@@ -87,6 +87,11 @@ namespace vlx::editor
         m_scene = scene;
     }
 
+    void StatsPanel::setSceneRenderer(const engine::SceneRenderer* sceneRenderer)
+    {
+        m_sceneRenderer = sceneRenderer;
+    }
+
     void StatsPanel::resetFrameTimes()
     {
         m_timer.reset();
@@ -129,6 +134,8 @@ namespace vlx::editor
 
         m_waitMs = m_frame.fenceWaitMs + m_frame.acquireWaitMs + m_frame.presentWaitMs;
         m_cpuWorkMs = std::max(m_timer.getSample(0) - m_waitMs, 0.0f);
+
+        m_sceneStats = m_sceneRenderer ? m_sceneRenderer->getStats() : engine::SceneRenderer::Stats{};
 
         m_entityCount = 0;
         m_staticMeshCount = 0;
@@ -370,6 +377,15 @@ namespace vlx::editor
         }
 
         ImGui::Text("Entities %u   Static meshes %u", m_entityCount, m_staticMeshCount);
+
+        if(m_sceneRenderer)
+            ImGui::Text("Visible %u / %u   Culled %u", m_sceneStats.visibleObjects, m_sceneStats.objects, m_sceneStats.objects - m_sceneStats.visibleObjects);
+
+        if(m_sceneRenderer)
+            ImGui::Text("Shadow casters %u (all cascades)", m_sceneStats.shadowCasters);
+
+        if(m_sceneRenderer)
+            ImGui::Text("Lights %u / %u", m_sceneStats.visibleLights, m_sceneStats.lights);
     }
 
 } //namespace vlx::editor

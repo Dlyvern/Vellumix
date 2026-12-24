@@ -27,6 +27,8 @@ namespace vlx::gpu
                     return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
                 case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
                     return {VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, forRead ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : VK_ACCESS_2_NONE};
+                case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+                    return {VK_PIPELINE_STAGE_2_COPY_BIT, forRead ? VK_ACCESS_2_TRANSFER_READ_BIT : VK_ACCESS_2_NONE};
                 default:
                     return {};
             }
@@ -96,6 +98,85 @@ namespace vlx::gpu
         slot->layout = newLayout;
     }
 
+    void CommandList::copyToBuffer(TextureHandle texture, const Buffer& buffer)
+    {
+        auto slot = m_impl->texturePool->get(texture);
+        const vk::BufferSlot* bufferSlot = m_impl->bufferPool->get(buffer.impl().handle);
+
+        if(!slot || !bufferSlot)
+        {
+            VLX_ERROR("Failed to find texture or buffer to copy");
+            return;
+        }
+
+        if(vk::isDepthFormat(slot->format))
+        {
+            VLX_ERROR("Copying a depth texture to a buffer is not supported");
+            return;
+        }
+
+        if(vk::getMipSize(slot->format, slot->extent, 0) > bufferSlot->size)
+        {
+            VLX_ERROR("Buffer is too small for the texture copy");
+            return;
+        }
+
+        if(slot->layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+        {
+            const LayoutAccess src = getLayoutAccess(slot->layout, false);
+
+            VkImageMemoryBarrier2 imageBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+            imageBarrier.srcStageMask = src.stage;
+            imageBarrier.srcAccessMask = src.access;
+            imageBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+            imageBarrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+            imageBarrier.oldLayout = slot->layout;
+            imageBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            imageBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            imageBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            imageBarrier.image = slot->image;
+            imageBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, slot->mipLevels, 0, 1};
+
+            VkDependencyInfo imageDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            imageDependency.imageMemoryBarrierCount = 1;
+            imageDependency.pImageMemoryBarriers = &imageBarrier;
+
+            vkCmdPipelineBarrier2(m_impl->commandBuffer, &imageDependency);
+
+            slot->layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        }
+
+        VkBufferImageCopy2 region{VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {slot->extent.width, slot->extent.height, 1};
+
+        VkCopyImageToBufferInfo2 copyInfo{VK_STRUCTURE_TYPE_COPY_IMAGE_TO_BUFFER_INFO_2};
+        copyInfo.srcImage = slot->image;
+        copyInfo.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        copyInfo.dstBuffer = bufferSlot->buffer;
+        copyInfo.regionCount = 1;
+        copyInfo.pRegions = &region;
+
+        vkCmdCopyImageToBuffer2(m_impl->commandBuffer, &copyInfo);
+
+        VkBufferMemoryBarrier2 hostBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+        hostBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        hostBarrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        hostBarrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+        hostBarrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+        hostBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        hostBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        hostBarrier.buffer = bufferSlot->buffer;
+        hostBarrier.offset = 0;
+        hostBarrier.size = VK_WHOLE_SIZE;
+
+        VkDependencyInfo hostDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        hostDependency.bufferMemoryBarrierCount = 1;
+        hostDependency.pBufferMemoryBarriers = &hostBarrier;
+
+        vkCmdPipelineBarrier2(m_impl->commandBuffer, &hostDependency);
+    }
+
     FrameMemory CommandList::allocateFrameMemory(uint64_t size, uint64_t alignment)
     {
         if(size == 0 || !m_impl->frameMemoryData)
@@ -163,6 +244,19 @@ namespace vlx::gpu
 
         vkCmdSetScissor(m_impl->commandBuffer, 0, 1,
             &scissor);
+    }
+
+    void CommandList::setViewport(const Rect2D& rect)
+    {
+        VkViewport viewport{};
+        viewport.x = static_cast<float>(rect.x);
+        viewport.y = static_cast<float>(rect.y);
+        viewport.width = static_cast<float>(rect.width);
+        viewport.height = static_cast<float>(rect.height);
+        viewport.minDepth = 0.0f;
+        viewport.maxDepth = 1.0f;
+
+        vkCmdSetViewport(m_impl->commandBuffer, 0, 1, &viewport);
     }
 
     void CommandList::bindVertexBuffer(const Buffer& buffer)
@@ -241,74 +335,80 @@ namespace vlx::gpu
         ++m_impl->drawCalls;
     }
 
-    bool CommandList::beginRendering(TextureHandle target, const std::optional<ClearColor>& clear, TextureHandle depth)
+    bool CommandList::beginRendering(TextureHandle target, const std::optional<ClearColor>& clear, const DepthAttachment& depth)
     {
-        if(!target.valid())
+        if(!target.valid() && !depth.texture.valid())
         {
             VLX_ERROR("Not valid rendering target");
             return false;
         }
 
         auto texture = m_impl->texturePool->get(target);
-        auto depthTexture = m_impl->texturePool->get(depth);
+        auto depthTexture = m_impl->texturePool->get(depth.texture);
 
-        if(!depthTexture && depth.valid())
+        if(!depthTexture && depth.texture.valid())
         {
             VLX_ERROR("Depth texture was requested but failed to find");
             return false;
         }
 
-        if(!texture)
+        if(!texture && target.valid())
         {
             VLX_ERROR("Failed to find texture to start render");
             return false;
         }
 
         //TODO yeah this looks funny
-        std::vector<VkImageMemoryBarrier2> barriers(depthTexture ? 2 : 1);
+        std::vector<VkImageMemoryBarrier2> barriers;
 
-        barriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-        barriers[0].srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-        barriers[0].srcAccessMask = clear ? 0 : VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-        barriers[0].dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-        barriers[0].dstAccessMask = clear
+        if(texture)
+        {
+            VkImageMemoryBarrier2& barrier = barriers.emplace_back(VkImageMemoryBarrier2{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2});
+            barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT;
+            barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            barrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            barrier.dstAccessMask = clear
                                         ? VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
                                         : VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-        barriers[0].oldLayout = clear ? VK_IMAGE_LAYOUT_UNDEFINED : texture->layout;
-        barriers[0].newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        barriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barriers[0].image = texture->image;
-        barriers[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            barrier.oldLayout = clear ? VK_IMAGE_LAYOUT_UNDEFINED : texture->layout;
+            barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = texture->image;
+            barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        }
 
         if(depthTexture)
         {
-            barriers[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-            barriers[1].srcStageMask = VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-            barriers[1].srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-            barriers[1].dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-            barriers[1].dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-            barriers[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            barriers[1].newLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-            barriers[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barriers[1].image = depthTexture->image;
-            barriers[1].subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+            VkImageMemoryBarrier2& barrier = barriers.emplace_back(VkImageMemoryBarrier2{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2});
+            barrier.srcStageMask = VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            barrier.srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            barrier.dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            barrier.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = depthTexture->image;
+            barrier.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
         }
 
         VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-        dependency.imageMemoryBarrierCount = barriers.size();
+        dependency.imageMemoryBarrierCount = static_cast<uint32_t>(barriers.size());
         dependency.pImageMemoryBarriers = barriers.data();
 
         vkCmdPipelineBarrier2(m_impl->commandBuffer, &dependency);
-        
-        texture->layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+        if(texture)
+            texture->layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 
         if(depthTexture)
             depthTexture->layout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
 
+        const VkExtent2D extent = texture ? texture->extent : depthTexture->extent;
+
         VkRenderingAttachmentInfo colorAttachmentInfo{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        colorAttachmentInfo.imageView = texture->view;
+        colorAttachmentInfo.imageView = texture ? texture->view : VK_NULL_HANDLE;
         colorAttachmentInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         colorAttachmentInfo.resolveMode = VK_RESOLVE_MODE_NONE;
         colorAttachmentInfo.resolveImageView = VK_NULL_HANDLE;
@@ -324,12 +424,12 @@ namespace vlx::gpu
         VkRenderingInfo renderingInfo{VK_STRUCTURE_TYPE_RENDERING_INFO};
         renderingInfo.renderArea = {
             .offset = {0, 0},
-            .extent = texture->extent
+            .extent = extent
         };
 
         renderingInfo.layerCount = 1;
-        renderingInfo.colorAttachmentCount = 1;
-        renderingInfo.pColorAttachments = &colorAttachmentInfo;
+        renderingInfo.colorAttachmentCount = texture ? 1 : 0;
+        renderingInfo.pColorAttachments = texture ? &colorAttachmentInfo : nullptr;
         renderingInfo.pDepthAttachment = nullptr;
         renderingInfo.pStencilAttachment = nullptr;
 
@@ -339,7 +439,7 @@ namespace vlx::gpu
             depthAttachment.imageView = depthTexture->view;
             depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
             depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            depthAttachment.storeOp = depth.store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
             depthAttachment.clearValue.depthStencil = {1.0f, 0};
             renderingInfo.pDepthAttachment = &depthAttachment;
         }
@@ -351,13 +451,13 @@ namespace vlx::gpu
         VkViewport viewport{};
         viewport.x = 0.0f;
         viewport.y = 0.0f;
-        viewport.width = static_cast<float>(texture->extent.width);
-        viewport.height = static_cast<float>(texture->extent.height);
+        viewport.width = static_cast<float>(extent.width);
+        viewport.height = static_cast<float>(extent.height);
         viewport.minDepth = 0.0f;
         viewport.maxDepth = 1.0f;
 
         VkRect2D scissor{};
-        scissor.extent = texture->extent;
+        scissor.extent = extent;
 
         vkCmdSetViewport(m_impl->commandBuffer, 0, 1, &viewport);
 

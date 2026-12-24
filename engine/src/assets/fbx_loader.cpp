@@ -180,6 +180,11 @@ namespace vlx::engine::assets
             materialData.metallicTexture = textureIndex(metalness);
             materialData.roughnessTexture = textureIndex(pbr.roughness);
             materialData.occlusionTexture = textureIndex(pbr.ambient_occlusion);
+            materialData.specularTexture = textureIndex(pbr.specular_color);
+
+            if(materialData.specularTexture == kInvalidIndex)
+                materialData.specularTexture = textureIndex(src->fbx.specular_color);
+
             materialData.emissiveTexture = textureIndex(pbr.emission_color);
             materialData.opacityTexture = textureIndex(pbr.opacity);
             materialData.alphaMode = materialData.opacityTexture != kInvalidIndex ? AlphaMode::Mask : AlphaMode::Opaque;

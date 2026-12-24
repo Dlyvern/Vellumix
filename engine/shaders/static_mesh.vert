@@ -20,15 +20,21 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Ob
     ObjectData items[];
 };
 
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Instances
+{
+    uint items[];
+};
+
 layout(push_constant) uniform PushConstants
 {
     mat4 viewProjection;
     Objects objects;
+    layout(offset = 96) Instances instances;
 } pc;
 
 void main()
 {
-    ObjectData object = pc.objects.items[gl_InstanceIndex];
+    ObjectData object = pc.objects.items[pc.instances.items[gl_InstanceIndex]];
     vec4 worldPosition = object.model * vec4(inPosition, 1.0);
     gl_Position = pc.viewProjection * worldPosition;
     outUv = inUv;

@@ -71,6 +71,18 @@ namespace vlx::core
                     fn(slot.value);
         }
 
+        template <typename Fn>
+        void forEachWithHandle(Fn&& fn)
+        {
+            for (uint32_t index = 0; index < m_slots.size(); ++index)
+            {
+                Slot& slot = m_slots[index];
+
+                if (slot.alive)
+                    fn(HandleT{index, slot.generation}, slot.value);
+            }
+        }
+
         uint32_t getCount() const
         {
             return static_cast<uint32_t>(m_slots.size() - m_free.size());

@@ -49,16 +49,29 @@ add_library(imgui STATIC
     ${CMAKE_CURRENT_LIST_DIR}/imgui/imgui_draw.cpp
     ${CMAKE_CURRENT_LIST_DIR}/imgui/imgui_tables.cpp
     ${CMAKE_CURRENT_LIST_DIR}/imgui/imgui_widgets.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/imgui/misc/cpp/imgui_stdlib.cpp
 )
 
 target_include_directories(imgui PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/imgui
+    ${CMAKE_CURRENT_LIST_DIR}/imgui/misc/cpp
 )
 
 target_compile_definitions(imgui PUBLIC
     "ImTextureID_Invalid=((ImTextureID)-1)"
     IMGUI_DISABLE_OBSOLETE_FUNCTIONS
 )
+
+# imguizmo
+add_library(imguizmo STATIC
+    ${CMAKE_CURRENT_LIST_DIR}/imguizmo/src/ImGuizmo.cpp
+)
+
+target_include_directories(imguizmo PUBLIC
+    ${CMAKE_CURRENT_LIST_DIR}/imguizmo/src
+)
+
+target_link_libraries(imguizmo PUBLIC imgui)
 
 # ufbx
 add_library(ufbx STATIC
@@ -68,3 +81,8 @@ add_library(ufbx STATIC
 target_include_directories(ufbx PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/ufbx
 )
+
+# json
+set(JSON_BuildTests OFF CACHE BOOL "Disable json tests" FORCE)
+set(JSON_Install OFF CACHE BOOL "Disable json install target" FORCE)
+add_subdirectory(json)

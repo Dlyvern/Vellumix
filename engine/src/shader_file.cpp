@@ -1,10 +1,10 @@
-#include "spirv.hpp"
+#include "engine/shader_file.hpp"
 
 #include "vellumix/core/log.hpp"
 
 #include <fstream>
 
-namespace vlx::editor
+namespace vlx::engine
 {
     std::vector<uint32_t> loadSpirv(const std::filesystem::path& path)
     {
@@ -25,5 +25,4 @@ namespace vlx::editor
 
         return code;
     }
-
-} //namespace vlx::editor
+} //namespace vlx::engine

@@ -129,6 +129,21 @@ namespace vlx::engine
         m_orthographicSize = std::max(size, 0.001f);
     }
 
+    float Camera::getExposure() const
+    {
+        return m_exposure;
+    }
+
+    float Camera::getExposureScale() const
+    {
+        return 1.0f / (1.2f * std::exp2(m_exposure));
+    }
+
+    void Camera::setExposure(float ev100)
+    {
+        m_exposure = ev100;
+    }
+
     void Camera::setPosition(const vlx::math::Vec3 &position)
     {
         m_position = position;

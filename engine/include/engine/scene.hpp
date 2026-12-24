@@ -51,8 +51,13 @@ namespace vlx::engine
 
         Entity createEntity();
 
+        std::unique_ptr<Scene> clone() const;
+
         // fn(Entity, T&). Do not add or remove T inside fn
         template<typename T, typename Fn> void each(Fn&& fn);
+
+        template <typename Fn>
+        void eachEntity(Fn&& fn);
 
         const std::string& getName() const;
         uint32_t getEntityCount() const;
@@ -134,6 +139,15 @@ namespace vlx::engine
         components->each([this, &fn](EntityId id, T& component)
         {
             fn(Entity(this, id), component);
+        });
+    }
+
+    template <typename Fn>
+    void Scene::eachEntity(Fn&& fn)
+    {
+        m_entities.forEachWithHandle([this, &fn](EntityId id, components::Transform&)
+        {
+            fn(Entity(this, id));
         });
     }
 

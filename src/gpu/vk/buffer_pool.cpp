@@ -81,17 +81,33 @@ namespace vlx::gpu::vk
         bufferInfo.size = desc.size;
         bufferInfo.usage = toVkBufferUsage(desc.usage);
 
+        const bool readback = desc.usage == BufferUsage::Readback;
+
         VmaAllocationCreateInfo allocInfo = {};
         allocInfo.usage = VMA_MEMORY_USAGE_AUTO;
-        allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+        allocInfo.flags = readback ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
 
-        if(VkResult result = vmaCreateBuffer(m_context.getAllocator(), &bufferInfo, &allocInfo, &bufferSlot.buffer, &bufferSlot.allocation, nullptr); result != VK_SUCCESS)
+        VmaAllocationInfo allocationInfo{};
+
+        if(VkResult result = vmaCreateBuffer(m_context.getAllocator(), &bufferInfo, &allocInfo, &bufferSlot.buffer, &bufferSlot.allocation, &allocationInfo); result != VK_SUCCESS)
         {
             VLX_ERROR("Failed to create buffer: {}", vkResultToString(result));
             return {};
         }
 
         bufferSlot.size = desc.size;
+
+        if(readback)
+        {
+            if(!allocationInfo.pMappedData)
+            {
+                VLX_ERROR("Readback buffer has no mapped pointer");
+                vmaDestroyBuffer(m_context.getAllocator(), bufferSlot.buffer, bufferSlot.allocation);
+                return {};
+            }
+
+            bufferSlot.mapped = allocationInfo.pMappedData;
+        }
 
         if(desc.data)
         {

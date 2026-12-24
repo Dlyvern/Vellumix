@@ -5,6 +5,7 @@
 #include "zone_averager.hpp"
 
 #include "engine/scene.hpp"
+#include "engine/scene_renderer.hpp"
 #include "vellumix/core/profiler.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/stats.hpp"
@@ -21,6 +22,7 @@ namespace vlx::editor
         StatsPanel(gpu::Device& device, graph::RenderGraph& renderGraph, const core::CpuProfiler& profiler);
 
         void setScene(engine::Scene* scene);
+        void setSceneRenderer(const engine::SceneRenderer* sceneRenderer);
 
         void tick(bool record);
         void resetFrameTimes();
@@ -41,6 +43,8 @@ namespace vlx::editor
         graph::RenderGraph& m_renderGraph;
         const core::CpuProfiler& m_profiler;
         engine::Scene* m_scene{nullptr};
+        const engine::SceneRenderer* m_sceneRenderer{nullptr};
+        engine::SceneRenderer::Stats m_sceneStats;
 
         FrameTimer m_timer;
         Clock::time_point m_lastRefresh;

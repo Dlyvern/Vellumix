@@ -7,6 +7,7 @@
 #include "vellumix/core/pool.hpp"
 #include "vellumix/gpu/buffer.hpp"
 #include "vellumix/gpu/texture.hpp"
+#include "vellumix/math/aabb.hpp"
 #include "vellumix/math/math.hpp"
 
 #include <cstdint>
@@ -25,7 +26,11 @@ namespace vlx::engine
         std::string name;
         TextureId baseColor;
         TextureId normal;
+        TextureId orm;
         math::Vec4 baseColorFactor{1.0f};
+        float metallic{0.0f};
+        float roughness{0.5f};
+        float occlusionStrength{1.0f};
         assets::AlphaMode alphaMode{assets::AlphaMode::Opaque};
         float alphaCutoff{0.5f};
         bool doubleSided{false};
@@ -44,6 +49,7 @@ namespace vlx::engine
         std::unique_ptr<gpu::Buffer> vertexBuffer;
         std::unique_ptr<gpu::Buffer> indexBuffer;
         std::vector<MeshSection> sections;
+        math::AABB bounds;
     };
 
     class AssetStore
@@ -69,6 +75,12 @@ namespace vlx::engine
         void remove(MeshId id) { m_meshes.remove(id); }
         void remove(MaterialId id) { m_materials.remove(id); }
         void remove(TextureId id) { m_textures.remove(id); }
+
+        template<typename Fn>
+        void eachMesh(Fn&& fn)
+        {
+            m_meshes.forEachWithHandle([&fn](MeshId id, const Mesh& mesh) { fn(id, mesh); });
+        }
 
         uint32_t getMeshCount() const { return m_meshes.getCount(); }
         uint32_t getMaterialCount() const { return m_materials.getCount(); }

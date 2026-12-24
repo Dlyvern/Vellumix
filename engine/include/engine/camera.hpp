@@ -33,6 +33,8 @@ namespace vlx::engine
         [[nodiscard]] float getAspect() const;
         [[nodiscard]] ProjectionMode getProjectionMode() const;
         [[nodiscard]] float getOrthographicSize() const;
+        [[nodiscard]] float getExposure() const;
+        [[nodiscard]] float getExposureScale() const;
 
         void setYaw(float yaw);
         void setPitch(float pitch);
@@ -43,6 +45,7 @@ namespace vlx::engine
         void setFar(float farPlane);
         void setProjectionMode(ProjectionMode mode);
         void setOrthographicSize(float size);
+        void setExposure(float ev100);
 
         ~Camera() = default;
 
@@ -62,6 +65,7 @@ namespace vlx::engine
         float m_near{0.1f};
         float m_far{1000.0f};
         float m_orthographicSize{10.0f};
+        float m_exposure{15.0f};
         ProjectionMode m_projectionMode{ProjectionMode::Perspective};
     };
 

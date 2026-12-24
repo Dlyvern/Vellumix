@@ -29,6 +29,12 @@ namespace vlx::gpu
         m_impl->pool->destroy(m_impl->handle);
     }
     
+    const void* Buffer::getMappedData() const
+    {
+        const vk::BufferSlot* slot = m_impl->pool->get(m_impl->handle);
+        return slot ? slot->mapped : nullptr;
+    }
+
     Buffer::Impl& Buffer::impl()
     {
         return *m_impl;

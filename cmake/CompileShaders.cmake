@@ -4,6 +4,9 @@ if(NOT GLSLC)
     message(FATAL_ERROR "glslc not found. Install the Vulkan SDK, or pass -DGLSLC=<path to glslc>.")
 endif()
 
+set(VLX_SHADER_INCLUDE_DIR ${CMAKE_CURRENT_LIST_DIR}/../shaders)
+cmake_path(ABSOLUTE_PATH VLX_SHADER_INCLUDE_DIR NORMALIZE)
+
 # vlx_compile_shaders(<target> shaders/a.vert shaders/a.frag ...)
 # Compiles GLSL to <build dir>/shaders/<name>.spv and defines VLX_SHADER_DIR for <target>.
 function(vlx_compile_shaders target)
@@ -17,7 +20,7 @@ function(vlx_compile_shaders target)
 
         add_custom_command(
             OUTPUT  ${output}
-            COMMAND ${GLSLC} --target-env=vulkan1.3 $<$<CONFIG:Debug>:-g> -MD -MF ${output}.d -o ${output} ${source}
+            COMMAND ${GLSLC} --target-env=vulkan1.3 $<$<CONFIG:Debug>:-g> -I ${VLX_SHADER_INCLUDE_DIR} -MD -MF ${output}.d -o ${output} ${source}
             DEPENDS ${source}
             DEPFILE ${output}.d
             COMMENT "Compiling shader ${name}"

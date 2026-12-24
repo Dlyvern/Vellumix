@@ -12,21 +12,88 @@
 
 #include "engine/asset_store.hpp"
 #include "engine/scene_renderer.hpp"
+#include "engine/sky_renderer.hpp"
+#include "engine/script/script_registry.hpp"
+#include "engine/script/script_runner.hpp"
+#include "engine/tonemapper.hpp"
 #include "engine/world.hpp"
 
 #include "vellumix/math/math.hpp"
 
 #include "editor.hpp"
 #include "editor_camera.hpp"
+#include "entity_picker.hpp"
+#include "selection_outline.hpp"
+#include "spinner.hpp"
 #include "test_scene.hpp"
+#include "tools/remote_control.hpp"
+#include "viewport_capture.hpp"
+
+#include "vellumix/remote/protocol.hpp"
+
+#include <charconv>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+
+namespace
+{
+    struct Arguments
+    {
+        std::string image;
+        uint16_t port{vlx::remote::k_defaultPort};
+        bool remote{true};
+        bool focus{true};
+    };
+
+    Arguments parseArguments(int argc, char** argv)
+    {
+        Arguments arguments;
+
+        for(int i = 1; i < argc; ++i)
+        {
+            const std::string_view argument = argv[i];
+
+            if(argument == "--no-remote")
+            {
+                arguments.remote = false;
+            }
+            else if(argument == "--no-focus")
+            {
+                arguments.focus = false;
+            }
+            else if(argument == "--port")
+            {
+                const std::string_view text = i + 1 < argc ? argv[++i] : "";
+                uint16_t port = 0;
+                const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), port);
+
+                if(error == std::errc{} && end == text.data() + text.size() && port != 0)
+                    arguments.port = port;
+                else
+                    VLX_WARN("Invalid port \"{}\", using {}", text, arguments.port);
+            }
+            else
+            {
+                arguments.image = argument;
+            }
+        }
+
+        return arguments;
+    }
+} //namespace
 
 int main(int argc, char** argv)
 {
+    const Arguments arguments = parseArguments(argc, argv);
+
     vlx::platform::WindowDesc windowDesc;
     // If device creation takes a long time, user just see freezed window, hide
     // it
 
     windowDesc.hiddenOnCreation = true;
+    windowDesc.focusOnShow = arguments.focus;
 
     auto window = vlx::platform::Window::create(windowDesc);
 
@@ -56,31 +123,76 @@ int main(int argc, char** argv)
     if(!renderGraph)
         return 1;
 
-    if(argc < 2)
+    if(arguments.image.empty())
         VLX_WARN("No image given, usage: vellumix_editor <path to image>");
 
     vlx::engine::AssetStore assets;
 
-    auto sceneRenderer = vlx::engine::SceneRenderer::create(assets, swapchain->getImageFormat(), vlx::graph::RenderGraph::k_depthFormat);
+    auto sceneRenderer = vlx::engine::SceneRenderer::create(assets, vlx::gpu::Format::RGBA16Sfloat, vlx::graph::RenderGraph::k_depthFormat);
 
     if(!sceneRenderer)
+        return 1;
+
+    auto skyRenderer = vlx::engine::SkyRenderer::create(vlx::gpu::Format::RGBA16Sfloat);
+
+    if(!skyRenderer)
+        return 1;
+
+    auto tonemapper = vlx::engine::Tonemapper::create(swapchain->getImageFormat());
+
+    if(!tonemapper)
         return 1;
 
     vlx::engine::World world;
     auto& scene = world.createScene("Test");
 
-    const vlx::editor::TestScene testScene = vlx::editor::createTestScene(*device, assets, scene, argc > 1 ? argv[1] : "");
-    vlx::engine::Entity cube = testScene.spinningCube;
+    const vlx::editor::TestScene testScene = vlx::editor::createTestScene(*device, assets, scene, arguments.image);
 
-    const auto startTime = std::chrono::steady_clock::now();
+    vlx::engine::script::ScriptRegistry scriptRegistry;
+    scriptRegistry.add<vlx::editor::Spinner>("Spinner");
+
+    vlx::engine::script::ScriptRunner scriptRunner;
+    scriptRunner.add(testScene.spinningCube, scriptRegistry.create("Spinner"));
 
     vlx::editor::EditorCamera editorCamera;
 
     sceneRenderer->setScene(&scene);
     sceneRenderer->setCamera(&editorCamera.getCamera());
+    sceneRenderer->setSky(skyRenderer.get());
+    skyRenderer->setScene(&scene);
+    skyRenderer->setCamera(&editorCamera.getCamera());
     const vlx::graph::TargetHandle viewport = renderGraph->createTarget({"Viewport", swapchain->getImageFormat(), {1280, 720}});
 
-    sceneRenderer->addPasses(*renderGraph, viewport);
+    const vlx::graph::TargetHandle sceneColor = renderGraph->createTarget({"Scene color", vlx::gpu::Format::RGBA16Sfloat, {}, viewport});
+
+    skyRenderer->addLightingPasses(*renderGraph);
+    sceneRenderer->addPasses(*renderGraph, sceneColor);
+    skyRenderer->addSkyPasses(*renderGraph, sceneColor, sceneRenderer->getDepthTarget());
+    tonemapper->addPasses(*renderGraph, sceneColor, viewport);
+
+    auto selectionOutline = vlx::editor::SelectionOutline::create(assets, swapchain->getImageFormat());
+
+    if(!selectionOutline)
+        return 1;
+
+    selectionOutline->setCamera(&editorCamera.getCamera());
+    selectionOutline->addPasses(*renderGraph, viewport);
+
+    auto entityPicker = vlx::editor::EntityPicker::create(*device, assets);
+
+    if(!entityPicker)
+        return 1;
+
+    entityPicker->setScene(&scene);
+    entityPicker->setCamera(&editorCamera.getCamera());
+    entityPicker->addPasses(*renderGraph, viewport);
+
+    auto viewportCapture = vlx::editor::ViewportCapture::create(*device, swapchain->getImageFormat());
+
+    if(!viewportCapture)
+        return 1;
+
+    viewportCapture->addPasses(*renderGraph, viewport);
 
     auto editor = vlx::editor::Editor::create(*device, *swapchain, *renderGraph, profiler, *window, assets);
 
@@ -89,6 +201,8 @@ int main(int argc, char** argv)
 
     editor->setScene(&scene);
     editor->setViewport(viewport);
+    editor->setCamera(&editorCamera.getCamera());
+    editor->setSceneRenderer(sceneRenderer.get());
 
     auto uiPass = std::make_unique<vlx::graph::RenderGraphPass>();
     uiPass->name = "Editor UI";
@@ -101,6 +215,16 @@ int main(int argc, char** argv)
     };
 
     renderGraph->addPass(std::move(uiPass));
+
+    std::unique_ptr<vlx::editor::tools::RemoteControl> remoteControl;
+
+    if(arguments.remote)
+    {
+        remoteControl = vlx::editor::tools::RemoteControl::create(*editor, editorCamera, *viewportCapture, *renderGraph, *sceneRenderer, profiler, *window, arguments.port);
+
+        if(!remoteControl)
+            VLX_WARN("Remote control is off, port {} is not available", arguments.port);
+    }
 
     window->show();
 
@@ -116,6 +240,10 @@ int main(int argc, char** argv)
         if (window->isMinimized() || framebufferWidth == 0 || framebufferHeight == 0)
         {
             window->waitEvents(0.5);
+
+            if(remoteControl)
+                remoteControl->poll();
+
             continue;
         }
 
@@ -124,7 +252,7 @@ int main(int argc, char** argv)
         {
             vlx::core::CpuZone zone(profiler, "Events");
 
-            if (window->isFocused())
+            if(window->isFocused() || (remoteControl && remoteControl->isBusy()))
                 window->pollEvents();
             else
                 window->waitEvents(0.1);
@@ -133,6 +261,12 @@ int main(int argc, char** argv)
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::min(std::chrono::duration<float>(now - lastFrame).count(), 0.1f);
         lastFrame = now;
+
+        if(remoteControl)
+        {
+            vlx::core::CpuZone zone(profiler, "Remote control");
+            remoteControl->poll();
+        }
 
         {
             vlx::core::CpuZone zone(profiler, "Editor");
@@ -152,14 +286,34 @@ int main(int argc, char** argv)
         }
 
         {
-            vlx::core::CpuZone zone(profiler, "Update");
-
-            const float time = std::chrono::duration<float>(now - startTime).count();
-            cube.transform().rotation = vlx::math::angleAxis(time, {0.0f, 1.0f, 0.0f});
+            vlx::core::CpuZone zone(profiler, "Scripts");
+            scriptRunner.update(dt);
         }
 
         {
             vlx::core::CpuZone zone(profiler, "Render graph");
+
+            if(const auto picked = entityPicker->takeResult())
+                editor->setSelected(*picked);
+
+            if(const auto pick = editor->takePickRequest())
+                entityPicker->requestPick(pick->x, pick->y);
+
+            if(editor->takeFocusRequest())
+                editorCamera.frame(editor->getSelected(), assets);
+
+            editorCamera.animate(dt);
+            editorCamera.getCamera().setExposure(editor->getSettings().exposure);
+            tonemapper->setCurve(editor->getSettings().tonemapCurve);
+            sceneRenderer->setDebugView(editor->getSettings().debugView);
+            sceneRenderer->setAmbientIlluminance(vlx::math::Vec3(editor->getSettings().ambient));
+            sceneRenderer->setLightClustering(editor->getSettings().lightClustering);
+            sceneRenderer->setShadowSettings(editor->getSettings().shadows);
+            skyRenderer->setSettings(editor->getSettings().sky);
+            skyRenderer->setVisible(vlx::engine::showsLighting(editor->getSettings().debugView));
+            skyRenderer->advance(dt);
+
+            selectionOutline->setEntity(editor->getSelected());
             renderGraph->execute(&profiler);
         }
 

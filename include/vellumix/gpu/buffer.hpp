@@ -10,7 +10,7 @@
 
 namespace vlx::gpu
 {
-    enum class BufferUsage { Vertex, Index };
+    enum class BufferUsage { Vertex, Index, Readback };
 
     using BufferHandle = core::Handle<struct BufferTag>;
 
@@ -28,6 +28,8 @@ namespace vlx::gpu
         ~Buffer();
         Buffer(const Buffer&) = delete;
         Buffer& operator=(const Buffer&) = delete;
+
+        const void* getMappedData() const;
 
         struct Impl;
         Impl& impl();

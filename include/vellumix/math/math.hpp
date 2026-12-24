@@ -24,6 +24,8 @@ namespace vlx::math
     inline Vec3 cross(const Vec3& a, const Vec3& b) { return glm::cross(a, b); }
     inline float length(const Vec3& v) { return glm::length(v); }
     inline Vec3 normalize(const Vec3& v) { return glm::normalize(v); }
+    inline Vec3 min(const Vec3& a, const Vec3& b) { return glm::min(a, b); }
+    inline Vec3 max(const Vec3& a, const Vec3& b) { return glm::max(a, b); }
 
     inline Mat4 identity() { return Mat4(1.0f); }
     inline Mat4 inverse(const Mat4& m) { return glm::inverse(m); }
@@ -35,6 +37,10 @@ namespace vlx::math
 
     inline Quat angleAxis(float angle, const Vec3& axis) { return glm::angleAxis(angle, axis); }
     inline Mat4 toMat4(const Quat& q) { return glm::mat4_cast(q); }
+    inline Vec3 eulerAngles(const Quat& q) { return glm::eulerAngles(q); }
+    inline Quat fromEuler(const Vec3& angles) { return Quat(angles); }
+    inline Quat toQuat(const Mat3& m) { return glm::quat_cast(m); }
+    inline Quat normalize(const Quat& q) { return glm::normalize(q); }
 
     inline Mat4 lookAt(const Vec3& eye, const Vec3& target, const Vec3& up) { return glm::lookAt(eye, target, up); }
 

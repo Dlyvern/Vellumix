@@ -14,7 +14,7 @@ namespace vlx::gpu::vk
         try
         {
             return std::unique_ptr<BindlessSet>(new BindlessSet(context));
-        } 
+        }
         catch (const std::exception& ex)
         {
             VLX_ERROR("Failed to create bindless set: {}", ex.what());
@@ -36,7 +36,6 @@ namespace vlx::gpu::vk
         }
 
         VkDescriptorImageInfo imageInfo{};
-        imageInfo.sampler = m_sampler;
         imageInfo.imageView = view;
         imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
@@ -45,7 +44,7 @@ namespace vlx::gpu::vk
         write.dstBinding = 0;
         write.dstArrayElement = index;
         write.descriptorCount = 1;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         write.pImageInfo = &imageInfo;
 
         vkUpdateDescriptorSets(m_context.getDevice(), 1, &write, 0, nullptr);
@@ -54,7 +53,6 @@ namespace vlx::gpu::vk
     void BindlessSet::fill(VkImageView view)
     {
         VkDescriptorImageInfo imageInfo{};
-        imageInfo.sampler = m_sampler;
         imageInfo.imageView = view;
         imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
@@ -65,18 +63,23 @@ namespace vlx::gpu::vk
         write.dstBinding = 0;
         write.dstArrayElement = 0;
         write.descriptorCount = k_maxTextures;  // and write all of them
-        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         write.pImageInfo = infos.data();
 
         vkUpdateDescriptorSets(m_context.getDevice(), 1, &write, 0, nullptr);
     }
-    
+
     void BindlessSet::destroy()
     {
         VkDevice device = m_context.getDevice();
 
-        if(m_sampler)
-            vkDestroySampler(device, m_sampler, nullptr);
+        for(VkSampler& sampler : m_samplers)
+        {
+            if(sampler)
+                vkDestroySampler(device, sampler, nullptr);
+
+            sampler = VK_NULL_HANDLE;
+        }
 
         if(m_pool)
             vkDestroyDescriptorPool(device, m_pool, nullptr); // also frees m_set
@@ -84,7 +87,6 @@ namespace vlx::gpu::vk
         if(m_layout)
             vkDestroyDescriptorSetLayout(device, m_layout, nullptr);
 
-        m_sampler = VK_NULL_HANDLE;
         m_pool = VK_NULL_HANDLE;
         m_set = VK_NULL_HANDLE;
         m_layout = VK_NULL_HANDLE;
@@ -118,37 +120,53 @@ namespace vlx::gpu::vk
     {
         VkDevice device = m_context.getDevice();
 
-        VkDescriptorSetLayoutBinding binding{};
-        binding.binding = 0;
-        binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        binding.descriptorCount = k_maxTextures;
-        binding.stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS;
+        createSamplers();
 
-        VkDescriptorBindingFlags bindingFlags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
-        VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
-        VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+        constexpr uint32_t k_samplerCount = static_cast<uint32_t>(SamplerSlot::Count);
+
+        VkDescriptorSetLayoutBinding bindings[2]{};
+        bindings[0].binding = 0;
+        bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        bindings[0].descriptorCount = k_maxTextures;
+        bindings[0].stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS;
+
+        bindings[1].binding = 1;
+        bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+        bindings[1].descriptorCount = k_samplerCount;
+        bindings[1].stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS;
+        bindings[1].pImmutableSamplers = m_samplers.data();
+
+        const VkDescriptorBindingFlags bindingFlags[2]
+        {
+            VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT,
+            0
+        };
 
         VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
-        flagsInfo.bindingCount = 1;
-        flagsInfo.pBindingFlags = &bindingFlags;
+        flagsInfo.bindingCount = 2;
+        flagsInfo.pBindingFlags = bindingFlags;
 
         VkDescriptorSetLayoutCreateInfo layoutCI{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         layoutCI.pNext = &flagsInfo;
         layoutCI.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-        layoutCI.bindingCount = 1;
-        layoutCI.pBindings = &binding;
+        layoutCI.bindingCount = 2;
+        layoutCI.pBindings = bindings;
 
         if(VkResult result = vkCreateDescriptorSetLayout(device, &layoutCI, nullptr, &m_layout);
             result != VK_SUCCESS)
             throw std::runtime_error("Failed to create descriptor set layout: " + vkResultToString(result));
 
-        VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, k_maxTextures};
+        const VkDescriptorPoolSize poolSizes[2]
+        {
+            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, k_maxTextures},
+            {VK_DESCRIPTOR_TYPE_SAMPLER, k_samplerCount}
+        };
 
         VkDescriptorPoolCreateInfo poolCI{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         poolCI.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
         poolCI.maxSets = 1;
-        poolCI.poolSizeCount = 1;
-        poolCI.pPoolSizes = &poolSize;
+        poolCI.poolSizeCount = 2;
+        poolCI.pPoolSizes = poolSizes;
 
         if(VkResult result = vkCreateDescriptorPool(device, &poolCI, nullptr, &m_pool); result != VK_SUCCESS)
             throw std::runtime_error("Failed to create descriptor pool: " + vkResultToString(result));
@@ -161,23 +179,61 @@ namespace vlx::gpu::vk
 
         if(VkResult result = vkAllocateDescriptorSets(device, &allocateInfo, &m_set); result != VK_SUCCESS)
             throw std::runtime_error("Failed to allocate descriptor sets: " + vkResultToString(result));
+    }
+
+    void BindlessSet::createSamplers()
+    {
+        VkDevice device = m_context.getDevice();
 
         VkPhysicalDeviceProperties properties;
         vkGetPhysicalDeviceProperties(m_context.getPhysicalDevice(), &properties);
 
-        VkSamplerCreateInfo samplerCI{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-        samplerCI.magFilter = VK_FILTER_LINEAR;
-        samplerCI.minFilter = VK_FILTER_LINEAR;
-        samplerCI.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-        samplerCI.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-        samplerCI.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-        samplerCI.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-        samplerCI.anisotropyEnable = VK_TRUE;
-        samplerCI.maxAnisotropy = std::min(16.0f, properties.limits.maxSamplerAnisotropy);
-        samplerCI.maxLod = VK_LOD_CLAMP_NONE;
+        auto makeSampler = [&](SamplerSlot slot, const VkSamplerCreateInfo& samplerCI)
+        {
+            VkSampler& sampler = m_samplers[static_cast<size_t>(slot)];
 
-        if(VkResult result = vkCreateSampler(device, &samplerCI, nullptr, &m_sampler); result != VK_SUCCESS)
-            throw std::runtime_error("Failed to create sampler: " + vkResultToString(result));
+            if(VkResult result = vkCreateSampler(device, &samplerCI, nullptr, &sampler); result != VK_SUCCESS)
+                throw std::runtime_error("Failed to create sampler: " + vkResultToString(result));
+        };
+
+        VkSamplerCreateInfo linearRepeat{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        linearRepeat.magFilter = VK_FILTER_LINEAR;
+        linearRepeat.minFilter = VK_FILTER_LINEAR;
+        linearRepeat.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        linearRepeat.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        linearRepeat.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        linearRepeat.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        linearRepeat.anisotropyEnable = VK_TRUE;
+        linearRepeat.maxAnisotropy = std::min(16.0f, properties.limits.maxSamplerAnisotropy);
+        linearRepeat.maxLod = VK_LOD_CLAMP_NONE;
+        makeSampler(SamplerSlot::LinearRepeat, linearRepeat);
+
+        VkSamplerCreateInfo linearClamp = linearRepeat;
+        linearClamp.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        linearClamp.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        linearClamp.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        makeSampler(SamplerSlot::LinearClamp, linearClamp);
+
+        VkSamplerCreateInfo nearestClamp{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        nearestClamp.magFilter = VK_FILTER_NEAREST;
+        nearestClamp.minFilter = VK_FILTER_NEAREST;
+        nearestClamp.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        nearestClamp.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        nearestClamp.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        nearestClamp.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        nearestClamp.maxLod = VK_LOD_CLAMP_NONE;
+        makeSampler(SamplerSlot::NearestClamp, nearestClamp);
+
+        VkSamplerCreateInfo depthCompare{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        depthCompare.magFilter = VK_FILTER_LINEAR;
+        depthCompare.minFilter = VK_FILTER_LINEAR;
+        depthCompare.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        depthCompare.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        depthCompare.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        depthCompare.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        depthCompare.compareEnable = VK_TRUE;
+        depthCompare.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+        depthCompare.maxLod = 0.0f;
+        makeSampler(SamplerSlot::DepthCompare, depthCompare);
     }
 } //namespace vlx::gpu::vk
-

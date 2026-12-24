@@ -52,6 +52,9 @@ namespace vlx::gpu
         BlendMode blendMode{BlendMode::Opaque};
         bool depthTest{true};
         bool depthWrite{true};
+        bool depthClamp{false};
+        float depthBiasConstant{0.0f};
+        float depthBiasSlope{0.0f};
 
         std::vector<SpecializationConstant> constants;
 

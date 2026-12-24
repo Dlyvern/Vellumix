@@ -95,6 +95,9 @@ namespace vlx::gpu::vk
             case Format::D32Sfloat: return VK_FORMAT_D32_SFLOAT;
             case Format::RGBA8Srgb: return VK_FORMAT_R8G8B8A8_SRGB;
             case Format::RGBA8Unorm: return VK_FORMAT_R8G8B8A8_UNORM;
+            case Format::RGBA16Sfloat: return VK_FORMAT_R16G16B16A16_SFLOAT;
+            case Format::R8Unorm: return VK_FORMAT_R8_UNORM;
+            case Format::R32Uint: return VK_FORMAT_R32_UINT;
             case Format::BC1Unorm: return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
             case Format::BC1Srgb: return VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
             case Format::BC3Unorm: return VK_FORMAT_BC3_UNORM_BLOCK;
@@ -121,7 +124,10 @@ namespace vlx::gpu::vk
             case VK_FORMAT_B8G8R8A8_SRGB:
             case VK_FORMAT_R8G8B8A8_SRGB:
             case VK_FORMAT_R8G8B8A8_UNORM:
+            case VK_FORMAT_R32_UINT:
             case VK_FORMAT_D32_SFLOAT: return {1, 1, 4};
+            case VK_FORMAT_R16G16B16A16_SFLOAT: return {1, 1, 8};
+            case VK_FORMAT_R8_UNORM: return {1, 1, 1};
             case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
             case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: return {4, 4, 8};
             case VK_FORMAT_BC3_UNORM_BLOCK:
@@ -163,6 +169,9 @@ namespace vlx::gpu::vk
             case VK_FORMAT_D32_SFLOAT: return Format::D32Sfloat;
             case VK_FORMAT_R8G8B8A8_SRGB: return Format::RGBA8Srgb;
             case VK_FORMAT_R8G8B8A8_UNORM: return Format::RGBA8Unorm;
+            case VK_FORMAT_R16G16B16A16_SFLOAT: return Format::RGBA16Sfloat;
+            case VK_FORMAT_R8_UNORM: return Format::R8Unorm;
+            case VK_FORMAT_R32_UINT: return Format::R32Uint;
             case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: return Format::BC1Unorm;
             case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: return Format::BC1Srgb;
             case VK_FORMAT_BC3_UNORM_BLOCK: return Format::BC3Unorm;

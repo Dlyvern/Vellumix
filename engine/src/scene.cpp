@@ -14,6 +14,17 @@ namespace vlx::engine
         return Entity(this, m_entities.add(components::Transform{}));
     }
 
+    std::unique_ptr<Scene> Scene::clone() const
+    {
+        auto copy = std::make_unique<Scene>(m_name);
+        copy->m_entities = m_entities;
+
+        for(const auto& [type, components] : m_storages)
+            copy->m_storages.emplace(type, components->clone());
+
+        return copy;
+    }
+
     void Scene::destroyEntity(EntityId entity)
     {
         if(!isAlive(entity))

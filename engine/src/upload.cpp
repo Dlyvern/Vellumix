@@ -44,6 +44,18 @@ namespace vlx::engine
         out.sections.clear();
         out.sections.reserve(data.parts.size());
 
+        if(!data.vertices.empty())
+        {
+            out.bounds.min = data.vertices.front().position;
+            out.bounds.max = data.vertices.front().position;
+
+            for(const assets::MeshVertex& vertex : data.vertices)
+            {
+                out.bounds.min = math::min(out.bounds.min, vertex.position);
+                out.bounds.max = math::max(out.bounds.max, vertex.position);
+            }
+        }
+
         for(const assets::MeshPart& part : data.parts)
         {
             MeshSection& section = out.sections.emplace_back();

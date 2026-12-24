@@ -22,6 +22,7 @@ namespace vlx::gpu
     {
         ColorTarget,
         DepthTarget,
+        SampledDepthTarget,
         Sampled
     };
 

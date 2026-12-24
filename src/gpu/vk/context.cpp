@@ -35,6 +35,7 @@ namespace vlx::gpu::vk
         {
             features.core.features.samplerAnisotropy = VK_TRUE;
             features.core.features.textureCompressionBC = VK_TRUE;
+            features.core.features.depthClamp = VK_TRUE;
 
             features.v12.bufferDeviceAddress = VK_TRUE;
             features.v12.runtimeDescriptorArray = VK_TRUE;
@@ -56,6 +57,7 @@ namespace vlx::gpu::vk
 
             if (!supported.core.features.samplerAnisotropy) return "samplerAnisotropy";
             if (!supported.core.features.textureCompressionBC) return "textureCompressionBC";
+            if (!supported.core.features.depthClamp) return "depthClamp";
 
             if (!supported.v12.bufferDeviceAddress) return "bufferDeviceAddress";
             if (!supported.v12.runtimeDescriptorArray) return "runtimeDescriptorArray";

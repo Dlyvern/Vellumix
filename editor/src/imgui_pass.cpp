@@ -1,6 +1,6 @@
 #include "imgui_pass.hpp"
 
-#include "spirv.hpp"
+#include "engine/shader_file.hpp"
 
 #include "vellumix/core/log.hpp"
 
@@ -32,8 +32,8 @@ namespace vlx::editor
     std::unique_ptr<ImguiPass> ImguiPass::create(gpu::Device& device, gpu::Format colorFormat)
     {
         gpu::GraphicsPipelineDesc desc;
-        desc.vertexShader = loadSpirv(VLX_SHADER_DIR "/imgui.vert.spv");
-        desc.fragmentShader = loadSpirv(VLX_SHADER_DIR "/imgui.frag.spv");
+        desc.vertexShader = engine::loadSpirv(VLX_SHADER_DIR "/imgui.vert.spv");
+        desc.fragmentShader = engine::loadSpirv(VLX_SHADER_DIR "/imgui.frag.spv");
 
         if(desc.vertexShader.empty() || desc.fragmentShader.empty())
             return nullptr;

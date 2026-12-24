@@ -1,7 +1,8 @@
 #version 460
 #extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
 
-layout(set = 0, binding = 0) uniform sampler2D textures[];
+#include "bindless.glsl"
 
 layout(location = 0) in vec2 inUv;
 layout(location = 1) in vec4 inColor;
@@ -23,5 +24,5 @@ vec3 srgbToLinear(vec3 color)
 void main()
 {
     vec4 color = vec4(srgbToLinear(inColor.rgb), inColor.a);
-    outColor = color * texture(textures[nonuniformEXT(pc.textureIndex)], inUv);
+    outColor = color * texture(sampler2D(textures[nonuniformEXT(pc.textureIndex)], samplers[k_samplerLinearRepeat]), inUv);
 }

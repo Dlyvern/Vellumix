@@ -12,6 +12,12 @@ add_subdirectory(vendor SYSTEM)
 
 add_subdirectory(src)
 
+add_subdirectory(net)
+
+add_subdirectory(remote)
+
 add_subdirectory(engine)
 
 add_subdirectory(editor)
+
+add_subdirectory(bridge)

@@ -1,10 +1,72 @@
 #include "editor_camera.hpp"
 
+#include "engine/components/static_mesh.hpp"
+
 #include <algorithm>
 #include <cmath>
 
 namespace vlx::editor
 {
+    namespace
+    {
+        constexpr float k_focusDuration = 0.2f;
+        constexpr float k_focusMargin = 1.1f;
+        constexpr float k_minFocusRadius = 0.05f;
+        constexpr float k_emptyEntityRadius = 0.5f;
+    } //namespace
+
+    void EditorCamera::animate(float dt)
+    {
+        if(!m_focusing)
+            return;
+
+        m_focusTime = std::min(m_focusTime + dt / k_focusDuration, 1.0f);
+
+        const float t = m_focusTime * m_focusTime * (3.0f - 2.0f * m_focusTime);
+        m_camera.setPosition(m_focusFrom + (m_focusTo - m_focusFrom) * t);
+
+        if(m_focusTime >= 1.0f)
+            m_focusing = false;
+    }
+
+    void EditorCamera::focus(const math::Vec3& center, float radius)
+    {
+        const float halfVertical = math::radians(m_camera.getFOV()) * 0.5f;
+        const float halfHorizontal = std::atan(std::tan(halfVertical) * m_camera.getAspect());
+        const float halfFov = std::min(halfVertical, halfHorizontal);
+        const float distance = std::max(radius, k_minFocusRadius) / std::sin(halfFov) * k_focusMargin;
+
+        m_focusFrom = m_camera.getPosition();
+        m_focusTo = center - m_camera.getForward() * distance;
+        m_focusTime = 0.0f;
+        m_focusing = true;
+    }
+
+    void EditorCamera::frame(engine::Entity entity, const engine::AssetStore& assets)
+    {
+        if(!entity.isValid())
+            return;
+
+        const math::Mat4 model = entity.transform().matrix();
+        const engine::components::StaticMesh* staticMesh = entity.get<engine::components::StaticMesh>();
+        const engine::Mesh* mesh = staticMesh ? assets.get(staticMesh->mesh) : nullptr;
+
+        if(!mesh)
+        {
+            focus(math::Vec3(model[3]), k_emptyEntityRadius);
+            return;
+        }
+
+        const math::AABB world = math::transform(mesh->bounds, model);
+
+        focus(math::center(world), math::length(math::extents(world)));
+    }
+
+    void EditorCamera::cancelFocus()
+    {
+        m_focusing = false;
+    }
+
     void EditorCamera::update(const platform::Input& input, platform::Window& window, float dt)
     {
         if(input.wasPressed(platform::MouseButton::Right))
@@ -15,6 +77,8 @@ namespace vlx::editor
 
         if(!input.isDown(platform::MouseButton::Right))
             return;
+
+        m_focusing = false;
 
         const math::Vec2 mouse = input.getMouseDelta();
         m_camera.setYaw(m_camera.getYaw() + mouse.x * m_sensitivity);

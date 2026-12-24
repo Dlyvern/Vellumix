@@ -48,6 +48,7 @@ namespace vlx::platform
 
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
         glfwWindowHint(GLFW_VISIBLE, !desc.hiddenOnCreation);
+        glfwWindowHint(GLFW_FOCUS_ON_SHOW, desc.focusOnShow);
 
         impl->window = glfwCreateWindow(desc.width, desc.height, desc.title.c_str(), nullptr, nullptr);
 

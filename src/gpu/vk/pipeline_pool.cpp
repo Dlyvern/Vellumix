@@ -39,9 +39,9 @@ namespace vlx::gpu::vk
 
     PipelineHandle PipelinePool::create(const GraphicsPipelineDesc& desc)
     {   
-        if (desc.colorFormat == Format::Undefined)
+        if (desc.colorFormat == Format::Undefined && desc.depthFormat == Format::Undefined)
         {
-            VLX_ERROR("Failed to create graphics pipeline: colorFormat is undefined");
+            VLX_ERROR("Failed to create graphics pipeline: colorFormat and depthFormat are both undefined");
             return {};
         }
 
@@ -112,12 +112,17 @@ namespace vlx::gpu::vk
             &shaderModuleCI, nullptr, &vertexShaderModule); result != VK_SUCCESS)
             return fail("Failed to create vertex shader", result);
 
-        shaderModuleCI.codeSize = desc.fragmentShader.size() * sizeof(uint32_t);
-        shaderModuleCI.pCode = desc.fragmentShader.data();
+        const bool hasFragmentShader = !desc.fragmentShader.empty();
 
-        if(VkResult result = vkCreateShaderModule(m_context.getDevice(),
-            &shaderModuleCI, nullptr, &fragmentShaderModule); result != VK_SUCCESS)
-            return fail("Failed to create fragment shader", result);
+        if(hasFragmentShader)
+        {
+            shaderModuleCI.codeSize = desc.fragmentShader.size() * sizeof(uint32_t);
+            shaderModuleCI.pCode = desc.fragmentShader.data();
+
+            if(VkResult result = vkCreateShaderModule(m_context.getDevice(),
+                &shaderModuleCI, nullptr, &fragmentShaderModule); result != VK_SUCCESS)
+                return fail("Failed to create fragment shader", result);
+        }
 
 
         VkPipelineShaderStageCreateInfo stages[2]{};
@@ -179,15 +184,17 @@ namespace vlx::gpu::vk
 
         // Rasterization
         VkPipelineRasterizationStateCreateInfo rasterization{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
-        rasterization.depthClampEnable = VK_FALSE;
+        const bool hasDepthBias = desc.depthBiasConstant != 0.0f || desc.depthBiasSlope != 0.0f;
+
+        rasterization.depthClampEnable = desc.depthClamp ? VK_TRUE : VK_FALSE;
         rasterization.rasterizerDiscardEnable = VK_FALSE;
         rasterization.polygonMode = VK_POLYGON_MODE_FILL;
         rasterization.cullMode = toVkCullMode(desc.cullMode);
         rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-        rasterization.depthBiasEnable = VK_FALSE;
-        rasterization.depthBiasConstantFactor = 0.0f;
+        rasterization.depthBiasEnable = hasDepthBias ? VK_TRUE : VK_FALSE;
+        rasterization.depthBiasConstantFactor = desc.depthBiasConstant;
         rasterization.depthBiasClamp = 0.0f;
-        rasterization.depthBiasSlopeFactor = 0.0f;
+        rasterization.depthBiasSlopeFactor = desc.depthBiasSlope;
         rasterization.lineWidth = 1.0f;
 
         // Multisampling
@@ -219,7 +226,7 @@ namespace vlx::gpu::vk
         VkPipelineColorBlendStateCreateInfo colorBlending{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         colorBlending.logicOpEnable = VK_FALSE;
         colorBlending.logicOp = VK_LOGIC_OP_COPY;
-        colorBlending.attachmentCount = 1;
+        colorBlending.attachmentCount = desc.colorFormat == Format::Undefined ? 0 : 1;
         colorBlending.pAttachments = &blendAttachment;
         colorBlending.blendConstants[0] = 0.0f;
         colorBlending.blendConstants[1] = 0.0f;
@@ -241,7 +248,7 @@ namespace vlx::gpu::vk
         VkPipelineRenderingCreateInfo renderingInfo{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
         renderingInfo.pNext = nullptr;
         renderingInfo.viewMask = 0;
-        renderingInfo.colorAttachmentCount = 1;
+        renderingInfo.colorAttachmentCount = desc.colorFormat == Format::Undefined ? 0 : 1;
         renderingInfo.pColorAttachmentFormats = &colorFormat;
         renderingInfo.depthAttachmentFormat = toVkFormat(desc.depthFormat);
         renderingInfo.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
@@ -250,7 +257,7 @@ namespace vlx::gpu::vk
         VkGraphicsPipelineCreateInfo pipelineInfo{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         pipelineInfo.pNext = &renderingInfo;
         pipelineInfo.flags = 0;
-        pipelineInfo.stageCount = 2;
+        pipelineInfo.stageCount = hasFragmentShader ? 2 : 1;
         pipelineInfo.pStages = stages;
         pipelineInfo.pVertexInputState = &vertexInput;
         pipelineInfo.pInputAssemblyState = &inputAssembly;

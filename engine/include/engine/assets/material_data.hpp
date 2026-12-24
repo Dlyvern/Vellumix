@@ -28,6 +28,7 @@ namespace vlx::engine::assets
         uint32_t metallicTexture{k_noTexture};
         uint32_t roughnessTexture{k_noTexture};
         uint32_t occlusionTexture{k_noTexture};
+        uint32_t specularTexture{k_noTexture};
         uint32_t emissiveTexture{k_noTexture};
         uint32_t opacityTexture{k_noTexture};
 

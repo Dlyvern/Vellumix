@@ -22,3 +22,9 @@
 [submodule "vendor/ufbx"]
 	path = vendor/ufbx
 	url = https://github.com/ufbx/ufbx.git
+[submodule "vendor/imguizmo"]
+	path = vendor/imguizmo
+	url = https://github.com/CedricGuillemet/ImGuizmo.git
+[submodule "vendor/json"]
+	path = vendor/json
+	url = https://github.com/nlohmann/json.git

@@ -37,6 +37,7 @@ namespace vlx::graph
         TargetHandle getBackbuffer() const;
         gpu::Extent2D getExtent(TargetHandle target) const;
         uint32_t getTextureIndex(TargetHandle target) const;
+        gpu::TextureHandle getTexture(TargetHandle target) const;
 
     private:
         struct Target
@@ -44,6 +45,7 @@ namespace vlx::graph
             TargetDesc desc;
             std::unique_ptr<gpu::Texture> texture;
             gpu::Extent2D extent;
+            bool sampled{false};
         };
 
         struct RetiredTexture

@@ -18,6 +18,8 @@ namespace vlx::engine
 
         Scene& createScene(std::string name);
 
+        Scene& copyScene(const Scene& scene);
+
         // Destroys the scene and all its entities, Entity handles into it become invalid
         void destroyScene(Scene& scene);
 

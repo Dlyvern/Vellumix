@@ -13,6 +13,7 @@ namespace vlx::gpu::vk
         {
             case BufferUsage::Vertex: return VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
             case BufferUsage::Index: return VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+            case BufferUsage::Readback: return VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         }
 
         return 0;
@@ -24,6 +25,7 @@ namespace vlx::gpu::vk
         {
             case VK_BUFFER_USAGE_VERTEX_BUFFER_BIT: return BufferUsage::Vertex;
             case VK_BUFFER_USAGE_INDEX_BUFFER_BIT: return BufferUsage::Index;
+            case VK_BUFFER_USAGE_TRANSFER_DST_BIT: return BufferUsage::Readback;
         }
     }
 } //namespace vlx::gpu::vk

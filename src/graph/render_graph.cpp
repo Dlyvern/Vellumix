@@ -36,6 +36,19 @@ namespace vlx::graph
 
     void RenderGraph::addPass(std::unique_ptr<RenderGraphPass> pass)
     {
+        for(const TargetHandle read : pass->reads)
+        {
+            Target* target = m_targets.get(read);
+
+            if(!target || target->sampled)
+                continue;
+
+            target->sampled = true;
+
+            if(target->desc.format == k_depthFormat)
+                recreateTarget(*target, target->extent);
+        }
+
         m_passes.push_back(std::move(pass));
     }
 
@@ -87,7 +100,18 @@ namespace vlx::graph
                     commands.transition(texture, gpu::TextureState::Sampled);
             }
 
-            if(!commands.beginRendering(resolve(pass->color, backbuffer), pass->clear, resolve(pass->depth, backbuffer)))
+            if(!pass->color.valid() && !pass->depth.valid())
+            {
+                if(pass->execute)
+                    pass->execute(commands);
+
+                continue;
+            }
+
+            const Target* depthTarget = m_targets.get(pass->depth);
+            const gpu::DepthAttachment depth{resolve(pass->depth, backbuffer), depthTarget && depthTarget->sampled};
+
+            if(!commands.beginRendering(resolve(pass->color, backbuffer), pass->clear, depth))
                 continue;
 
             if (pass->execute)
@@ -197,6 +221,17 @@ namespace vlx::graph
         return found && found->texture ? found->texture->getIndex() : 0;
     }
 
+    gpu::TextureHandle RenderGraph::getTexture(TargetHandle target) const
+    {
+        if(target == m_backbuffer)
+        {
+            VLX_ERROR("The backbuffer texture changes every frame");
+            return {};
+        }
+
+        return resolve(target, {});
+    }
+
     void RenderGraph::recreateTarget(Target& target, gpu::Extent2D extent)
     {
         if(target.texture)
@@ -210,7 +245,10 @@ namespace vlx::graph
         gpu::TextureDesc desc;
         desc.format = target.desc.format;
         desc.extent = extent;
-        desc.usage = target.desc.format == k_depthFormat ? gpu::TextureUsage::DepthTarget : gpu::TextureUsage::ColorTarget;
+        if(target.desc.format != k_depthFormat)
+            desc.usage = gpu::TextureUsage::ColorTarget;
+        else
+            desc.usage = target.sampled ? gpu::TextureUsage::SampledDepthTarget : gpu::TextureUsage::DepthTarget;
 
         target.texture = gpu::Texture::create(m_device, desc);
 
@@ -220,10 +258,15 @@ namespace vlx::graph
 
     void RenderGraph::resizeFollowers(TargetHandle source, gpu::Extent2D extent)
     {
-        m_targets.forEach([&](Target& target)
+        m_targets.forEachWithHandle([&](TargetHandle handle, Target& target)
         {
-            if(target.desc.sizeOf == source && (target.extent.width != extent.width || target.extent.height != extent.height))
+            if(target.desc.sizeOf != source)
+                return;
+
+            if(target.extent.width != extent.width || target.extent.height != extent.height)
                 recreateTarget(target, extent);
+
+            resizeFollowers(handle, extent);
         });
     }
 

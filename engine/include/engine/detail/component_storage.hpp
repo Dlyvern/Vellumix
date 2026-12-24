@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <utility>
 #include <vector>
+#include <memory>
 
 // Internal: used by Scene's templates, not meant to be used directly
 namespace vlx::engine::detail
@@ -14,6 +15,7 @@ namespace vlx::engine::detail
     {
         virtual ~IComponentStorage() = default;
         virtual void remove(EntityId entity) = 0;
+        virtual std::unique_ptr<IComponentStorage> clone() const = 0;
     };
 
     // Sparse set: components packed in m_dense, m_sparse maps entity index -> position in m_dense
@@ -21,6 +23,11 @@ namespace vlx::engine::detail
     class ComponentStorage : public IComponentStorage
     {
     public:
+        std::unique_ptr<IComponentStorage> clone() const override
+        {
+            return std::make_unique<ComponentStorage<T>>(*this);
+        }
+
         T& add(EntityId entity, T value)
         {
             if(T* existing = get(entity))
