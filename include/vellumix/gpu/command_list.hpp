@@ -1,0 +1,100 @@
+#ifndef VLX_GPU_COMMAND_LIST_HPP
+#define VLX_GPU_COMMAND_LIST_HPP
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string_view>
+
+#include "vellumix/gpu/types.hpp"
+
+#include "texture.hpp"
+#include "pipeline.hpp"
+#include "buffer.hpp"
+
+namespace vlx::gpu
+{
+    struct ClearColor 
+    { 
+        float r{0};
+        float g{0};
+        float b{0};
+        float a{1};
+    };
+
+    struct DepthAttachment
+    {
+        TextureHandle texture;
+        bool store{false};
+    };
+
+    enum class IndexType
+    {
+        Uint16,
+        Uint32
+    };
+
+    struct FrameMemory
+    {
+        void* data{nullptr};
+        uint64_t size{0};
+        BufferHandle buffer;
+        uint64_t offset{0};
+        uint64_t deviceAddress{0};
+
+        bool valid() const { return data != nullptr; }
+    };
+
+    class CommandList
+    {
+    public:
+        struct Impl;
+        explicit CommandList(std::unique_ptr<Impl> impl);
+        ~CommandList();
+        CommandList(const CommandList&) = delete;
+        CommandList& operator=(const CommandList&) = delete;
+
+        // False if rendering did not start, then do not draw or call endRendering
+        [[nodiscard]] bool beginRendering(TextureHandle target, const std::optional<ClearColor>& clear, const DepthAttachment& depth = {});
+        void endRendering();
+
+        void setScissor(const Rect2D& rect);
+        void setViewport(const Rect2D& rect);
+
+        void bindPipeline(const GraphicsPipelineDesc& desc);
+        void draw(uint32_t vertexCount);
+        void drawIndexed(uint32_t indexCount, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t instanceCount = 1, uint32_t firstInstance = 0);
+        void bindVertexBuffer(const Buffer& buffer);
+        void bindIndexBuffer(const Buffer& buffer, IndexType indexType = IndexType::Uint32);
+        void pushConstants(const void* data, uint32_t size);
+
+        FrameMemory allocateFrameMemory(uint64_t size, uint64_t alignment = 16);
+        void bindVertexBuffer(const FrameMemory& memory);
+        void bindIndexBuffer(const FrameMemory& memory, IndexType type = IndexType::Uint32);
+
+        void transition(TextureHandle texture, TextureState state);
+        void copyToBuffer(TextureHandle texture, const Buffer& buffer);
+
+        void beginGpuZone(std::string_view name);
+        void endGpuZone();
+
+        Impl& impl();
+
+    private:
+        std::unique_ptr<Impl> m_impl{nullptr};
+    };
+
+    class GpuZone
+    {
+    public:
+        GpuZone(CommandList& commands, std::string_view name);
+        ~GpuZone();
+        GpuZone(const GpuZone&) = delete;
+        GpuZone& operator=(const GpuZone&) = delete;
+
+    private:
+        CommandList& m_commands;
+    };
+} //namespace vlx::gpu
+
+#endif //VLX_GPU_COMMAND_LIST_HPP

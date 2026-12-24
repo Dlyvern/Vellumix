@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "vellumix": {
+      "type": "stdio",
+      "command": "build/bridge/Debug/vellumix_mcp.exe",
+      "args": []
+    }
+  }
+}

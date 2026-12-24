@@ -1,0 +1,37 @@
+{
+    "version": 4,
+    "configurations": [
+        {
+            "name": "Win32",
+            "configurationProvider": "ms-vscode.cmake-tools",
+            "mergeConfigurations": true,
+            "includePath": [
+                "${workspaceFolder}/editor/include",
+                "${workspaceFolder}/include",
+                "${workspaceFolder}/engine/include",
+                "${workspaceFolder}/engine/src",
+                "${workspaceFolder}/src/core",
+                "${workspaceFolder}/src/gpu",
+                "${workspaceFolder}/vendor/volk",
+                "${workspaceFolder}/vendor/Vulkan-Headers/include",
+                "${workspaceFolder}/vendor/VulkanMemoryAllocator/include",
+                "${workspaceFolder}/vendor/glfw/include",
+                "${workspaceFolder}/vendor/stb",
+                "${workspaceFolder}/vendor/glm",
+                "${workspaceFolder}/vendor/imgui",
+                "${workspaceFolder}/vendor/ufbx"
+            ],
+            "defines": [
+                "VLX_DEBUG",
+                "VK_USE_PLATFORM_WIN32_KHR",
+                "VK_NO_PROTOTYPES",
+                "GLFW_INCLUDE_NONE",
+                "NOMINMAX",
+                "WIN32_LEAN_AND_MEAN"
+            ],
+            "cppStandard": "c++20",
+            "cStandard": "c17",
+            "intelliSenseMode": "windows-msvc-x64"
+        }
+    ]
+}

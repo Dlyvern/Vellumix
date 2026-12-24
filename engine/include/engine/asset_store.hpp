@@ -1,0 +1,96 @@
+#ifndef VLX_ENGINE_ASSET_STORE_HPP
+#define VLX_ENGINE_ASSET_STORE_HPP
+
+#include "engine/assets/material_data.hpp"
+
+#include "vellumix/core/handle.hpp"
+#include "vellumix/core/pool.hpp"
+#include "vellumix/gpu/buffer.hpp"
+#include "vellumix/gpu/texture.hpp"
+#include "vellumix/math/aabb.hpp"
+#include "vellumix/math/math.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace vlx::engine
+{
+    using MeshId = core::Handle<struct MeshTag>;
+    using MaterialId = core::Handle<struct MaterialTag>;
+    using TextureId = core::Handle<struct TextureTag>;
+
+    struct Material
+    {
+        std::string name;
+        TextureId baseColor;
+        TextureId normal;
+        TextureId orm;
+        math::Vec4 baseColorFactor{1.0f};
+        float metallic{0.0f};
+        float roughness{0.5f};
+        float occlusionStrength{1.0f};
+        assets::AlphaMode alphaMode{assets::AlphaMode::Opaque};
+        float alphaCutoff{0.5f};
+        bool doubleSided{false};
+    };
+
+    struct MeshSection
+    {
+        uint32_t firstIndex{0};
+        uint32_t indexCount{0};
+        MaterialId material;
+    };
+
+    struct Mesh
+    {
+        std::string name;
+        std::unique_ptr<gpu::Buffer> vertexBuffer;
+        std::unique_ptr<gpu::Buffer> indexBuffer;
+        std::vector<MeshSection> sections;
+        math::AABB bounds;
+    };
+
+    class AssetStore
+    {
+    public:
+        AssetStore() = default;
+        AssetStore(const AssetStore&) = delete;
+        AssetStore& operator=(const AssetStore&) = delete;
+
+        MeshId add(Mesh mesh) { return m_meshes.add(std::move(mesh)); }
+        MaterialId add(Material material) { return m_materials.add(std::move(material)); }
+        TextureId add(std::unique_ptr<gpu::Texture> texture) { return m_textures.add(std::move(texture)); }
+
+        const Mesh* get(MeshId id) const { return m_meshes.get(id); }
+        const Material* get(MaterialId id) const { return m_materials.get(id); }
+
+        const gpu::Texture* get(TextureId id) const
+        {
+            const std::unique_ptr<gpu::Texture>* texture = m_textures.get(id);
+            return texture ? texture->get() : nullptr;
+        }
+
+        void remove(MeshId id) { m_meshes.remove(id); }
+        void remove(MaterialId id) { m_materials.remove(id); }
+        void remove(TextureId id) { m_textures.remove(id); }
+
+        template<typename Fn>
+        void eachMesh(Fn&& fn)
+        {
+            m_meshes.forEachWithHandle([&fn](MeshId id, const Mesh& mesh) { fn(id, mesh); });
+        }
+
+        uint32_t getMeshCount() const { return m_meshes.getCount(); }
+        uint32_t getMaterialCount() const { return m_materials.getCount(); }
+        uint32_t getTextureCount() const { return m_textures.getCount(); }
+
+    private:
+        core::Pool<Mesh, MeshId> m_meshes;
+        core::Pool<Material, MaterialId> m_materials;
+        core::Pool<std::unique_ptr<gpu::Texture>, TextureId> m_textures;
+    };
+} //namespace vlx::engine
+
+#endif //VLX_ENGINE_ASSET_STORE_HPP

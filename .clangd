@@ -1,0 +1,7 @@
+Documentation:
+  CommentFormat: Doxygen
+---
+If:
+  PathMatch: .*_(posix|linux)\.cpp
+Diagnostics:
+  Suppress: "*"

@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.25)
+project(Vellumix VERSION 0.0.1 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+include(cmake/CompileShaders.cmake)
+
+add_subdirectory(vendor SYSTEM)
+
+add_subdirectory(src)
+
+add_subdirectory(net)
+
+add_subdirectory(remote)
+
+add_subdirectory(engine)
+
+add_subdirectory(editor)
+
+add_subdirectory(bridge)
