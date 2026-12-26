@@ -6,6 +6,8 @@
 -Iengine/src
 -Inet/include
 -Inet/src
+-Iphysics/include
+-Iphysics/src
 -Iremote/include
 -Ibridge/include
 -Iproject/include
@@ -20,9 +22,13 @@
 -isystemvendor/ufbx
 -isystemvendor/meshoptimizer/src
 -isystemvendor/json/include
+-isystemvendor/jolt
+-isystemvendor/dlss/include
 -DVLX_DEBUG
 -DGLM_FORCE_DEPTH_ZERO_TO_ONE
 -DVLX_SHADER_DIR=""
+-DVLX_EDITOR_FONT_DIR=""
+-DVLX_EDITOR_VERSION=""
 -DVLX_FOLIO_FONT_DIR=""
 -DVLX_FOLIO_EDITOR=""
 -DVLX_FOLIO_WORKING_DIR=""

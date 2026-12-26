@@ -34,7 +34,7 @@ namespace vlx::editor::tools
     {
         tools.add({
             .name = "editor_status",
-            .description = "Timings of the last frame (CPU and GPU zones in milliseconds), draw calls, visible objects, shadow casters, lights, light probes, video memory, process memory, viewport size in pixels and window state. CPU frame time includes waiting: an unfocused editor deliberately runs at about 10 fps, use performance_measure for speed. frame_memory is what the last frame used of the per-frame buffer for shader data. video_memory used is what this editor holds, budget what the system lets it have.",
+            .description = "Timings of the last frame (CPU and GPU zones in milliseconds), draw calls, visible objects, shadow casters, lights, light probes, video memory, process memory, viewport size in pixels and window state. CPU frame time includes waiting: an unfocused editor deliberately runs at about 10 fps, use performance_measure for speed. frame_memory is what the last frame used of the per-frame buffer for shader data. video_memory used is what this editor holds, budget what the system lets it have. graphics_card is the card in use and every card that could be used: start the editor with --gpu and one of these names to test on another one.",
             .inputSchema = R"({"type":"object","properties":{}})",
             .run = [&](const nlohmann::json&)
             {
@@ -60,6 +60,7 @@ namespace vlx::editor::tools
                     {"window", {{"focused", window.isFocused()}, {"minimized", window.isMinimized()}}},
                     {"viewport", {{"width", viewport.width}, {"height", viewport.height}}},
                     {"cpu", {{"frame_ms", toNumber(profiler.getLastFrameMs())}, {"zones", toJson(profiler.getLastFrame())}}},
+                    {"graphics_card", {{"used", device.getGpuName()}, {"all", device.getGpuNames()}}},
                     {"gpu", {{"available", frame.gpuTimingAvailable}, {"frame_ms", toNumber(frame.gpuFrameMs)}, {"zones", toJson(frame.gpuZones)}}},
                     {"draw_calls", frame.drawCalls},
                     {"pipeline_binds", frame.pipelineBinds},

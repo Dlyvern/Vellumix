@@ -2,7 +2,6 @@
 
 #include "default_scene.hpp"
 
-#include "engine/assets/model_data.hpp"
 #include "engine/scene_file.hpp"
 
 #include "vellumix/core/log.hpp"
@@ -61,6 +60,11 @@ namespace vlx::editor
         rememberSaved();
     }
 
+    void SceneDocument::setLocked(bool locked)
+    {
+        m_locked = locked;
+    }
+
     void SceneDocument::openDefaultScene()
     {
         if(!m_scene)
@@ -95,13 +99,13 @@ namespace vlx::editor
 
     void SceneDocument::requestNew()
     {
-        if(m_scene && !isDialogOpen())
+        if(m_scene && !m_locked && !isDialogOpen())
             request(Action::New);
     }
 
     void SceneDocument::requestOpen(const std::filesystem::path& path)
     {
-        if(canSave() && !isDialogOpen())
+        if(canSave() && !m_locked && !isDialogOpen())
             request(Action::Open, path);
     }
 
@@ -120,6 +124,11 @@ namespace vlx::editor
     void SceneDocument::requestQuit()
     {
         request(Action::Quit);
+    }
+
+    void SceneDocument::requestRestart()
+    {
+        request(Action::Restart);
     }
 
     SceneDocument::Dialog SceneDocument::getDialog() const
@@ -178,11 +187,6 @@ namespace vlx::editor
         return findFiles([](const std::filesystem::path& path) { return path.extension() == engine::k_sceneExtension; });
     }
 
-    std::vector<SceneDocument::File> SceneDocument::findModels()
-    {
-        return findFiles(engine::assets::isSupportedModel);
-    }
-
     bool SceneDocument::isDefaultScene(engine::assets::AssetId id) const
     {
         return m_project && id.toString() == m_project->defaultScene;
@@ -197,6 +201,11 @@ namespace vlx::editor
     bool SceneDocument::canSave() const
     {
         return m_project && m_scene;
+    }
+
+    bool SceneDocument::isLocked() const
+    {
+        return m_locked;
     }
 
     bool SceneDocument::isDialogOpen() const
@@ -217,6 +226,11 @@ namespace vlx::editor
     bool SceneDocument::isQuitting() const
     {
         return m_quitting;
+    }
+
+    bool SceneDocument::isRestarting() const
+    {
+        return m_restarting;
     }
 
     bool SceneDocument::takeSceneReplaced()
@@ -263,6 +277,7 @@ namespace vlx::editor
             case Action::New: newScene(); break;
             case Action::Open: openScene(m_actionPath); break;
             case Action::Quit: m_quitting = true; break;
+            case Action::Restart: m_quitting = m_restarting = true; break;
         }
     }
 

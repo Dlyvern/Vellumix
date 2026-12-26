@@ -1,8 +1,12 @@
 #include "editor_ui.hpp"
 
+#include "icons.hpp"
+
 #include "vellumix/platform/input.hpp"
 #include "vellumix/ui/menu.hpp"
+#include "vellumix/ui/theme.hpp"
 
+#include <algorithm>
 #include <format>
 #include <utility>
 
@@ -13,6 +17,10 @@ namespace vlx::editor
         constexpr float k_fontSize = 14.0f;
         constexpr float k_titleFontSize = 22.0f;
         constexpr const char* k_fixedSizeText = "Fixed viewport size";
+        constexpr ui::Color k_playColor = ui::Color::fromHex(0xa98ceb);
+        constexpr ui::Color k_playColorHovered = ui::Color::fromHex(0xbca5f1);
+        constexpr ui::Color k_playColorPressed = ui::Color::fromHex(0x9276d3);
+        constexpr ui::Color k_playColorDim = ui::Color::fromHex(0x5a4b80);
     } //namespace
 
     std::unique_ptr<EditorUi> EditorUi::create(const EditorUiDesc& desc)
@@ -29,7 +37,7 @@ namespace vlx::editor
         return std::unique_ptr<EditorUi>(new EditorUi(desc, scale, std::move(renderer), std::move(font), std::move(titleFont)));
     }
 
-    EditorUi::EditorUi(const EditorUiDesc& desc, float scale, std::unique_ptr<ui::UiRenderer> renderer, std::unique_ptr<ui::Font> font, std::unique_ptr<ui::Font> titleFont) : m_window(desc.window), m_history(desc.history), m_layoutFile(desc.layoutFile), m_scale(scale), m_renderer(std::move(renderer)), m_font(std::move(font)), m_titleFont(std::move(titleFont))
+    EditorUi::EditorUi(const EditorUiDesc& desc, float scale, std::unique_ptr<ui::UiRenderer> renderer, std::unique_ptr<ui::Font> font, std::unique_ptr<ui::Font> titleFont) : m_window(desc.window), m_selection(desc.selection), m_history(desc.history), m_settings(desc.settings), m_layoutFile(desc.layoutFile), m_scale(scale), m_renderer(std::move(renderer)), m_font(std::move(font)), m_titleFont(std::move(titleFont))
     {
         m_root.setFont(*m_font);
         m_root.setLayout({ui::Direction::Column});
@@ -39,13 +47,134 @@ namespace vlx::editor
         m_dock->setStretch(1.0f);
 
         ui::MenuBar& bar = m_titleBar->getMenuBar();
+        addPlayActions();
         addPanels(desc);
         addFileMenu(bar, desc.document);
         addEditMenu(bar);
         addViewMenu(bar);
+        addPlayMenu(bar);
+        m_importDialog = &m_root.add<ImportDialog>(desc.models);
+        addSettings(desc);
         m_dialogs.emplace(m_root, desc.document);
 
         loadLayout();
+    }
+
+    void EditorUi::addPlayActions()
+    {
+        using platform::Key;
+
+        m_play = &m_root.addAction("Play", {Key::F5});
+        m_play->setEnabled(false);
+        m_play->onTriggered = [this]
+        {
+            if(onPlayToggled)
+                onPlayToggled();
+        };
+
+        m_pause = &m_root.addAction("Pause", {Key::F6});
+        m_pause->setEnabled(false);
+        m_pause->onTriggered = [this]
+        {
+            if(onPauseToggled)
+                onPauseToggled();
+        };
+
+        m_step = &m_root.addAction("Step", {Key::F10});
+        m_step->setEnabled(false);
+        m_step->onTriggered = [this]
+        {
+            if(onStepRequested)
+                onStepRequested();
+        };
+
+        m_freeCamera = &m_root.addAction("Free Camera", {Key::Escape, {.shift = true}});
+        m_freeCamera->setEnabled(false);
+        m_freeCamera->onTriggered = [this] { setInputTarget(hasFreeCamera() ? InputTarget::Game : InputTarget::FreeCamera); };
+    }
+
+    void EditorUi::addPlayBar(ui::Widget& content)
+    {
+        constexpr float k_gap = 4.0f;
+        constexpr float k_viewModeWidth = 130.0f;
+
+        ui::Theme theme = m_root.getTheme();
+        theme.accent = k_playColor;
+        theme.accentHovered = k_playColorHovered;
+        theme.accentPressed = k_playColorPressed;
+
+        ui::Widget& bar = content.add<ui::Widget>();
+        bar.setLayout({ui::Direction::Row, k_gap, math::Vec2(k_gap)});
+        bar.setTheme(theme);
+
+        const auto addButton = [&bar](ui::Action& action, ui::IconFunction icon)
+        {
+            ui::Button& button = bar.add<ui::Button>("");
+            button.setIcon(icon);
+            button.setTooltip(std::format("{} ({})", action.getText(), action.getShortcutText()));
+            button.setEnabled(false);
+            button.onClicked = [&action] { action.trigger(); };
+            return &button;
+        };
+
+        ui::Widget& left = bar.add<ui::Widget>();
+        left.setLayout({ui::Direction::Row, k_gap, math::Vec2(k_gap, 0.0f), ui::Align::Center});
+        left.setStretch(1.0f);
+
+        m_inputLabel = &left.add<ui::Label>("");
+        m_inputLabel->setElide(ui::Elide::End);
+        m_inputLabel->setStretch(1.0f);
+        m_inputLabel->setTooltip("Who gets the keyboard, mouse and gamepad while the scene plays.\nA click on a panel gives them to the editor, a click into the picture gives them back to the game.\nFree camera = fly around and edit without moving the camera of the game.");
+
+        m_playButton = addButton(*m_play, icons::drawPlay);
+        m_pauseButton = addButton(*m_pause, icons::drawPause);
+        m_stepButton = addButton(*m_step, icons::drawStep);
+
+        ui::Widget& right = bar.add<ui::Widget>();
+        right.setLayout({ui::Direction::Row, k_gap, {}, ui::Align::Center});
+        right.setStretch(1.0f);
+        right.add<ui::Widget>().setStretch(1.0f);
+
+        m_viewMode = &right.add<ui::ComboBox>();
+        m_viewMode->setTheme(m_root.getTheme());
+        m_viewMode->setItems({"Lit", "Base color", "Normal", "Roughness", "Metallic", "Occlusion", "Cascades", "Light count", "Emissive", "Motion", "Reflections", "Mirror rays"});
+        m_viewMode->setSize({k_viewModeWidth, 0.0f});
+        m_viewMode->setTooltip("What the viewport shows.\nOcclusion = the ambient occlusion alone.\nMotion = how far every pixel moved since the last frame, red sideways, green up and down.\nReflections = only the light that surfaces mirror.\nMirror rays = what the mirrored rays found, at full brightness. Black = nothing found.");
+        m_viewMode->onSelected = [this](size_t index) { m_settings.debugView = static_cast<engine::DebugView>(index); };
+    }
+
+    void EditorUi::addSettings(const EditorUiDesc& desc)
+    {
+        m_settingsDialog = &m_root.add<SettingsDialog>(desc.settings, desc.device, desc.swapchain, *m_font, *m_titleFont);
+        m_settingsDialog->onDisplayChanged = [this]
+        {
+            if(onDisplayChanged)
+                onDisplayChanged();
+        };
+
+        m_settingsDialog->onChanged = [this]
+        {
+            if(onSettingsChanged)
+                onSettingsChanged();
+        };
+
+        m_settingsDialog->onRestartNeeded = [this](const std::string& gpu)
+        {
+            m_restartDialog->setText(std::format("The editor has to start again to use the {}.\nYour scene is opened again.", gpu));
+            m_restartDialog->open();
+        };
+
+        m_restartDialog = &m_root.add<ui::Dialog>("Restart the editor?");
+        m_restartDialog->onCancelled = [this] { m_restartDialog->close(); };
+        m_restartDialog->addButton("Later").onClicked = m_restartDialog->onCancelled;
+        m_restartDialog->addButton("Restart now").onClicked = [this]
+        {
+            m_restartDialog->close();
+            m_settingsDialog->close();
+
+            if(onRestartRequested)
+                onRestartRequested();
+        };
     }
 
     void EditorUi::addPanels(const EditorUiDesc& desc)
@@ -59,12 +188,20 @@ namespace vlx::editor
 
         ui::DockPanel& viewportPanel = m_dock->addPanel("Viewport");
         viewportPanel.setClosable(false);
+        addPlayBar(viewportPanel.getContent());
         m_viewport = &viewportPanel.getContent().add<ViewportView>(desc.renderGraph, m_scale, desc.selection, desc.history, desc.settings);
         m_viewport->setStretch(1.0f);
         m_viewport->onPicked = [this](uint32_t x, uint32_t y, bool focuses)
         {
             if(onPicked)
                 onPicked(x, y, focuses);
+        };
+
+        m_viewport->isEditorKey = [this](const ui::KeyEvent& event)
+        {
+            const ui::Shortcut shortcut{event.key, {.control = event.control, .shift = event.shift}};
+            const std::array actions{m_play, m_pause, m_step, m_freeCamera};
+            return std::ranges::any_of(actions, [&shortcut](const ui::Action* action) { return action->hasShortcut(shortcut); });
         };
 
         m_hierarchyPanel = &m_dock->addPanel("Hierarchy", DockSide::Left);
@@ -79,7 +216,7 @@ namespace vlx::editor
 
         m_inspectorPanel = &m_dock->addPanel("Inspector", DockSide::Right);
         m_inspectorPanel->setSize({k_rightWidth, 0.0f});
-        m_inspector = &m_inspectorPanel->getContent().add<InspectorView>(desc.selection, desc.assets, desc.history);
+        m_inspector = &m_inspectorPanel->getContent().add<InspectorView>(desc.selection, desc.assets, desc.scripts, desc.history);
         m_inspector->setStretch(1.0f);
         m_inspector->onNameChanged = [this](engine::Entity entity) { m_hierarchy->updateName(entity); };
 
@@ -92,28 +229,18 @@ namespace vlx::editor
         m_browserPanel->setSize({0.0f, k_browserHeight});
         m_browser = &m_browserPanel->getContent().add<ContentBrowserView>(desc.assetDatabase, desc.document);
         m_browser->setStretch(1.0f);
-
-        m_preferencesPanel = &m_dock->addPanel("Preferences", DockSide::Center, *m_inspectorPanel);
-        m_preferences = &m_preferencesPanel->getContent().add<PreferencesView>(desc.settings, desc.swapchain);
-        m_preferences->setStretch(1.0f);
-        m_preferences->onDisplayChanged = [this]
+        m_browser->onImportSettingsRequested = [this](const std::filesystem::path& path) { m_importDialog->show(path); };
+        m_browser->onModelChosen = [this](const std::filesystem::path& path)
         {
-            if(onDisplayChanged)
-                onDisplayChanged();
+            if(onModelChosen)
+                onModelChosen(path);
         };
-
-        m_preferencesPanel->close();
     }
 
     void EditorUi::addFileMenu(ui::MenuBar& bar, SceneDocument& document)
     {
         m_fileMenu.emplace(m_root, bar.addMenu("File"), document);
         m_fileMenu->onStarting = [this] { finishEditing(); };
-        m_fileMenu->onModelChosen = [this](const std::filesystem::path& path)
-        {
-            if(onModelChosen)
-                onModelChosen(path);
-        };
     }
 
     void EditorUi::addEditMenu(ui::MenuBar& bar)
@@ -127,13 +254,20 @@ namespace vlx::editor
         m_redo->addShortcut({Key::Z, {.control = true, .shift = true}});
         m_redo->onTriggered = [this] { m_history.redo(); };
 
+        ui::Action& settings = m_root.addAction("Settings...", {Key::Comma, {.control = true}});
+        settings.onTriggered = [this]
+        {
+            finishEditing();
+            m_settingsDialog->show();
+        };
+
         ui::Menu& edit = bar.addMenu("Edit");
         edit.addItem(*m_undo);
         edit.addItem(*m_redo);
         edit.addSeparator();
         addGizmoActions(edit);
         edit.addSeparator();
-        edit.addItem(m_preferencesPanel->getToggleAction());
+        edit.addItem(settings);
         edit.onOpening = [this]
         {
             m_undo->setText(m_history.canUndo() ? "Undo " + m_history.getUndoLabel() : "Undo");
@@ -210,6 +344,16 @@ namespace vlx::editor
         view.addItem(*m_fixedSizeAction);
     }
 
+    void EditorUi::addPlayMenu(ui::MenuBar& bar)
+    {
+        ui::Menu& play = bar.addMenu("Play");
+        play.addItem(*m_play);
+        play.addItem(*m_pause);
+        play.addItem(*m_step);
+        play.addSeparator();
+        play.addItem(*m_freeCamera);
+    }
+
     void EditorUi::loadLayout()
     {
         m_defaultLayout = m_dock->saveLayout();
@@ -260,7 +404,94 @@ namespace vlx::editor
 
     void EditorUi::setSceneRenderer(const engine::SceneRenderer* sceneRenderer)
     {
-        m_preferences->setSceneRenderer(sceneRenderer);
+        m_settingsDialog->setSceneRenderer(sceneRenderer);
+    }
+
+    void EditorUi::setPlayState(PlayState state)
+    {
+        if(state == m_playState)
+            return;
+
+        m_playState = state;
+
+        const bool playing = state != PlayState::Stopped;
+        const bool paused = state == PlayState::Paused;
+
+        m_play->setText(playing ? "Stop" : "Play");
+        m_play->setEnabled(true);
+        m_pause->setEnabled(playing);
+        m_pause->setChecked(paused);
+        m_step->setEnabled(playing);
+
+        m_playButton->setIcon(playing ? icons::drawStop : icons::drawPlay);
+        m_playButton->setStyle(playing && !paused ? ui::ButtonStyle::Accent : ui::ButtonStyle::Normal);
+        m_playButton->setTooltip(std::format("{} ({})", m_play->getText(), m_play->getShortcutText()));
+        m_playButton->setEnabled(true);
+        m_pauseButton->setStyle(paused ? ui::ButtonStyle::Accent : ui::ButtonStyle::Normal);
+        m_pauseButton->setEnabled(playing);
+        m_stepButton->setEnabled(playing);
+
+        m_inspector->setScriptsLocked(playing);
+        m_freeCamera->setEnabled(playing);
+
+        if(!paused)
+            setInputTarget(playing ? InputTarget::Game : InputTarget::FreeCamera);
+    }
+
+    void EditorUi::setInputTarget(InputTarget target)
+    {
+        const bool playing = m_playState != PlayState::Stopped;
+        const bool gameInput = target == InputTarget::Game;
+
+        m_inputTarget = target;
+        m_viewport->setGameInput(gameInput);
+        m_viewport->setEditable(hasFreeCamera());
+        m_viewport->setFrameColor(playing ? std::optional(gameInput ? k_playColor : k_playColorDim) : std::nullopt);
+
+        if(gameInput)
+            m_viewport->requestFocus();
+
+        m_freeCamera->setChecked(playing && hasFreeCamera());
+        m_inputLabel->setVisible(playing);
+        m_inputLabel->setStyle(gameInput ? ui::TextStyle::Accent : ui::TextStyle::Dim);
+
+        if(target == InputTarget::Panels)
+            m_inputLabel->setText("Input: Editor (click the picture)");
+        else
+            m_inputLabel->setText(std::format("{} ({})", gameInput ? "Input: Game" : "Free camera", m_freeCamera->getShortcutText()));
+    }
+
+    void EditorUi::updateInputTarget(const platform::Input& input)
+    {
+        const bool clicked = input.wasPressed(platform::MouseButton::Left) || input.wasPressed(platform::MouseButton::Right);
+        const bool inPicture = m_viewport->isHovered();
+
+        if(m_inputTarget == InputTarget::Game && ((clicked && !inPicture) || !m_viewport->containsFocus()))
+            setInputTarget(InputTarget::Panels);
+
+        if(m_inputTarget != InputTarget::Panels)
+            return;
+
+        if(!hasGameCamera())
+            setInputTarget(InputTarget::FreeCamera);
+        else if(clicked && inPicture)
+            setInputTarget(InputTarget::Game);
+    }
+
+    bool EditorUi::hasGameCamera() const
+    {
+        engine::Scene* scene = m_selection.getScene();
+        return scene && scene->getActiveCamera().isValid();
+    }
+
+    bool EditorUi::hasGameInput() const
+    {
+        return m_sendsGameInput;
+    }
+
+    bool EditorUi::hasFreeCamera() const
+    {
+        return m_inputTarget == InputTarget::FreeCamera;
     }
 
     bool EditorUi::isViewportHovered() const
@@ -273,6 +504,11 @@ namespace vlx::editor
         return m_window.getInput().isDown(platform::MouseButton::Left);
     }
 
+    bool EditorUi::isSettingsOpen() const
+    {
+        return m_settingsDialog->isOpen();
+    }
+
     void EditorUi::finishEditing()
     {
         if(m_inspector->containsFocus())
@@ -281,7 +517,8 @@ namespace vlx::editor
 
     void EditorUi::update()
     {
-        const platform::Input& input = m_window.getInput();
+        const bool gameLocksMouse = m_inputTarget == InputTarget::Game && m_window.getCursorMode() == platform::CursorMode::Locked;
+        const platform::Input input = gameLocksMouse ? m_window.getInput().withoutMouse() : m_window.getInput();
         uint32_t width{0};
         uint32_t height{0};
         m_window.windowSize(width, height);
@@ -293,7 +530,11 @@ namespace vlx::editor
 
         m_titleBar->update(m_scale);
         updatePanels();
+
+        const bool hadGameInput = m_inputTarget == InputTarget::Game;
         m_root.handleInput(input, m_scale);
+        updateInputTarget(input);
+        m_sendsGameInput = hadGameInput && m_inputTarget == InputTarget::Game;
 
         if(input.wasPressed(platform::MouseButton::Right) && m_viewport->isHovered())
             m_viewport->requestFocus();
@@ -322,8 +563,10 @@ namespace vlx::editor
         if(m_statsPanel->isVisible())
             m_stats->update();
 
-        if(m_preferencesPanel->isVisible())
-            m_preferences->update();
+        m_settingsDialog->update();
+
+        if(const size_t view = static_cast<size_t>(m_settings.debugView); view != m_viewMode->getSelected())
+            m_viewMode->setSelected(view);
     }
 
     void EditorUi::render(gpu::CommandList& commands)

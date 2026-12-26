@@ -174,6 +174,40 @@ namespace vlx::ui
         return size;
     }
 
+    std::string Font::wrap(std::string_view text, float width) const
+    {
+        std::string result;
+        std::string line;
+
+        while(!text.empty())
+        {
+            const size_t end = text.find_first_of(" \n");
+            const std::string_view word = text.substr(0, end);
+            const char separator = end == std::string_view::npos ? '\0' : text[end];
+            text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+
+            if(!line.empty() && measure(line + std::string(word)).x > width)
+            {
+                result += line + '\n';
+                line.clear();
+            }
+
+            line += word;
+
+            if(separator == '\n')
+            {
+                result += line + '\n';
+                line.clear();
+            }
+            else if(separator == ' ')
+            {
+                line += ' ';
+            }
+        }
+
+        return result + line;
+    }
+
     const Glyph& Font::getGlyph(char32_t character) const
     {
         size_t rangeStart = 0;

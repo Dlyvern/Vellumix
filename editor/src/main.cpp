@@ -16,14 +16,15 @@
 #include "engine/assets/asset_database.hpp"
 #include "engine/auto_exposure.hpp"
 #include "engine/bloom.hpp"
+#include "engine/input/input_map.hpp"
 #include "engine/model_loader.hpp"
 #include "engine/motion_vectors.hpp"
 #include "engine/scene_renderer.hpp"
 #include "engine/sky_renderer.hpp"
 #include "engine/script/script_registry.hpp"
-#include "engine/script/script_runner.hpp"
 #include "engine/temporal_anti_aliasing.hpp"
 #include "engine/tonemapper.hpp"
+#include "engine/upscaler.hpp"
 #include "engine/world.hpp"
 
 #include "vellumix/math/math.hpp"
@@ -31,8 +32,14 @@
 #include "editor.hpp"
 #include "editor_camera.hpp"
 #include "entity_picker.hpp"
+#include "loading_card.hpp"
+#include "mover.hpp"
+#include "play_session.hpp"
 #include "selection_outline.hpp"
+#include "settings_file.hpp"
+#include "spinner.hpp"
 #include "tools/remote_control.hpp"
+#include "viewport_camera.hpp"
 #include "viewport_capture.hpp"
 
 #include "vellumix/project/project.hpp"
@@ -64,6 +71,7 @@ namespace
         bool remote{true};
         bool focus{true};
         bool hidden{false};
+        std::string gpu;
     };
 
     Arguments parseArguments(int argc, char** argv)
@@ -85,6 +93,10 @@ namespace
             else if(argument == "--hidden")
             {
                 arguments.hidden = true;
+            }
+            else if(argument == "--gpu")
+            {
+                arguments.gpu = i + 1 < argc ? argv[++i] : "";
             }
             else if(argument == "--port")
             {
@@ -119,12 +131,28 @@ namespace
 
         return directory / "Vellumix" / "Editor" / "layout.txt";
     }
+
+    std::filesystem::path getSettingsFile(const Arguments& arguments)
+    {
+        const std::filesystem::path directory = vlx::platform::getUserConfigDirectory();
+
+        if(arguments.hidden || directory.empty())
+            return {};
+
+        return directory / "Vellumix" / "Editor" / "settings.json";
+    }
 } //namespace
 
-int main(int argc, char** argv)
+struct Restart
 {
-    const Arguments arguments = parseArguments(argc, argv);
+    bool wanted{false};
+    std::string gpu;
+    std::filesystem::path scene;
+    std::optional<vlx::engine::Camera> camera;
+};
 
+static int runEditor(const Arguments& arguments, Restart& restart)
+{
     vlx::project::Project project;
 
     if(arguments.project && !vlx::project::loadProject(*arguments.project, project))
@@ -151,18 +179,46 @@ int main(int argc, char** argv)
     if(!window)
         return 1;
 
+    std::optional<vlx::editor::LoadingCard> loadingCard;
+
+    if(!arguments.hidden)
+    {
+        loadingCard.emplace(vlx::editor::LoadingCard::Desc{
+            .title = arguments.project ? project.name : "Vellumix Editor",
+            .subtitle = "Vellumix " VLX_EDITOR_VERSION,
+            .step = "Starting the graphics card",
+            .sameMonitorAs = window->nativeHandle(),
+            .focusOnShow = arguments.focus
+        });
+    }
+
     vlx::core::CpuProfiler profiler;
+
+    vlx::editor::EditorSettings savedSettings;
+    vlx::editor::SettingsFile(getSettingsFile(arguments)).load(savedSettings);
 
     vlx::gpu::DeviceDesc desc;
     desc.applicationName = "Vellumix Editor";
+    desc.useDlss = true;
+    desc.gpuName = arguments.gpu.empty() ? savedSettings.gpu : arguments.gpu;
 #ifdef VLX_DEBUG
     desc.useValidation = true;
 #endif
 
     auto device = vlx::gpu::Device::create(desc);
 
+    if(!device && !desc.gpuName.empty())
+    {
+        VLX_WARN("\"{}\" could not be started, choosing a graphics card automatically", desc.gpuName);
+        desc.gpuName.clear();
+        device = vlx::gpu::Device::create(desc);
+    }
+
     if(!device)
         return 1;
+
+    if(loadingCard)
+        loadingCard->setProgress("Starting the editor");
 
     auto swapchain = vlx::gpu::Swapchain::create(*device, *window);
 
@@ -214,33 +270,64 @@ int main(int argc, char** argv)
     if(!temporalAntiAliasing)
         return 1;
 
+    auto upscaler = vlx::engine::Upscaler::create(*device);
+
+    if(!upscaler)
+        return 1;
+
     vlx::engine::World world;
     auto& scene = world.createScene("Main");
 
     vlx::engine::script::ScriptRegistry scriptRegistry;
-    vlx::engine::script::ScriptRunner scriptRunner;
+    scriptRegistry.add<vlx::editor::Spinner>("Spinner");
+    scriptRegistry.add<vlx::editor::Mover>("Mover");
+
+    using vlx::platform::Key;
+    vlx::engine::InputMap inputMap;
+
+    vlx::engine::Axis2DAction move = inputMap.addAxis2D("Move");
+    move.bind(vlx::engine::Keys2D{.up = Key::W, .down = Key::S, .left = Key::A, .right = Key::D});
+    move.bind(vlx::engine::Stick::Left).deadzone(0.15f);
+
+    vlx::engine::Axis2DAction look = inputMap.addAxis2D("Look");
+    look.bind(vlx::engine::MouseDelta{}).scale(0.1f);
+    look.bind(vlx::engine::Stick::Right).deadzone(0.15f).scale(150.0f).perSecond();
+
+    vlx::engine::ButtonAction jump = inputMap.addButton("Jump");
+    jump.bind(Key::Space);
+    jump.bind(vlx::platform::GamepadButton::A);
+
+    vlx::editor::PlaySession playSession(world, models, scriptRegistry, inputMap, scene);
 
     vlx::editor::EditorCamera editorCamera;
 
+    if(restart.camera)
+        editorCamera.getCamera() = *restart.camera;
+
+    vlx::editor::ViewportCamera viewportCamera(editorCamera);
+
     sceneRenderer->setScene(&scene);
-    sceneRenderer->setCamera(&editorCamera.getCamera());
+    sceneRenderer->setCamera(&viewportCamera.getCamera());
     sceneRenderer->setSky(skyRenderer.get());
     skyRenderer->setScene(&scene);
-    skyRenderer->setCamera(&editorCamera.getCamera());
-    autoExposure->setCamera(&editorCamera.getCamera());
-    motionVectors->setCamera(&editorCamera.getCamera());
-    temporalAntiAliasing->setCamera(&editorCamera.getCamera());
+    skyRenderer->setCamera(&viewportCamera.getCamera());
+    autoExposure->setCamera(&viewportCamera.getCamera());
+    motionVectors->setCamera(&viewportCamera.getCamera());
+    temporalAntiAliasing->setCamera(&viewportCamera.getCamera());
+    upscaler->setCamera(&viewportCamera.getCamera());
     const vlx::graph::TargetHandle viewport = renderGraph->createTarget({"Viewport", swapchain->getImageFormat(), {1280, 720}});
 
-    const vlx::graph::TargetHandle sceneColor = renderGraph->createTarget({"Scene color", vlx::gpu::Format::RGBA16Sfloat, {}, viewport});
+    const vlx::graph::TargetHandle sceneColor = renderGraph->createTarget({"Scene color", vlx::gpu::Format::RGBA16Sfloat, renderGraph->getExtent(viewport)});
 
     skyRenderer->addLightingPasses(*renderGraph);
     sceneRenderer->addPasses(*renderGraph, sceneColor);
     skyRenderer->addSkyPasses(*renderGraph, sceneColor, sceneRenderer->getDepthTarget());
     motionVectors->addPasses(*renderGraph, sceneRenderer->getDepthTarget());
     sceneRenderer->addObjectMotionPass(*renderGraph, motionVectors->getMotionTarget());
+    sceneRenderer->addReflectionPass(*renderGraph, motionVectors->getMotionTarget());
     temporalAntiAliasing->addPasses(*renderGraph, sceneColor, sceneRenderer->getDepthTarget(), motionVectors->getMotionTarget());
     autoExposure->addPasses(*renderGraph, sceneColor);
+    upscaler->addPasses(*renderGraph, sceneColor, sceneRenderer->getDepthTarget(), motionVectors->getMotionTarget(), viewport);
     bloom->addPasses(*renderGraph, sceneColor);
     tonemapper->addPasses(*renderGraph, sceneColor, viewport);
     motionVectors->addViewPass(*renderGraph, viewport);
@@ -250,7 +337,7 @@ int main(int argc, char** argv)
     if(!selectionOutline)
         return 1;
 
-    selectionOutline->setCamera(&editorCamera.getCamera());
+    selectionOutline->setCamera(&viewportCamera.getCamera());
     selectionOutline->addPasses(*renderGraph, viewport);
 
     auto entityPicker = vlx::editor::EntityPicker::create(*device, assets);
@@ -259,7 +346,7 @@ int main(int argc, char** argv)
         return 1;
 
     entityPicker->setScene(&scene);
-    entityPicker->setCamera(&editorCamera.getCamera());
+    entityPicker->setCamera(&viewportCamera.getCamera());
     entityPicker->addPasses(*renderGraph, viewport);
 
     auto viewportCapture = vlx::editor::ViewportCapture::create(*device, swapchain->getImageFormat());
@@ -269,16 +356,27 @@ int main(int argc, char** argv)
 
     viewportCapture->addPasses(*renderGraph, viewport);
 
-    auto editor = vlx::editor::Editor::create(*device, *swapchain, *renderGraph, profiler, *window, assets, models, assetDatabase, getLayoutFile(arguments));
+    auto editor = vlx::editor::Editor::create(*device, *swapchain, *renderGraph, profiler, *window, assets, models, assetDatabase, scriptRegistry, getLayoutFile(arguments), getSettingsFile(arguments));
 
     if(!editor)
         return 1;
 
+    savedSettings.gpu = desc.gpuName;
+    editor->setSettings(savedSettings);
     editor->setScene(&scene);
     editor->setProject(arguments.project ? &project : nullptr);
     editor->setViewport(viewport);
-    editor->setCamera(&editorCamera.getCamera());
+    editor->setCamera(&viewportCamera.getCamera());
     editor->setSceneRenderer(sceneRenderer.get());
+    editor->setPlaySession(&playSession);
+
+    playSession.onSceneChanged = [&](vlx::engine::Scene& shown)
+    {
+        sceneRenderer->setScene(&shown);
+        skyRenderer->setScene(&shown);
+        entityPicker->setScene(&shown);
+        editor->switchScene(&shown);
+    };
 
     auto uiPass = std::make_unique<vlx::graph::RenderGraphPass>();
     uiPass->name = "Editor UI";
@@ -309,8 +407,11 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    if(!arguments.hidden)
-        window->show();
+    models.onProgress = [&](const vlx::engine::LoadProgress& progress)
+    {
+        if(loadingCard && (progress.phase == vlx::engine::LoadProgress::Phase::Scene || models.hasMissingTextures()))
+            loadingCard->setProgress(progress.step, progress.fraction);
+    };
 
     auto lastFrame = std::chrono::steady_clock::now();
 
@@ -345,7 +446,7 @@ int main(int argc, char** argv)
         {
             vlx::core::CpuZone zone(profiler, "Events");
 
-            if(window->isFocused() || (remoteControl && remoteControl->isBusy()))
+            if(window->isFocused() || loadingCard || models.isLoading() || (remoteControl && remoteControl->isBusy()))
                 window->pollEvents();
             else
                 window->waitEvents(0.1);
@@ -355,7 +456,7 @@ int main(int argc, char** argv)
         const float dt = std::min(std::chrono::duration<float>(now - lastFrame).count(), 0.1f);
         lastFrame = now;
 
-        if(remoteControl)
+        if(remoteControl && !models.isLoading())
         {
             vlx::core::CpuZone zone(profiler, "Remote control");
             remoteControl->poll();
@@ -369,9 +470,16 @@ int main(int argc, char** argv)
         }
 
         {
+            vlx::core::CpuZone zone(profiler, "Loading");
+            models.update();
+        }
+
+        {
             vlx::core::CpuZone zone(profiler, "Camera");
 
-            if(window->getCursorMode() == vlx::platform::CursorMode::Locked || editor->isViewportHovered())
+            const bool controlsCamera = window->getCursorMode() == vlx::platform::CursorMode::Locked || editor->isViewportHovered();
+
+            if(controlsCamera && !editor->hasGameInput() && !editor->getGameCamera().isValid())
                 editorCamera.update(window->getInput(), *window, dt);
 
             const vlx::gpu::Extent2D viewportExtent = renderGraph->getExtent(viewport);
@@ -381,8 +489,10 @@ int main(int argc, char** argv)
         }
 
         {
-            vlx::core::CpuZone zone(profiler, "Scripts");
-            scriptRunner.update(sceneDt);
+            vlx::core::CpuZone zone(profiler, "Simulation");
+
+            if(sceneDt > 0.0f)
+                playSession.update(sceneDt, editor->getGameInput());
         }
 
         {
@@ -394,7 +504,9 @@ int main(int argc, char** argv)
             if(const auto pick = editor->takePickRequest())
                 entityPicker->requestPick(pick->x, pick->y);
 
-            if(editor->takeFocusRequest())
+            const vlx::engine::Entity gameCamera = editor->getGameCamera();
+
+            if(editor->takeFocusRequest() && !gameCamera.isValid())
                 editorCamera.frame(editor->getSelected(), assets);
 
             editorCamera.animate(dt);
@@ -402,23 +514,45 @@ int main(int argc, char** argv)
             autoExposure->setMeasuring(editor->getSettings().debugView == vlx::engine::DebugView::Lit);
             editor->setExposure(autoExposure->adapt(editor->getSettings().exposure, dt));
             editorCamera.getCamera().setExposure(editor->getSettings().exposure);
+            viewportCamera.update(gameCamera, editor->isPlaying());
+
+            if(viewportCamera.hasCut())
+            {
+                autoExposure->resetHistory();
+                temporalAntiAliasing->resetHistory();
+                upscaler->resetHistory();
+                sceneRenderer->resetHistory();
+                skyRenderer->resetHistory();
+            }
+
             tonemapper->setCurve(editor->getSettings().tonemapCurve);
-            const vlx::engine::AntiAliasing antiAliasing = vlx::engine::showsLighting(editor->getSettings().debugView) ? editor->getSettings().antiAliasing : vlx::engine::AntiAliasing::Off;
+            const bool showsLighting = vlx::engine::showsLighting(editor->getSettings().debugView);
+            upscaler->setMode(showsLighting ? editor->getSettings().upscaling : vlx::engine::Upscaling::Off);
+            upscaler->setMethod(editor->getSettings().upscalingMethod);
+            renderGraph->resizeTarget(sceneColor, upscaler->getRenderExtent(renderGraph->getExtent(viewport)));
+            bloom->setColor(upscaler->getResult());
+            tonemapper->setInput(upscaler->getResult());
+
+            const bool upscales = upscaler->getMode() != vlx::engine::Upscaling::Off;
+            const vlx::engine::AntiAliasing antiAliasing = showsLighting && !upscales ? editor->getSettings().antiAliasing : vlx::engine::AntiAliasing::Off;
             tonemapper->setFxaa(antiAliasing == vlx::engine::AntiAliasing::Fxaa);
             temporalAntiAliasing->setEnabled(antiAliasing == vlx::engine::AntiAliasing::Taa);
-            motionVectors->setEnabled(antiAliasing == vlx::engine::AntiAliasing::Taa);
-            temporalAntiAliasing->setSharpness(editor->getSettings().sharpness);
-            sceneRenderer->setJitter(temporalAntiAliasing->getJitter());
-            sceneRenderer->setTextureBias(temporalAntiAliasing->getTextureBias());
             sceneRenderer->setDebugView(editor->getSettings().debugView);
+            sceneRenderer->setReflectionSettings(editor->getSettings().reflections);
+            motionVectors->setEnabled(upscales || temporalAntiAliasing->isEnabled() || sceneRenderer->usesReflections());
+            temporalAntiAliasing->setSharpness(editor->getSettings().sharpness);
+            upscaler->setSharpness(editor->getSettings().sharpness);
+            sceneRenderer->setJitter(upscales ? upscaler->getJitter() : temporalAntiAliasing->getJitter());
+            sceneRenderer->setTextureBias(upscales ? upscaler->getTextureBias() : temporalAntiAliasing->getTextureBias());
             sceneRenderer->setAmbientIlluminance(vlx::math::Vec3(editor->getSettings().ambient));
             sceneRenderer->setEmissiveStrength(editor->getSettings().emissiveStrength);
             sceneRenderer->setLightClustering(editor->getSettings().lightClustering);
+            sceneRenderer->setModelDetail(editor->getSettings().modelDetail);
             sceneRenderer->setShadowSettings(editor->getSettings().shadows);
             sceneRenderer->setProbeSettings(editor->getSettings().probes);
             sceneRenderer->setAmbientOcclusionSettings(editor->getSettings().ambientOcclusion);
             skyRenderer->setSettings(editor->getSettings().sky);
-            skyRenderer->setVisible(vlx::engine::showsLighting(editor->getSettings().debugView));
+            skyRenderer->setVisible(showsLighting);
             skyRenderer->advance(sceneDt);
             bloom->setSettings(editor->getSettings().bloom);
             bloom->setVisible(editor->getSettings().debugView == vlx::engine::DebugView::Lit);
@@ -427,6 +561,13 @@ int main(int argc, char** argv)
 
             selectionOutline->setEntity(editor->getSelected());
             renderGraph->execute(&profiler);
+
+            if(upscaler->getMethod() != editor->getSettings().upscalingMethod)
+            {
+                vlx::editor::EditorSettings settings = editor->getSettings();
+                settings.upscalingMethod = upscaler->getMethod();
+                editor->setSettings(settings);
+            }
         }
 
         {
@@ -440,9 +581,43 @@ int main(int argc, char** argv)
         if(defaultScenePending)
         {
             defaultScenePending = false;
-            editor->openDefaultScene();
+
+            if(restart.scene.empty())
+                editor->openDefaultScene();
+            else
+                editor->openScene(restart.scene);
+        }
+        else if(loadingCard && !models.hasMissingTextures())
+        {
+            window->show();
+            loadingCard.reset();
         }
     }
 
     device->waitIdle();
+
+    restart.wanted = editor->isRestarting();
+    restart.gpu = editor->getSettings().gpu;
+    restart.scene = editor->getScenePath();
+    restart.camera = editorCamera.getCamera();
+
+    return 0;
+}
+
+int main(int argc, char** argv)
+{
+    Arguments arguments = parseArguments(argc, argv);
+    Restart restart;
+
+    while(true)
+    {
+        if(const int result = runEditor(arguments, restart); result != 0)
+            return result;
+
+        if(!restart.wanted)
+            return 0;
+
+        VLX_INFO("Starting the editor again");
+        arguments.gpu = restart.gpu;
+    }
 }

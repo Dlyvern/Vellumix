@@ -7,12 +7,14 @@
 #include "gizmo.hpp"
 #include "hierarchy_view.hpp"
 #include "history/history.hpp"
+#include "import_dialog.hpp"
 #include "inspector_view.hpp"
 #include "layout_file.hpp"
-#include "preferences_view.hpp"
+#include "play_session.hpp"
 #include "scene_dialogs.hpp"
 #include "scene_document.hpp"
 #include "scene_selection.hpp"
+#include "settings_dialog.hpp"
 #include "stats_data.hpp"
 #include "stats_view.hpp"
 #include "viewport_view.hpp"
@@ -22,6 +24,7 @@
 #include "engine/camera.hpp"
 #include "engine/model_loader.hpp"
 #include "engine/scene_renderer.hpp"
+#include "engine/script/script_registry.hpp"
 #include "vellumix/gpu/command_list.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/swapchain.hpp"
@@ -29,9 +32,13 @@
 #include "vellumix/platform/window.hpp"
 #include "vellumix/project/project.hpp"
 #include "vellumix/ui/action.hpp"
+#include "vellumix/ui/button.hpp"
 #include "vellumix/ui/canvas.hpp"
+#include "vellumix/ui/combo_box.hpp"
+#include "vellumix/ui/dialog.hpp"
 #include "vellumix/ui/dock_area.hpp"
 #include "vellumix/ui/font.hpp"
+#include "vellumix/ui/label.hpp"
 #include "vellumix/ui/menu_bar.hpp"
 #include "vellumix/ui/root.hpp"
 #include "vellumix/ui/title_bar.hpp"
@@ -56,6 +63,7 @@ namespace vlx::editor
         engine::AssetStore& assets;
         engine::ModelLoader& models;
         engine::assets::AssetDatabase& assetDatabase;
+        const engine::script::ScriptRegistry& scripts;
         SceneSelection& selection;
         history::History& history;
         SceneDocument& document;
@@ -77,9 +85,13 @@ namespace vlx::editor
         void setFixedViewportSize(std::optional<gpu::Extent2D> size);
         void setCamera(const engine::Camera* camera);
         void setSceneRenderer(const engine::SceneRenderer* sceneRenderer);
+        void setPlayState(PlayState state);
 
         bool isViewportHovered() const;
         bool isInteracting() const;
+        bool isSettingsOpen() const;
+        bool hasGameInput() const;
+        bool hasFreeCamera() const;
         void finishEditing();
 
         void update();
@@ -87,25 +99,46 @@ namespace vlx::editor
 
         std::function<void()> onFixedViewportSizeReset;
         std::function<void()> onDisplayChanged;
+        std::function<void()> onSettingsChanged;
+        std::function<void()> onRestartRequested;
         std::function<void()> onFocusRequested;
         std::function<void(const std::filesystem::path&)> onModelChosen;
         std::function<void(uint32_t x, uint32_t y, bool focuses)> onPicked;
+        std::function<void()> onPlayToggled;
+        std::function<void()> onPauseToggled;
+        std::function<void()> onStepRequested;
 
     private:
+        enum class InputTarget
+        {
+            Game,
+            Panels,
+            FreeCamera
+        };
+
         EditorUi(const EditorUiDesc& desc, float scale, std::unique_ptr<ui::UiRenderer> renderer, std::unique_ptr<ui::Font> font, std::unique_ptr<ui::Font> titleFont);
 
+        void addPlayActions();
         void addPanels(const EditorUiDesc& desc);
+        void addSettings(const EditorUiDesc& desc);
+        void addPlayBar(ui::Widget& content);
         void addFileMenu(ui::MenuBar& bar, SceneDocument& document);
         void addEditMenu(ui::MenuBar& bar);
         void addGizmoActions(ui::Menu& menu);
         void addViewMenu(ui::MenuBar& bar);
+        void addPlayMenu(ui::MenuBar& bar);
 
         void loadLayout();
         void showGizmoState();
         void updatePanels();
+        void setInputTarget(InputTarget target);
+        void updateInputTarget(const platform::Input& input);
+        bool hasGameCamera() const;
 
         platform::Window& m_window;
+        SceneSelection& m_selection;
         history::History& m_history;
+        EditorSettings& m_settings;
         LayoutFile m_layoutFile;
         std::string m_defaultLayout;
         float m_scale{1.0f};
@@ -121,20 +154,36 @@ namespace vlx::editor
         ui::DockPanel* m_inspectorPanel{nullptr};
         ui::DockPanel* m_statsPanel{nullptr};
         ui::DockPanel* m_browserPanel{nullptr};
-        ui::DockPanel* m_preferencesPanel{nullptr};
 
         ViewportView* m_viewport{nullptr};
         HierarchyView* m_hierarchy{nullptr};
         InspectorView* m_inspector{nullptr};
         StatsView* m_stats{nullptr};
         ContentBrowserView* m_browser{nullptr};
-        PreferencesView* m_preferences{nullptr};
+        ImportDialog* m_importDialog{nullptr};
+        SettingsDialog* m_settingsDialog{nullptr};
+        ui::Dialog* m_restartDialog{nullptr};
+        ui::ComboBox* m_viewMode{nullptr};
 
         ui::Action* m_undo{nullptr};
         ui::Action* m_redo{nullptr};
         ui::Action* m_fixedSizeAction{nullptr};
         ui::Action* m_localAxes{nullptr};
         std::array<ui::Action*, 3> m_gizmoOperations{};
+
+        std::optional<PlayState> m_playState;
+        ui::Action* m_play{nullptr};
+        ui::Action* m_pause{nullptr};
+        ui::Action* m_step{nullptr};
+        ui::Button* m_playButton{nullptr};
+        ui::Button* m_pauseButton{nullptr};
+        ui::Button* m_stepButton{nullptr};
+
+        ui::Action* m_freeCamera{nullptr};
+        ui::Label* m_inputLabel{nullptr};
+        InputTarget m_inputTarget{InputTarget::FreeCamera};
+        bool m_sendsGameInput{false};
+
         std::optional<FileMenu> m_fileMenu;
         std::optional<SceneDialogs> m_dialogs;
     };

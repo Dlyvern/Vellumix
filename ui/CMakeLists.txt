@@ -20,6 +20,7 @@ add_library(vellumix_ui STATIC
     src/menu_bar.cpp
     src/number_field.cpp
     src/panel.cpp
+    src/pixel_renderer.cpp
     src/popup.cpp
     src/progress_bar.cpp
     src/rename_field.cpp

@@ -7,12 +7,15 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(cmake/CompileShaders.cmake)
+include(cmake/Dlss.cmake)
 
 add_subdirectory(vendor SYSTEM)
 
 add_subdirectory(src)
 
 add_subdirectory(net)
+
+add_subdirectory(physics)
 
 add_subdirectory(remote)
 

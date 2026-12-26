@@ -1,0 +1,39 @@
+#version 460
+
+#extension GL_EXT_buffer_reference : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "shadow_receivers.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform PushConstants
+{
+    ReceiverTiles tiles;
+    uint tilesPerSide;
+    uint tilesPerCascade;
+    uint level;
+} pc;
+
+void main()
+{
+    uvec2 tile = gl_GlobalInvocationID.xy;
+    uint side = pc.tilesPerSide >> pc.level;
+
+    if(any(greaterThanEqual(tile, uvec2(side))))
+        return;
+
+    uint firstTile = gl_WorkGroupID.z * pc.tilesPerCascade;
+    uint farthest = 0u;
+
+    if(pc.level > 0u)
+    {
+        uint finer = firstTile + getReceiverLevel(pc.tilesPerSide, pc.level - 1u);
+        uint finerSide = side * 2u;
+
+        for(uint i = 0u; i < 4u; ++i)
+            farthest = max(farthest, pc.tiles.farthest[finer + (tile.y * 2u + (i >> 1u)) * finerSide + tile.x * 2u + (i & 1u)]);
+    }
+
+    pc.tiles.farthest[firstTile + getReceiverLevel(pc.tilesPerSide, pc.level) + tile.y * side + tile.x] = farthest;
+}

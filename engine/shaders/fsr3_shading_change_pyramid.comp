@@ -1,0 +1,23 @@
+#version 460
+
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "fsr3_resources.glsl"
+
+uint MipCount()
+{
+    return k_changeLevels;
+}
+
+#include "fsr3upscaler/ffx_fsr3upscaler_common.h"
+#include "fsr3upscaler/ffx_fsr3upscaler_shading_change_pyramid.h"
+
+layout(local_size_x = 256) in;
+
+void main()
+{
+    ComputeShadingChangePyramid(gl_WorkGroupID, gl_LocalInvocationIndex);
+}

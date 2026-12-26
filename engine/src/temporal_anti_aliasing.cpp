@@ -1,6 +1,7 @@
 #include "engine/temporal_anti_aliasing.hpp"
 
 #include "engine/camera.hpp"
+#include "jitter.hpp"
 
 #include "vellumix/gpu/shader_file.hpp"
 #include "vellumix/graph/render_graph.hpp"
@@ -71,6 +72,11 @@ namespace vlx::engine
         m_camera = camera;
     }
 
+    void TemporalAntiAliasing::resetHistory()
+    {
+        m_historyExposure = 0.0f;
+    }
+
     void TemporalAntiAliasing::setEnabled(bool enabled)
     {
         m_enabled = enabled;
@@ -103,22 +109,7 @@ namespace vlx::engine
 
         constexpr uint32_t k_shiftCount = 16;
 
-        const auto halton = [](uint32_t index, uint32_t base)
-        {
-            float result = 0.0f;
-            float fraction = 1.0f;
-
-            for(; index > 0; index /= base)
-            {
-                fraction /= static_cast<float>(base);
-                result += fraction * static_cast<float>(index % base);
-            }
-
-            return result;
-        };
-
-        const uint32_t index = m_frame % k_shiftCount + 1;
-        return math::Vec2(halton(index, 2), halton(index, 3)) - 0.5f;
+        return getPixelShift(m_frame, k_shiftCount);
     }
 
     void TemporalAntiAliasing::render(gpu::CommandList& commands)

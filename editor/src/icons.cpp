@@ -1,7 +1,9 @@
 #include "icons.hpp"
 
+#include "engine/components/camera.hpp"
 #include "engine/components/light.hpp"
 #include "engine/components/light_probes.hpp"
+#include "engine/components/physics.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
 
@@ -91,6 +93,16 @@ namespace vlx::editor::icons
         canvas.drawLine(center, center - right, color);
     }
 
+    void drawCamera(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const auto at = [&](float x, float y) { return center + math::Vec2(x, y) * size; };
+
+        canvas.drawBorder(at(-0.48f, -0.26f), math::Vec2(0.62f, 0.52f) * size, color, 1.0f, size * 0.08f);
+        canvas.drawLine(at(0.14f, -0.06f), at(0.46f, -0.24f), color);
+        canvas.drawLine(at(0.46f, -0.24f), at(0.46f, 0.24f), color);
+        canvas.drawLine(at(0.46f, 0.24f), at(0.14f, 0.06f), color);
+    }
+
     void drawLight(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
     {
         constexpr int k_rays = 8;
@@ -122,6 +134,48 @@ namespace vlx::editor::icons
         for(const float y : {-0.32f, 0.0f, 0.32f})
             for(const float x : {-0.32f, 0.0f, 0.32f})
                 canvas.drawRect(center + math::Vec2(x, y) * size - radius, math::Vec2(radius * 2.0f), color, radius);
+    }
+
+    void drawRigidBody(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const math::Vec2 ground(size * 0.42f, size * 0.44f);
+
+        canvas.drawBorder(center - size * math::Vec2(0.24f, 0.06f), math::Vec2(size * 0.48f), color, 1.0f, size * 0.24f);
+        canvas.drawLine(center + math::Vec2(-ground.x, ground.y), center + ground, color);
+
+        for(const float x : {-0.2f, 0.0f, 0.2f})
+            canvas.drawLine(center + math::Vec2(x, -0.46f) * size, center + math::Vec2(x, x == 0.0f ? -0.18f : -0.24f) * size, color);
+    }
+
+    void drawCollider(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const float half = size * 0.42f;
+        const float arm = size * 0.24f;
+
+        for(const float x : {-1.0f, 1.0f})
+        {
+            for(const float y : {-1.0f, 1.0f})
+            {
+                const math::Vec2 corner = center + math::Vec2(x, y) * half;
+                canvas.drawLine(corner, corner - math::Vec2(x * arm, 0.0f), color);
+                canvas.drawLine(corner, corner - math::Vec2(0.0f, y * arm), color);
+            }
+        }
+
+        canvas.drawRect(center - size * 0.14f, math::Vec2(size * 0.28f), color, size * 0.04f);
+    }
+
+    void drawScript(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const auto at = [&](float x, float y) { return center + math::Vec2(x, y) * size; };
+
+        for(const float side : {-1.0f, 1.0f})
+        {
+            canvas.drawLine(at(side * 0.24f, -0.26f), at(side * 0.5f, 0.0f), color);
+            canvas.drawLine(at(side * 0.5f, 0.0f), at(side * 0.24f, 0.26f), color);
+        }
+
+        canvas.drawLine(at(0.1f, -0.36f), at(-0.1f, 0.36f), color);
     }
 
     void drawFolder(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
@@ -163,6 +217,35 @@ namespace vlx::editor::icons
         canvas.drawTriangle(center + math::Vec2(size * 0.0f, ground), center + math::Vec2(size * 0.25f, size * 0.04f), center + math::Vec2(size * 0.5f, ground), fade(color, 0.5f));
         canvas.drawRect(center + math::Vec2(size * 0.2f, -size * 0.32f), math::Vec2(size * 0.2f), color, size * 0.1f);
         canvas.drawBorder(center - half, half * 2.0f, fade(color, 0.7f), size * 0.03f, size * 0.06f);
+    }
+
+    void drawPlay(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const math::Vec2 half(size * 0.36f, size * 0.44f);
+
+        canvas.drawTriangle(center - half, center + math::Vec2(size * 0.44f, 0.0f), center + math::Vec2(-half.x, half.y), color);
+    }
+
+    void drawStop(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        canvas.drawRect(center - size * 0.36f, math::Vec2(size * 0.72f), color, size * 0.08f);
+    }
+
+    void drawPause(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const math::Vec2 bar(size * 0.24f, size * 0.8f);
+        const float radius = size * 0.06f;
+
+        canvas.drawRect(center + math::Vec2(-size * 0.36f, -size * 0.4f), bar, color, radius);
+        canvas.drawRect(center + math::Vec2(size * 0.12f, -size * 0.4f), bar, color, radius);
+    }
+
+    void drawStep(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const math::Vec2 half(size * 0.4f, size * 0.4f);
+
+        canvas.drawTriangle(center - half, center + math::Vec2(size * 0.24f, 0.0f), center + math::Vec2(-half.x, half.y), color);
+        canvas.drawRect(center + math::Vec2(size * 0.26f, -half.y), {size * 0.16f, half.y * 2.0f}, color, size * 0.04f);
     }
 
     void drawPlus(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
@@ -210,6 +293,9 @@ namespace vlx::editor::icons
     {
         namespace components = engine::components;
 
+        if(entity.get<components::Camera>())
+            return drawCamera;
+
         if(entity.get<components::StaticMesh>())
             return drawMesh;
 
@@ -221,6 +307,12 @@ namespace vlx::editor::icons
 
         if(entity.get<components::LightProbes>())
             return drawLightProbes;
+
+        if(entity.get<components::RigidBody>())
+            return drawRigidBody;
+
+        if(entity.get<components::BoxCollider>() || entity.get<components::SphereCollider>() || entity.get<components::CapsuleCollider>())
+            return drawCollider;
 
         return entity.getChildCount() > 0 ? drawGroup : drawEntity;
     }

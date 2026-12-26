@@ -5,11 +5,13 @@
 #include "draw_list.hpp"
 #include "gpu_draw_list.hpp"
 #include "render_scene.hpp"
+#include "shadow_receivers.hpp"
 
 #include "engine/camera.hpp"
 #include "engine/shadow_settings.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
 #include "vellumix/math/aabb.hpp"
 #include "vellumix/math/frustum.hpp"
@@ -49,7 +51,7 @@ namespace vlx::engine
             uint32_t count{0};
         };
 
-        static std::unique_ptr<ShadowRenderer> create();
+        static std::unique_ptr<ShadowRenderer> create(gpu::Device& device);
 
         void createTargets(graph::RenderGraph& graph);
         graph::TargetHandle getSunAtlas() const;
@@ -63,7 +65,8 @@ namespace vlx::engine
         void markChanged(std::span<const math::AABB> sceneChanges);
 
         void update(const Camera& camera, const RenderSun& sun, std::span<const RenderLight> lights, size_t visibleLights, float wideSunRadius);
-        void addSunViews(GpuDrawList& drawList, const DrawCounters& counters);
+        void findReceivers(gpu::CommandList& commands, const Camera& camera, const SceneDepth& depth, uint64_t shadowData);
+        void addSunViews(GpuDrawList& drawList, const DrawCounters& counters, const math::Vec3& sunDirection);
         void renderSun(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList);
         void renderWideSun(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList);
         void renderLocal(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, const DrawCounters& counters);
@@ -132,6 +135,8 @@ namespace vlx::engine
         math::Vec4 m_cascadeSplits{0.0f};
         math::Vec4 m_cascadeTexelSizes{0.0f};
         bool m_sunActive{false};
+        std::unique_ptr<ShadowReceivers> m_receivers;
+        bool m_receiversFound{false};
 
         math::Mat4 m_wideSunMatrix{1.0f};
         float m_wideSunTexelSize{0.0f};

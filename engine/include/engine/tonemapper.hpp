@@ -33,6 +33,9 @@ namespace vlx::engine
 
         void addPasses(graph::RenderGraph& graph, graph::TargetHandle input, graph::TargetHandle output);
 
+        void setInput(graph::TargetHandle input);
+        graph::TargetHandle getInput() const;
+
         void setCurve(TonemapCurve curve);
         TonemapCurve getCurve() const;
 

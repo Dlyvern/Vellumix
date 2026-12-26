@@ -4,174 +4,12 @@
 #include "tools/tool_registry.hpp"
 
 #include "editor.hpp"
+#include "settings_json.hpp"
 
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
-#include <array>
-#include <format>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-
 namespace vlx::editor::tools
 {
-    namespace
-    {
-        constexpr std::array<std::string_view, 10> k_views{"lit", "base_color", "normal", "roughness", "metallic", "occlusion", "cascades", "light_count", "emissive", "motion"};
-        constexpr std::array<std::string_view, 3> k_curves{"agx", "pbr_neutral", "clamp"};
-        constexpr std::array<std::string_view, 3> k_antiAliasings{"off", "fxaa", "taa"};
-        constexpr std::array<std::string_view, 3> k_qualities{"low", "medium", "high"};
-        constexpr std::array<uint32_t, 4> k_shadowResolutions{512, 1024, 2048, 4096};
-        constexpr std::array<uint32_t, 3> k_localShadowResolutions{512, 1024, 2048};
-
-        template<typename Enum, size_t Count>
-        void readEnum(const nlohmann::json& arguments, const char* key, const std::array<std::string_view, Count>& names, Enum& value)
-        {
-            if(!arguments.contains(key))
-                return;
-
-            const std::string name = arguments.at(key).get<std::string>();
-            const auto found = std::find(names.begin(), names.end(), name);
-
-            if(found == names.end())
-                throw std::invalid_argument(std::format("\"{}\" is not a valid {}", name, key));
-
-            value = static_cast<Enum>(found - names.begin());
-        }
-
-        void readClamped(const nlohmann::json& arguments, const char* key, float minimum, float maximum, float& value)
-        {
-            if(read(arguments, key, value))
-                value = std::clamp(value, minimum, maximum);
-        }
-
-        nlohmann::json describe(const EditorSettings& settings)
-        {
-            return
-            {
-                {"view", k_views[static_cast<size_t>(settings.debugView)]},
-                {"tonemap", k_curves[static_cast<size_t>(settings.tonemapCurve)]},
-                {"anti_aliasing", k_antiAliasings[static_cast<size_t>(settings.antiAliasing)]},
-                {"sharpness", toNumber(settings.sharpness)},
-                {"exposure", toNumber(settings.exposure)},
-                {"auto_exposure", settings.autoExposure.enabled},
-                {"exposure_compensation", toNumber(settings.autoExposure.compensation)},
-                {"exposure_min", toNumber(settings.autoExposure.minimum)},
-                {"exposure_max", toNumber(settings.autoExposure.maximum)},
-                {"exposure_speed", toNumber(settings.autoExposure.speed)},
-                {"ambient", toNumber(settings.ambient)},
-                {"emissive_strength", toNumber(settings.emissiveStrength)},
-                {"light_clustering", settings.lightClustering},
-                {"cloud_quality", k_qualities[static_cast<size_t>(settings.sky.cloudQuality)]},
-                {"aerial_perspective", settings.sky.aerialPerspective},
-                {"ambient_occlusion", settings.ambientOcclusion.enabled},
-                {"ambient_occlusion_strength", toNumber(settings.ambientOcclusion.strength)},
-                {"ambient_occlusion_radius", toNumber(settings.ambientOcclusion.radius)},
-                {"ambient_occlusion_quality", k_qualities[static_cast<size_t>(settings.ambientOcclusion.quality)]},
-                {"bloom", settings.bloom.enabled},
-                {"bloom_strength", toNumber(settings.bloom.strength)},
-                {"bloom_radius", toNumber(settings.bloom.radius)},
-                {"vsync", settings.vsync},
-                {"max_fps", settings.maxFps},
-                {"shadows", settings.shadows.enabled},
-                {"shadow_resolution", settings.shadows.resolution},
-                {"shadow_distance", toNumber(settings.shadows.distance)},
-                {"shadow_split_lambda", toNumber(settings.shadows.splitLambda)},
-                {"shadow_normal_bias", toNumber(settings.shadows.normalBias)},
-                {"shadow_filter_radius", toNumber(settings.shadows.filterRadius)},
-                {"local_shadows", settings.shadows.localLights},
-                {"local_shadow_resolution", settings.shadows.localResolution},
-                {"probes", settings.probes.enabled},
-                {"probe_area_width", toNumber(settings.probes.areaWidth)},
-                {"probe_area_height", toNumber(settings.probes.areaHeight)},
-                {"probe_coarse_grid", settings.probes.coarseGrid},
-                {"probe_looks", settings.probes.looksPerFrame},
-                {"probe_relights", settings.probes.relightsPerFrame},
-                {"probe_picture_memory", settings.probes.cacheMegabytes},
-                {"probe_rest", settings.probes.restWhenStill},
-                {"probe_many_bounces", settings.probes.manyBounces},
-                {"probe_reflections", settings.probes.reflections},
-                {"show_probes", settings.probes.showProbes}
-            };
-        }
-
-        ToolResult setSettings(Editor& editor, const nlohmann::json& arguments)
-        {
-            EditorSettings settings = editor.getSettings();
-            engine::ShadowSettings& shadows = settings.shadows;
-
-            readEnum(arguments, "view", k_views, settings.debugView);
-            readEnum(arguments, "tonemap", k_curves, settings.tonemapCurve);
-            readEnum(arguments, "anti_aliasing", k_antiAliasings, settings.antiAliasing);
-            readClamped(arguments, "sharpness", 0.0f, 1.0f, settings.sharpness);
-            readClamped(arguments, "exposure", -6.0f, 18.0f, settings.exposure);
-
-            engine::AutoExposureSettings& autoExposure = settings.autoExposure;
-            autoExposure.enabled = arguments.value("auto_exposure", autoExposure.enabled && !arguments.contains("exposure"));
-            readClamped(arguments, "exposure_compensation", -5.0f, 5.0f, autoExposure.compensation);
-            readClamped(arguments, "exposure_min", -6.0f, 18.0f, autoExposure.minimum);
-            readClamped(arguments, "exposure_max", -6.0f, 18.0f, autoExposure.maximum);
-            readClamped(arguments, "exposure_speed", 0.1f, 20.0f, autoExposure.speed);
-
-            if(autoExposure.minimum > autoExposure.maximum)
-                return ToolResult::error("exposure_min must not be above exposure_max");
-
-            readClamped(arguments, "ambient", 0.0f, 100000.0f, settings.ambient);
-            readClamped(arguments, "emissive_strength", 0.0f, 100.0f, settings.emissiveStrength);
-            settings.lightClustering = arguments.value("light_clustering", settings.lightClustering);
-            readEnum(arguments, "cloud_quality", k_qualities, settings.sky.cloudQuality);
-            settings.sky.aerialPerspective = arguments.value("aerial_perspective", settings.sky.aerialPerspective);
-
-            engine::AmbientOcclusionSettings& occlusion = settings.ambientOcclusion;
-            occlusion.enabled = arguments.value("ambient_occlusion", occlusion.enabled);
-            readClamped(arguments, "ambient_occlusion_strength", 0.0f, engine::AmbientOcclusionSettings::k_maxStrength, occlusion.strength);
-            readClamped(arguments, "ambient_occlusion_radius", engine::AmbientOcclusionSettings::k_minRadius, engine::AmbientOcclusionSettings::k_maxRadius, occlusion.radius);
-            readEnum(arguments, "ambient_occlusion_quality", k_qualities, occlusion.quality);
-
-            settings.bloom.enabled = arguments.value("bloom", settings.bloom.enabled);
-            readClamped(arguments, "bloom_strength", 0.0f, 0.5f, settings.bloom.strength);
-            readClamped(arguments, "bloom_radius", 0.0f, 1.0f, settings.bloom.radius);
-
-            settings.vsync = arguments.value("vsync", settings.vsync);
-            settings.maxFps = std::clamp(arguments.value("max_fps", settings.maxFps), 0, 1000);
-
-            shadows.enabled = arguments.value("shadows", shadows.enabled);
-            read(arguments, "shadow_resolution", shadows.resolution);
-
-            if(std::find(k_shadowResolutions.begin(), k_shadowResolutions.end(), shadows.resolution) == k_shadowResolutions.end())
-                return ToolResult::error("shadow_resolution must be 512, 1024, 2048 or 4096");
-
-            readClamped(arguments, "shadow_distance", 1.0f, 2000.0f, shadows.distance);
-            readClamped(arguments, "shadow_split_lambda", 0.0f, 1.0f, shadows.splitLambda);
-            readClamped(arguments, "shadow_normal_bias", 0.0f, 10.0f, shadows.normalBias);
-            readClamped(arguments, "shadow_filter_radius", 0.0f, 4.0f, shadows.filterRadius);
-
-            shadows.localLights = arguments.value("local_shadows", shadows.localLights);
-            read(arguments, "local_shadow_resolution", shadows.localResolution);
-
-            if(std::find(k_localShadowResolutions.begin(), k_localShadowResolutions.end(), shadows.localResolution) == k_localShadowResolutions.end())
-                return ToolResult::error("local_shadow_resolution must be 512, 1024 or 2048");
-
-            engine::ProbeSettings& probes = settings.probes;
-            probes.enabled = arguments.value("probes", probes.enabled);
-            readClamped(arguments, "probe_area_width", 2.0f, 512.0f, probes.areaWidth);
-            readClamped(arguments, "probe_area_height", 2.0f, 256.0f, probes.areaHeight);
-            probes.coarseGrid = arguments.value("probe_coarse_grid", probes.coarseGrid);
-            probes.looksPerFrame = static_cast<uint32_t>(std::clamp(arguments.value("probe_looks", static_cast<int>(probes.looksPerFrame)), 1, 64));
-            probes.relightsPerFrame = static_cast<uint32_t>(std::clamp(arguments.value("probe_relights", static_cast<int>(probes.relightsPerFrame)), 1, 4096));
-            probes.cacheMegabytes = static_cast<uint32_t>(std::clamp(arguments.value("probe_picture_memory", static_cast<int>(probes.cacheMegabytes)), 0, 16384));
-            probes.restWhenStill = arguments.value("probe_rest", probes.restWhenStill);
-            probes.manyBounces = arguments.value("probe_many_bounces", probes.manyBounces);
-            probes.reflections = arguments.value("probe_reflections", probes.reflections);
-            probes.showProbes = arguments.value("show_probes", probes.showProbes);
-
-            editor.setSettings(settings);
-
-            return toResult(describe(editor.getSettings()));
-        }
-    } //namespace
-
     void addSettingsTools(ToolRegistry& tools, Editor& editor)
     {
         tools.add({
@@ -180,7 +18,7 @@ namespace vlx::editor::tools
             .inputSchema = R"({"type":"object","properties":{}})",
             .run = [&](const nlohmann::json&)
             {
-                return toResult(describe(editor.getSettings()));
+                return toResult(describeSettings(editor.getSettings()));
             }
         });
 
@@ -190,10 +28,12 @@ namespace vlx::editor::tools
             .inputSchema = R"({
                 "type": "object",
                 "properties": {
-                    "view": {"type": "string", "enum": ["lit", "base_color", "normal", "roughness", "metallic", "occlusion", "cascades", "light_count", "emissive", "motion"], "description": "What the viewport shows. occlusion is the darker one of the material's own occlusion and ambient_occlusion. motion is how far every pixel moved since the last frame, red sideways, green up and down, black while the camera stands still"},
+                    "view": {"type": "string", "enum": ["lit", "base_color", "normal", "roughness", "metallic", "occlusion", "cascades", "light_count", "emissive", "motion", "reflections", "mirror_rays"], "description": "What the viewport shows. occlusion is the darker one of the material's own occlusion and ambient_occlusion. motion is how far every pixel moved since the last frame, red sideways, green up and down, black while the camera stands still. reflections is only the light that surfaces mirror. mirror_rays is what the mirrored rays found in the picture, at full brightness, black where nothing was found or the surface is too rough"},
                     "tonemap": {"type": "string", "enum": ["agx", "pbr_neutral", "clamp"]},
                     "anti_aliasing": {"type": "string", "enum": ["off", "fxaa", "taa"], "description": "Smooths the stairs on edges, only in views that show lighting. Default fxaa. taa mixes about 20 frames, so wait 30 frames after a change before a capture. Turn it off to compare with pictures from before it existed"},
-                    "sharpness": {"type": "number", "minimum": 0, "maximum": 1, "description": "Only with anti_aliasing taa. Makes the picture crisp again after TAA, 0 is off, default 0.3"},
+                    "sharpness": {"type": "number", "minimum": 0, "maximum": 1, "description": "Only with anti_aliasing taa or with upscaling. Makes the picture crisp again, 0 is off, default 0.3"},
+                    "upscaling": {"type": "string", "enum": ["off", "quality", "balanced", "performance"], "description": "Draws the scene with fewer pixels, 1.5, 1.7 or 2 times fewer per side, and builds the full picture from the last frames. upscaler picks how. Only in views that show lighting and with a perspective camera. It mixes many frames, so wait 60 frames after a change before a capture. While it is on, anti_aliasing is not used. Default off, keep it off to compare with older pictures"},
+                    "upscaler": {"type": "string", "enum": ["fsr", "dlss"], "description": "Only with upscaling. fsr is AMD FSR 3.1 and works on every card, the default. dlss is NVIDIA DLSS and needs an RTX card. If dlss can not start, this goes back to fsr after one frame, so read it again with settings_get"},
                     "exposure": {"type": "number", "minimum": -6, "maximum": 18, "description": "EV100. Setting it turns auto_exposure off. Sunny day about 15, sunset about 12, dusk about 8, room with a few lamps 2 to 4. Higher is darker"},
                     "auto_exposure": {"type": "boolean", "description": "The camera adapts to the brightness of the picture, default true. After a change of light or view call frames_wait with until_ready before viewport_capture. Off keeps the exposure of that moment"},
                     "exposure_compensation": {"type": "number", "minimum": -5, "maximum": 5, "description": "Auto exposure only. +1 is twice as bright"},
@@ -211,11 +51,16 @@ namespace vlx::editor::tools
                     "ambient_occlusion_strength": {"type": "number", "minimum": 0, "maximum": 4, "description": "1 is as dark as in reality, the default"},
                     "ambient_occlusion_radius": {"type": "number", "minimum": 0.1, "maximum": 5, "description": "Metres, how far away things can still darken a surface. Default 1"},
                     "ambient_occlusion_quality": {"type": "string", "enum": ["low", "medium", "high"], "description": "Places looked at around every pixel: 16, 36 or 64. Default high"},
+                    "reflections": {"type": "boolean", "description": "Shiny surfaces mirror what is on the screen, elsewhere the soft reflection of the sky and the light probes stays. Only in the lit view with a perspective camera. It mixes up to 128 frames, so wait 130 frames after a change before a capture. Default false, slow in scenes full of shiny metal"},
+                    "reflection_quality": {"type": "string", "enum": ["low", "medium", "high"], "description": "high follows a ray for every pixel, medium for every fourth pixel, low also smooths only every fourth pixel and takes the least video memory. Default high"},
+                    "reflection_roughness_limit": {"type": "number", "minimum": 0.1, "maximum": 1, "description": "Rougher surfaces keep the soft reflection. Default 0.6. 1 lets every surface send rays, slow in every scene"},
                     "light_clustering": {"type": "boolean", "description": "Off makes every pixel check every visible light. Same picture, only for comparing speed"},
+                    "model_detail": {"type": "string", "enum": ["full", "high", "normal", "low"], "description": "When far away models switch to simpler versions, for the camera and the light probes. full never does and draws every triangle, slow in big scenes. The others allow a difference of 0.5, 1 or 2 pixels. Default normal. A change fills the light probes again"},
                     "vsync": {"type": "boolean"},
                     "max_fps": {"type": "integer", "minimum": 0, "maximum": 1000, "description": "0 is unlimited"},
                     "shadows": {"type": "boolean", "description": "Sun shadows on or off"},
                     "shadow_resolution": {"type": "integer", "enum": [512, 1024, 2048, 4096], "description": "Pixels per cascade side"},
+                    "shadow_detail": {"type": "string", "enum": ["full", "high", "normal", "low"], "description": "Like model_detail, for the shadows of the sun and of lamps, measured in pixels of the shadow picture. Default normal"},
                     "shadow_distance": {"type": "number", "minimum": 1, "maximum": 2000, "description": "Metres"},
                     "shadow_split_lambda": {"type": "number", "minimum": 0, "maximum": 1},
                     "shadow_normal_bias": {"type": "number", "minimum": 0, "maximum": 10, "description": "Texels"},
@@ -237,7 +82,11 @@ namespace vlx::editor::tools
             })",
             .run = [&](const nlohmann::json& arguments)
             {
-                return setSettings(editor, arguments);
+                EditorSettings settings = editor.getSettings();
+                readSettings(arguments, settings);
+                editor.setSettings(settings);
+
+                return toResult(describeSettings(editor.getSettings()));
             }
         });
     }

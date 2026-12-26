@@ -1,6 +1,7 @@
 add_executable(vellumix_editor
     src/main.cpp
     src/asset_folders.cpp
+    src/collider_fit.cpp
     src/content_browser_view.cpp
     src/default_scene.cpp
     src/editor_camera.cpp
@@ -12,16 +13,23 @@ add_executable(vellumix_editor
     src/gizmo.cpp
     src/hierarchy_view.cpp
     src/icons.cpp
+    src/import_dialog.cpp
     src/inspector_view.cpp
     src/layout_file.cpp
+    src/loading_card.cpp
     src/mesh_picker.cpp
+    src/model_box.cpp
     src/path_bar.cpp
-    src/preferences_view.cpp
     src/property_list.cpp
     src/scene_dialogs.cpp
     src/scene_selection.cpp
+    src/setting_row.cpp
+    src/settings_dialog.cpp
+    src/settings_file.cpp
+    src/settings_json.cpp
     src/stats_data.cpp
     src/stats_view.cpp
+    src/viewport_camera.cpp
     src/viewport_view.cpp
     src/selection_outline.cpp
     src/entity_picker.cpp
@@ -56,11 +64,16 @@ target_include_directories(vellumix_editor PRIVATE include)
 
 target_link_libraries(vellumix_editor PRIVATE vellumix::platform vellumix::gpu vellumix::graph vellumix::math vellumix::engine vellumix::remote vellumix::project vellumix::ui stb_image nlohmann_json::nlohmann_json)
 
-target_compile_definitions(vellumix_editor PRIVATE VLX_EDITOR_FONT_DIR="${PROJECT_SOURCE_DIR}/ui/fonts")
+target_compile_definitions(vellumix_editor PRIVATE
+    VLX_EDITOR_FONT_DIR="${PROJECT_SOURCE_DIR}/ui/fonts"
+    VLX_EDITOR_VERSION="${PROJECT_VERSION}"
+)
 
 if(MSVC)
     target_link_options(vellumix_editor PRIVATE $<$<CONFIG:Release>:/SUBSYSTEM:WINDOWS> $<$<CONFIG:Release>:/ENTRY:mainCRTStartup>)
 endif()
+
+vlx_copy_dlss(vellumix_editor)
 
 vlx_compile_shaders(vellumix_editor
     shaders/selection_mask.vert

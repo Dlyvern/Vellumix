@@ -30,13 +30,13 @@ namespace vlx::engine::assets
         static_cast<void>(ready);
     }
 
-    TextureData TextureCompressor::compress(const TextureData& image) const
+    TextureData TextureCompressor::convert(const TextureData& image) const
     {
         TextureData out;
-        out.format = getFormat(m_settings.kind);
+        out.format = getFormat(m_settings);
         out.width = image.width;
         out.height = image.height;
-        out.mipmaps = getMipmaps(image.width, image.height);
+        out.mipmaps = getMipmaps(out.format, image.width, image.height);
         out.bytes.resize(out.mipmaps.back().offset + out.mipmaps.back().size);
 
         const auto* source = reinterpret_cast<const Pixel*>(image.bytes.data());
@@ -63,19 +63,29 @@ namespace vlx::engine::assets
                     alphaMap = makeAlphaMap(current, coverage);
             }
 
-            encode(current, alphaMap, out.bytes.data() + mip.offset);
+            if(m_settings.compressed)
+                encode(current, alphaMap, out.bytes.data() + mip.offset);
+            else
+                copy(current, alphaMap, out.bytes.data() + mip.offset);
         }
 
         return out;
     }
 
-    gpu::Format TextureCompressor::getFormat(TextureKind kind)
+    gpu::Format TextureCompressor::getFormat(const TextureImport& settings)
     {
-        return kind == TextureKind::Normal ? gpu::Format::BC5Unorm : gpu::Format::BC7Unorm;
+        if(!settings.compressed)
+            return gpu::Format::RGBA8Unorm;
+
+        return settings.kind == TextureKind::Normal ? gpu::Format::BC5Unorm : gpu::Format::BC7Unorm;
     }
 
-    std::vector<MipLevel> TextureCompressor::getMipmaps(uint32_t width, uint32_t height)
+    std::vector<MipLevel> TextureCompressor::getMipmaps(gpu::Format format, uint32_t width, uint32_t height)
     {
+        const bool hasBlocks = format != gpu::Format::RGBA8Unorm;
+        const uint32_t side = hasBlocks ? k_blockSize : 1;
+        const uint32_t bytes = hasBlocks ? k_blockBytes : static_cast<uint32_t>(sizeof(Pixel));
+
         std::vector<MipLevel> mipmaps(std::bit_width(std::max({width, height, 1u})));
         uint64_t offset = 0;
 
@@ -85,11 +95,11 @@ namespace vlx::engine::assets
             mip.width = std::max(1u, width >> level);
             mip.height = std::max(1u, height >> level);
 
-            const uint64_t columns = (uint64_t{mip.width} + k_blockSize - 1) / k_blockSize;
-            const uint64_t rows = (uint64_t{mip.height} + k_blockSize - 1) / k_blockSize;
+            const uint64_t columns = (uint64_t{mip.width} + side - 1) / side;
+            const uint64_t rows = (uint64_t{mip.height} + side - 1) / side;
 
             mip.offset = offset;
-            mip.size = columns * rows * k_blockBytes;
+            mip.size = columns * rows * bytes;
             offset += mip.size;
         }
 
@@ -252,6 +262,14 @@ namespace vlx::engine::assets
                 basist::bc7f::fast_pack_bc7_auto_rgba(out + static_cast<size_t>(column) * k_blockBytes, block, basist::bc7f::cPackBC7FlagDefaultPartiallyAnalytical);
             }
         }
+    }
+
+    void TextureCompressor::copy(const Image& image, const AlphaMap& alphaMap, std::byte* out)
+    {
+        std::ranges::transform(image.pixels, reinterpret_cast<Pixel*>(out), [&alphaMap](const Pixel& pixel)
+        {
+            return Pixel{pixel[0], pixel[1], pixel[2], alphaMap[pixel[3]]};
+        });
     }
 
     uint32_t TextureCompressor::getAlphaLimit() const

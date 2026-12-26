@@ -1,0 +1,17 @@
+add_library(vellumix_physics STATIC
+    src/body.cpp
+    src/jolt_library.cpp
+    src/jolt_shape.cpp
+    src/world.cpp
+)
+add_library(vellumix::physics ALIAS vellumix_physics)
+
+target_include_directories(vellumix_physics
+    PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(vellumix_physics
+    PUBLIC vellumix::core vellumix::math
+    PRIVATE Jolt
+)

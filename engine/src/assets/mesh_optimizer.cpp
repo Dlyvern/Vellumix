@@ -73,22 +73,69 @@ namespace vlx::engine::assets
         if(m_mesh.indices.empty())
             return;
 
-        for(const MeshPart& part : m_mesh.parts)
-        {
-            reorderTriangles(part.indexOffset, part.indexCount);
+        m_mesh.groups.clear();
 
-            for(const MeshLevel& level : part.levels)
-                reorderTriangles(level.indexOffset, level.indexCount);
+        for(MeshPart& part : m_mesh.parts)
+        {
+            part.groups = splitIntoGroups(part.indexOffset, part.indexCount);
+
+            for(MeshLevel& level : part.levels)
+                level.groups = splitIntoGroups(level.indexOffset, level.indexCount);
         }
 
         const size_t used = meshopt_optimizeVertexFetch(m_mesh.vertices.data(), m_mesh.indices.data(), m_mesh.indices.size(), m_mesh.vertices.data(), m_mesh.vertices.size(), sizeof(MeshVertex));
         m_mesh.vertices.resize(used);
     }
 
-    void MeshOptimizer::reorderTriangles(uint32_t indexOffset, uint32_t indexCount)
+    GroupRange MeshOptimizer::splitIntoGroups(uint32_t indexOffset, uint32_t indexCount)
     {
+        constexpr size_t k_maxVertices = 255;
+        constexpr size_t k_maxTriangles = 512;
+        constexpr float k_facingWeight = 0.25f;
+        constexpr float k_radiusMargin = 1.0001f;
+
+        GroupRange range{static_cast<uint32_t>(m_mesh.groups.size()), 0};
+
+        if(indexCount == 0)
+            return range;
+
         uint32_t* indices = m_mesh.indices.data() + indexOffset;
-        meshopt_optimizeVertexCache(indices, indices, indexCount, m_mesh.vertices.size());
+        const float* positions = &m_mesh.vertices.front().position.x;
+        const size_t vertexCount = m_mesh.vertices.size();
+
+        std::vector<meshopt_Meshlet> meshlets(meshopt_buildMeshletsBound(indexCount, k_maxVertices, k_maxTriangles));
+        std::vector<unsigned int> groupVertices(indexCount);
+        std::vector<unsigned char> corners(indexCount);
+
+        meshlets.resize(meshopt_buildMeshlets(meshlets.data(), groupVertices.data(), corners.data(), indices, indexCount,
+            positions, vertexCount, sizeof(MeshVertex), k_maxVertices, k_maxTriangles, k_facingWeight));
+
+        std::vector<uint32_t> ordered;
+        uint32_t written = 0;
+
+        for(const meshopt_Meshlet& meshlet : meshlets)
+        {
+            const unsigned int* vertices = groupVertices.data() + meshlet.vertex_offset;
+            const unsigned char* triangles = corners.data() + meshlet.triangle_offset;
+            const meshopt_Bounds bounds = meshopt_computeMeshletBounds(vertices, triangles, meshlet.triangle_count, positions, vertexCount, sizeof(MeshVertex));
+
+            ordered.assign(triangles, triangles + size_t(meshlet.triangle_count) * 3);
+            meshopt_optimizeVertexCache(ordered.data(), ordered.data(), ordered.size(), meshlet.vertex_count);
+
+            TriangleGroup& group = m_mesh.groups.emplace_back();
+            group.indexOffset = written;
+            group.indexCount = static_cast<uint32_t>(ordered.size());
+            group.center = {bounds.center[0], bounds.center[1], bounds.center[2]};
+            group.radius = bounds.radius * k_radiusMargin;
+            group.facing = {bounds.cone_axis_s8[0], bounds.cone_axis_s8[1], bounds.cone_axis_s8[2]};
+            group.facingLimit = bounds.cone_cutoff_s8;
+
+            for(const uint32_t corner : ordered)
+                indices[written++] = vertices[corner];
+        }
+
+        range.count = static_cast<uint32_t>(meshlets.size());
+        return range;
     }
 
     float MeshOptimizer::getKeptSurface() const

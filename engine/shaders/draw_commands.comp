@@ -1,71 +1,12 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 
-#include "cull_data.glsl"
+#include "detail_levels.glsl"
 
 layout(local_size_x = 64) in;
 
 shared uint s_visibleBefore;
 shared uint s_triangles;
-
-float getDistance(vec3 viewer, Bounds bounds)
-{
-    vec3 minimum = vec3(bounds.minimum[0], bounds.minimum[1], bounds.minimum[2]);
-    vec3 maximum = vec3(bounds.maximum[0], bounds.maximum[1], bounds.maximum[2]);
-
-    return length(max(max(minimum - viewer, viewer - maximum), vec3(0.0)));
-}
-
-float getScale(uint object)
-{
-    mat3 model = mat3(pc.cull.objects.values[object].model);
-    return max(max(length(model[0]), length(model[1])), length(model[2]));
-}
-
-Level chooseLevel(uint view, Item item, uint object)
-{
-    Level level = pc.cull.levels.values[item.firstLevel];
-
-    if(item.levelCount == 1u)
-        return level;
-
-    float distance = getDistance(pc.cull.views.values[view].viewer, pc.cull.bounds.values[object]);
-    float allowedError = pc.cull.views.values[view].error + pc.cull.views.values[view].errorPerMetre * distance;
-    float scale = getScale(object);
-
-    for(uint i = 1u; i < item.levelCount; ++i)
-    {
-        Level simpler = pc.cull.levels.values[item.firstLevel + i];
-
-        if(simpler.error * scale > allowedError)
-            break;
-
-        level = simpler;
-    }
-
-    return level;
-}
-
-void addTriangles(uint view, uint triangles)
-{
-    uint before = atomicAdd(pc.cull.views.values[view].counter.trianglesLow, triangles);
-
-    if(before + triangles < before)
-        atomicAdd(pc.cull.views.values[view].counter.trianglesHigh, 1u);
-}
-
-uint countBits(uvec2 mask)
-{
-    return uint(bitCount(mask.x) + bitCount(mask.y));
-}
-
-uvec2 maskBelow(uint item)
-{
-    if(item < 32u)
-        return uvec2((1u << item) - 1u, 0u);
-
-    return uvec2(0xFFFFFFFFu, (1u << (item - 32u)) - 1u);
-}
 
 void main()
 {
@@ -102,7 +43,7 @@ void main()
         uint index = group * k_itemsPerGroup + item;
         uint slot = itemGroup.firstGroup * k_itemsPerGroup + s_visibleBefore + countBits(mask & maskBelow(item));
         Item source = pc.cull.items.values[index];
-        Level level = chooseLevel(view, source, pc.cull.instances.values[index].objectIndex);
+        Level level = pc.cull.levels.values[chooseLevel(view, source, pc.cull.instances.values[index].objectIndex)];
 
         pc.cull.commands.values[view * pc.cull.itemCount + slot] = DrawCommand(level.indexCount, 1u, level.firstIndex, int(source.firstVertex), index);
         atomicAdd(s_triangles, level.indexCount / 3u);

@@ -31,6 +31,7 @@ namespace vlx::engine
         void addPasses(graph::RenderGraph& graph, graph::TargetHandle color, graph::TargetHandle depth, graph::TargetHandle motion);
 
         void setCamera(const Camera* camera);
+        void resetHistory();
 
         void setEnabled(bool enabled);
         bool isEnabled() const;

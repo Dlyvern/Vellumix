@@ -14,7 +14,7 @@ namespace vlx::engine::assets
     namespace
     {
         constexpr uint32_t k_magic = 0x54584C56;
-        constexpr uint32_t k_formatVersion = 1;
+        constexpr uint32_t k_formatVersion = 2;
         constexpr std::string_view k_folder = "textures";
         constexpr std::string_view k_extension = ".vlxtexture";
     } //namespace
@@ -42,7 +42,7 @@ namespace vlx::engine::assets
         if(!stamp)
             return std::nullopt;
 
-        return TextureCacheKey{core::toUtf8(relative), *stamp, settings, TextureCompressor::getFormat(settings.kind)};
+        return TextureCacheKey{core::toUtf8(relative), *stamp, settings, TextureCompressor::getFormat(settings)};
     }
 
     bool TextureCache::load(const TextureCacheKey& key, TextureData& out) const
@@ -55,18 +55,11 @@ namespace vlx::engine::assets
             return false;
 
         BinaryReader reader(file);
-
-        if(reader.read<uint32_t>() != k_magic || reader.read<uint32_t>() != k_formatVersion)
-            return false;
-
-        if(readKey(reader) != key)
-            return false;
-
         TextureData texture;
-        texture.format = key.format;
-        texture.width = reader.read<uint32_t>();
-        texture.height = reader.read<uint32_t>();
-        texture.mipmaps = TextureCompressor::getMipmaps(texture.width, texture.height);
+
+        if(!readHeader(reader, key, texture))
+            return false;
+
         texture.bytes = reader.readArray<std::byte>();
 
         const MipLevel& last = texture.mipmaps.back();
@@ -76,6 +69,30 @@ namespace vlx::engine::assets
             VLX_WARN("Import cache of {} is damaged, importing it again: {}", key.path, core::toUtf8(file));
             return false;
         }
+
+        out = std::move(texture);
+        return true;
+    }
+
+    bool TextureCache::loadSmall(const TextureCacheKey& key, uint32_t largestSide, TextureData& out) const
+    {
+        BinaryReader reader(getFile(key));
+        TextureData texture;
+
+        if(!readHeader(reader, key, texture))
+            return false;
+
+        const uint64_t size = reader.readCount(sizeof(std::byte));
+        const uint64_t skipped = removeLargeLevels(texture, largestSide);
+
+        if(texture.mipmaps.empty() || size != skipped + texture.mipmaps.back().offset + texture.mipmaps.back().size)
+            return false;
+
+        reader.skip(skipped);
+        texture.bytes = reader.readValues<std::byte>(static_cast<size_t>(size - skipped));
+
+        if(!reader.isGood())
+            return false;
 
         out = std::move(texture);
         return true;
@@ -127,6 +144,7 @@ namespace vlx::engine::assets
         writer.write(key.source);
         writer.write(static_cast<uint8_t>(key.settings.kind));
         writer.write(key.settings.alphaCutoff);
+        writer.write(static_cast<uint8_t>(key.settings.compressed));
         writer.write(static_cast<uint32_t>(key.format));
     }
 
@@ -137,8 +155,24 @@ namespace vlx::engine::assets
         key.source = reader.read<FileStamp>();
         key.settings.kind = static_cast<TextureKind>(reader.read<uint8_t>());
         key.settings.alphaCutoff = reader.read<float>();
+        key.settings.compressed = reader.read<uint8_t>() != 0;
         key.format = static_cast<gpu::Format>(reader.read<uint32_t>());
         return key;
+    }
+
+    bool TextureCache::readHeader(BinaryReader& reader, const TextureCacheKey& key, TextureData& out)
+    {
+        if(reader.read<uint32_t>() != k_magic || reader.read<uint32_t>() != k_formatVersion)
+            return false;
+
+        if(readKey(reader) != key)
+            return false;
+
+        out.format = key.format;
+        out.width = reader.read<uint32_t>();
+        out.height = reader.read<uint32_t>();
+        out.mipmaps = TextureCompressor::getMipmaps(out.format, out.width, out.height);
+        return true;
     }
 
     std::filesystem::path TextureCache::getFile(const TextureCacheKey& key) const
@@ -148,6 +182,7 @@ namespace vlx::engine::assets
         uint64_t name = addToChecksum(0, key.path.data(), key.path.size());
         name = addToChecksum(name, &kind, sizeof(kind));
         name = addToChecksum(name, &key.settings.alphaCutoff, sizeof(key.settings.alphaCutoff));
+        name = addToChecksum(name, &key.settings.compressed, sizeof(key.settings.compressed));
 
         return m_directory / std::format("{:016x}{}", name, k_extension);
     }

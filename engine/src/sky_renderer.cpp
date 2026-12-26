@@ -308,6 +308,11 @@ namespace vlx::engine
         m_camera = camera;
     }
 
+    void SkyRenderer::resetHistory()
+    {
+        m_cloudHistory = false;
+    }
+
     void SkyRenderer::advance(float seconds)
     {
         const float angle = math::radians(m_windDirection);
@@ -342,6 +347,11 @@ namespace vlx::engine
     const SkyLighting& SkyRenderer::getLighting() const
     {
         return m_lighting;
+    }
+
+    uint64_t SkyRenderer::getSkyData() const
+    {
+        return m_visible ? m_skyData : 0;
     }
 
     void SkyRenderer::setProbeData(uint64_t address)

@@ -5,9 +5,14 @@
 #include "engine/anti_aliasing.hpp"
 #include "engine/auto_exposure.hpp"
 #include "engine/bloom.hpp"
+#include "engine/detail_level.hpp"
+#include "engine/reflection_settings.hpp"
 #include "engine/scene_renderer.hpp"
 #include "engine/sky_renderer.hpp"
 #include "engine/tonemapper.hpp"
+#include "engine/upscaler.hpp"
+
+#include <string>
 
 namespace vlx::editor
 {
@@ -15,6 +20,7 @@ namespace vlx::editor
     {
         bool vsync{true};
         int maxFps{0};
+        std::string gpu;
         float translateSnap{0.5f};
         float rotateSnap{15.0f};
         float scaleSnap{0.1f};
@@ -24,12 +30,16 @@ namespace vlx::editor
         float emissiveStrength{1.0f};
         engine::TonemapCurve tonemapCurve{engine::TonemapCurve::AgX};
         engine::AntiAliasing antiAliasing{engine::AntiAliasing::Fxaa};
+        engine::Upscaling upscaling{engine::Upscaling::Off};
+        engine::UpscalingMethod upscalingMethod{engine::UpscalingMethod::Fsr};
         float sharpness{0.3f};
         engine::DebugView debugView{engine::DebugView::Lit};
         bool lightClustering{true};
+        engine::DetailLevel modelDetail{engine::DetailLevel::Normal};
         engine::ShadowSettings shadows;
         engine::ProbeSettings probes;
         engine::AmbientOcclusionSettings ambientOcclusion;
+        engine::ReflectionSettings reflections;
         engine::SkySettings sky;
         engine::BloomSettings bloom;
     };

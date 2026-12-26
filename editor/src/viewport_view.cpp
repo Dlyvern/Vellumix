@@ -34,6 +34,26 @@ namespace vlx::editor
         m_gizmo.setCamera(camera);
     }
 
+    void ViewportView::setFrameColor(std::optional<ui::Color> color)
+    {
+        if(color == m_frameColor)
+            return;
+
+        m_frameColor = color;
+        requestRedraw();
+    }
+
+    void ViewportView::setGameInput(bool gameInput)
+    {
+        m_gameInput = gameInput;
+    }
+
+    void ViewportView::setEditable(bool editable)
+    {
+        m_editable = editable;
+        requestRedraw();
+    }
+
     void ViewportView::update()
     {
         if(!m_target.valid())
@@ -42,7 +62,7 @@ namespace vlx::editor
         if(m_gizmo.isDragging())
             m_gizmo.drag(m_mouse, getModifiers().control);
         else
-            m_gizmo.hover(m_hovered ? std::optional(m_mouse) : std::nullopt);
+            m_gizmo.hover(m_hovered && m_editable ? std::optional(m_mouse) : std::nullopt);
 
         const Picture picture = getPicture();
 
@@ -71,18 +91,23 @@ namespace vlx::editor
 
     void ViewportView::onDraw(ui::Canvas& canvas)
     {
+        constexpr float k_frameThickness = 3.0f;
+
         if(!m_target.valid())
             return;
 
         const Picture picture = getPicture();
         canvas.drawTexture(m_renderGraph.getTextureIndex(m_target), picture.position, picture.size);
 
-        if(const ui::Font* font = getFont())
+        if(const ui::Font* font = getFont(); font && m_editable)
         {
             canvas.pushClip(picture.position, picture.size);
             m_gizmo.draw(canvas, *font, getTheme());
             canvas.popClip();
         }
+
+        if(m_frameColor)
+            canvas.drawBorder({}, getSize(), *m_frameColor, k_frameThickness);
     }
 
     bool ViewportView::acceptsFocus() const
@@ -119,7 +144,7 @@ namespace vlx::editor
     {
         m_mouse = position;
         m_pressPosition = position;
-        m_canPick = !m_gizmo.press(position);
+        m_canPick = m_editable && !m_gizmo.press(position);
         m_doubleClicked = false;
     }
 
@@ -138,6 +163,11 @@ namespace vlx::editor
     void ViewportView::onDoubleClick(math::Vec2 position)
     {
         m_doubleClicked = true;
+    }
+
+    bool ViewportView::onKeyPress(const ui::KeyEvent& event)
+    {
+        return m_gameInput && !(isEditorKey && isEditorKey(event));
     }
 
     ViewportView::Picture ViewportView::getPicture() const

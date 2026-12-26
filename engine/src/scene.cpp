@@ -1,7 +1,13 @@
 #include "engine/scene.hpp"
 
+#include "engine/components/camera.hpp"
+
+#include "vellumix/core/log.hpp"
+
 #include <algorithm>
+#include <cstring>
 #include <iterator>
+#include <utility>
 #include <vector>
 
 namespace vlx::engine
@@ -33,6 +39,7 @@ namespace vlx::engine
             removeEntity(*entity);
 
         m_roots.clear();
+        m_activeCamera = {};
     }
 
     std::unique_ptr<Scene> Scene::clone() const
@@ -40,11 +47,40 @@ namespace vlx::engine
         auto copy = std::make_unique<Scene>(m_name);
         copy->m_entities = m_entities;
         copy->m_roots = m_roots;
+        copy->m_activeCamera = m_activeCamera;
+        copy->m_touchRound = m_touchRound;
 
         for(const auto& [type, components] : m_storages)
             copy->m_storages.emplace(type, components->clone());
 
         return copy;
+    }
+
+    void Scene::setActiveCamera(Entity camera)
+    {
+        if(camera.getScene() != this || !camera.get<components::Camera>())
+        {
+            VLX_ERROR("setActiveCamera() needs an entity of the same scene with a Camera component");
+            return;
+        }
+
+        m_activeCamera = camera.getId();
+    }
+
+    Entity Scene::getActiveCamera()
+    {
+        if(get<components::Camera>(m_activeCamera))
+            return Entity(this, m_activeCamera);
+
+        Entity first;
+
+        each<components::Camera>([&first](Entity entity, components::Camera&)
+        {
+            if(!first.isValid())
+                first = entity;
+        });
+
+        return first;
     }
 
     void Scene::destroyEntity(EntityId entity)
@@ -116,7 +152,36 @@ namespace vlx::engine
     components::Transform& Scene::transform(EntityId entity)
     {
         // Entity::transform() checks isValid() first
-        return m_entities.get(entity)->transform;
+        Node& node = *m_entities.get(entity);
+
+        if(m_recordsTouches && node.touchRound != m_touchRound)
+        {
+            node.touchRound = m_touchRound;
+            m_touched.push_back({entity, node.transform});
+            m_recordsTouches = m_touched.size() <= getEntityCount();
+        }
+
+        return node.transform;
+    }
+
+    bool Scene::takeMovedEntities(std::vector<EntityId>& moved)
+    {
+        static_assert(sizeof(components::Transform) == 10 * sizeof(float), "Transform is compared byte by byte, so it must not have gaps");
+
+        const bool knowsAll = std::exchange(m_recordsTouches, true);
+        moved.clear();
+
+        for(const TouchedEntity& touched : m_touched)
+        {
+            const Node* node = findNode(touched.entity);
+
+            if(node && std::memcmp(&node->transform, &touched.before, sizeof(components::Transform)) != 0)
+                moved.push_back(touched.entity);
+        }
+
+        m_touched.clear();
+        ++m_touchRound;
+        return knowsAll;
     }
 
     const std::string& Scene::getName() const

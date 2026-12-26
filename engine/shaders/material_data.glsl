@@ -11,7 +11,7 @@ struct MaterialData
     float metallic;
     float roughness;
     float occlusionStrength;
-    float padding;
+    uint doubleSided;
     vec3 emissive;
     uint emissiveTexture;
 };

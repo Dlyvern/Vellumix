@@ -5,9 +5,11 @@
 
 #include "material_data.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -22,11 +24,30 @@ namespace vlx::engine::assets
         math::Vec2 uv;
     };
 
+    struct TriangleGroup
+    {
+        uint32_t indexOffset{0};
+        uint32_t indexCount{0};
+        math::Vec3 center{0.0f};
+        float radius{0.0f};
+        std::array<int8_t, 3> facing{};
+        int8_t facingLimit{0};
+    };
+
+    struct GroupRange
+    {
+        uint32_t first{0};
+        uint32_t count{0};
+
+        bool operator==(const GroupRange&) const = default;
+    };
+
     struct MeshLevel
     {
         uint32_t indexOffset{0};
         uint32_t indexCount{0};
         float error{0.0f};
+        GroupRange groups;
     };
 
     struct MeshPart
@@ -36,6 +57,7 @@ namespace vlx::engine::assets
         uint32_t indexOffset{0};
         uint32_t indexCount{0};
         uint32_t materialIndex{k_noMaterial};
+        GroupRange groups;
         std::vector<MeshLevel> levels;
     };
 
@@ -44,6 +66,7 @@ namespace vlx::engine::assets
         std::string name;
         std::vector<MeshVertex> vertices;
         std::vector<uint32_t> indices;
+        std::vector<TriangleGroup> groups;
         std::vector<MeshPart> parts;
     };
 
@@ -75,7 +98,7 @@ namespace vlx::engine::assets
         uint64_t getTriangleCount() const;
     };
 
-    bool loadModel(const std::filesystem::path& path, ModelData& out);
+    bool loadModel(const std::filesystem::path& path, ModelData& out, const std::function<void(float)>& onProgress = {});
 
     std::span<const std::string_view> getSupportedModelExtensions();
     bool isSupportedModel(const std::filesystem::path& path);

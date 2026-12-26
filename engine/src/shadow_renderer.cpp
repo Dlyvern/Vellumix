@@ -118,7 +118,7 @@ namespace vlx::engine
         }
     } //namespace
 
-    std::unique_ptr<ShadowRenderer> ShadowRenderer::create()
+    std::unique_ptr<ShadowRenderer> ShadowRenderer::create(gpu::Device& device)
     {
         MeshPipelines pipelines;
         pipelines.opaque = makeMeshPipeline();
@@ -128,13 +128,17 @@ namespace vlx::engine
         pipelines.opaque.depthBiasSlope = 1.5f;
 
         pipelines.masked = pipelines.opaque;
-        pipelines.masked.cullMode = gpu::CullMode::None;
         pipelines.masked.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/shadow_masked.frag.spv");
 
         if(pipelines.opaque.vertexShader.empty() || pipelines.masked.fragmentShader.empty())
             return nullptr;
 
         auto renderer = std::unique_ptr<ShadowRenderer>(new ShadowRenderer());
+        renderer->m_receivers = ShadowReceivers::create(device);
+
+        if(!renderer->m_receivers)
+            return nullptr;
+
         renderer->m_localPipelines = pipelines;
         renderer->m_localPipelines.opaque.depthClamp = false;
         renderer->m_localPipelines.masked.depthClamp = false;
@@ -169,6 +173,9 @@ namespace vlx::engine
 
     void ShadowRenderer::setSettings(const ShadowSettings& settings)
     {
+        if(settings.detail != m_settings.detail)
+            forgetTiles();
+
         m_settings = settings;
         m_settings.resolution = std::clamp(settings.resolution, k_minResolution, k_maxResolution);
         m_settings.distance = std::max(settings.distance, 1.0f);
@@ -246,7 +253,8 @@ namespace vlx::engine
     {
         ++m_frame;
         m_stats = {};
-        m_sunActive = m_settings.enabled && sun.castShadow && m_graph && m_graph->getTexture(m_sunAtlas).valid();
+        m_receiversFound = false;
+        m_sunActive =m_settings.enabled && sun.castShadow && m_graph && m_graph->getTexture(m_sunAtlas).valid();
 
         if(m_sunActive)
             updateCascades(camera, sun.direction);
@@ -427,19 +435,34 @@ namespace vlx::engine
         tile.needed = light.nearProbes || math::intersects(view, makeLightConeBounds(lightView, extent, light.range));
     }
 
-    void ShadowRenderer::addSunViews(GpuDrawList& drawList, const DrawCounters& counters)
+    void ShadowRenderer::findReceivers(gpu::CommandList& commands, const Camera& camera, const SceneDepth& depth, uint64_t shadowData)
     {
+        if(m_sunActive)
+            m_receiversFound = m_receivers->find(commands, camera, depth, shadowData, m_settings.resolution, k_cascadeCount);
+    }
+
+    void ShadowRenderer::addSunViews(GpuDrawList& drawList, const DrawCounters& counters, const math::Vec3& sunDirection)
+    {
+        const math::Vec4 eye(sunDirection, 0.0f);
+
         if(m_sunActive)
         {
             for(uint32_t cascade = 0; cascade < k_cascadeCount; ++cascade)
             {
                 const std::array<math::Frustum, 2> frustums{makeSunFrustum(m_cascadeMatrices[cascade]), m_cascadeCasterFrustums[cascade]};
-                m_cascadeViews[cascade] = drawList.addView(frustums, {.error = m_cascadeTexelSizes[cascade]}, DrawFilter::LightBlockers, counters.getAddress(DrawGroup::SunShadows));
+                const DetailLimit detail{.error = m_cascadeTexelSizes[cascade]};
+                m_cascadeViews[cascade] = drawList.addView(frustums, detail.at(m_settings.detail), DrawFilter::LightBlockers, counters.getAddress(DrawGroup::SunShadows), eye);
+
+                if(m_receiversFound)
+                    drawList.setReceivers(m_cascadeViews[cascade], m_receivers->getMap(cascade, m_cascadeMatrices[cascade]));
             }
         }
 
         if(m_wideSunActive)
-            m_wideSunView = drawList.addView(makeSunFrustum(m_wideSunMatrix), {.error = m_wideSunTexelSize}, DrawFilter::LightBlockers, counters.getAddress(DrawGroup::WideSunShadows));
+        {
+            const DetailLimit detail{.error = m_wideSunTexelSize};
+            m_wideSunView = drawList.addView(makeSunFrustum(m_wideSunMatrix), detail.at(m_settings.detail), DrawFilter::LightBlockers, counters.getAddress(DrawGroup::WideSunShadows), eye);
+        }
     }
 
     void ShadowRenderer::renderSun(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList)
@@ -492,7 +515,10 @@ namespace vlx::engine
         drawList.clear();
 
         for(const Tile& tile : tiles)
-            drawList.addView(math::makeFrustum(tile.matrix), {.viewer = tile.position, .errorPerMetre = tile.texelPerMetre}, DrawFilter::LightBlockers, counter);
+        {
+            const DetailLimit detail{.viewer = tile.position, .errorPerMetre = tile.texelPerMetre};
+            drawList.addView(math::makeFrustum(tile.matrix), detail.at(m_settings.detail), DrawFilter::LightBlockers, counter);
+        }
 
         if(!drawList.cull(commands, scene))
             return false;

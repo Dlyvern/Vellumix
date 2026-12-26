@@ -51,6 +51,11 @@ namespace vlx::engine::assets
         }
     } //namespace
 
+    bool isImage(const std::filesystem::path& path)
+    {
+        return std::ranges::find(k_imageExtensions, core::toLower(path.extension().string())) != k_imageExtensions.end();
+    }
+
     bool loadTexture(const std::filesystem::path& path, TextureData& out)
     {
         const std::string ext = core::toLower(path.extension().string());
@@ -60,12 +65,39 @@ namespace vlx::engine::assets
             return loadDds(path, out);
         }
 
-        if(std::find(k_imageExtensions.begin(), k_imageExtensions.end(), ext) != k_imageExtensions.end())
+        if(isImage(path))
         {
             return loadImage(path, out);
         }
 
         VLX_ERROR("Unsupported texture format '{}': {}", ext, path.string());
         return false;
+    }
+
+    bool loadSmallTexture(const std::filesystem::path& path, uint32_t largestSide, TextureData& out)
+    {
+        return core::toLower(path.extension().string()) == ".dds" && loadDds(path, out, largestSide);
+    }
+
+    uint64_t removeLargeLevels(TextureData& texture, uint32_t largestSide)
+    {
+        const auto firstSmall = std::ranges::find_if(texture.mipmaps, [largestSide](const MipLevel& level)
+        {
+            return std::max(level.width, level.height) <= largestSide;
+        });
+
+        uint64_t removedBytes = 0;
+
+        for(auto level = texture.mipmaps.begin(); level != firstSmall; ++level)
+            removedBytes += level->size;
+
+        texture.mipmaps.erase(texture.mipmaps.begin(), firstSmall);
+
+        for(MipLevel& level : texture.mipmaps)
+            level.offset -= removedBytes;
+
+        texture.width = texture.mipmaps.empty() ? 0 : texture.mipmaps.front().width;
+        texture.height = texture.mipmaps.empty() ? 0 : texture.mipmaps.front().height;
+        return removedBytes;
     }
 } //namespace vlx::engine::assets

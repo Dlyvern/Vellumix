@@ -62,7 +62,7 @@ void main()
 
     vec3 normal = normalize(inNormal);
     float reach = length(inWorldPosition - pc.look.position);
-    bool insideOut = !k_alphaMask && !gl_FrontFacing;
+    bool insideOut = !k_alphaMask && material.doubleSided == 0u && !gl_FrontFacing;
 
     outAlbedo = vec4(baseColor.rgb, 1.0);
     outNormal = octahedralEncode(gl_FrontFacing ? normal : -normal);

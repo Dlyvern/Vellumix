@@ -1,5 +1,8 @@
 #include "engine/camera.hpp"
 
+#include "engine/components/camera.hpp"
+#include "engine/scene.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -153,6 +156,33 @@ namespace vlx::engine
     {
         m_pitch = vlx::math::clamp(pitch, -89.0f, 89.0f);
         updateCameraVectors();
+    }
+
+    void Camera::setRotation(const vlx::math::Quat& rotation)
+    {
+        const vlx::math::Quat unit = vlx::math::normalize(rotation);
+
+        m_forward = unit * vlx::math::Vec3(0.0f, 0.0f, -1.0f);
+        m_right = unit * vlx::math::Vec3(1.0f, 0.0f, 0.0f);
+        m_up = unit * vlx::math::Vec3(0.0f, 1.0f, 0.0f);
+
+        m_yaw = vlx::math::degrees(std::atan2(m_forward.z, m_forward.x));
+        m_pitch = vlx::math::degrees(std::asin(vlx::math::clamp(m_forward.y, -1.0f, 1.0f)));
+    }
+
+    void Camera::lookThrough(Entity entity)
+    {
+        const components::Camera* camera = entity.get<components::Camera>();
+
+        if(!camera)
+            return;
+
+        setPosition(entity.getWorldPosition());
+        setRotation(entity.getWorldRotation());
+        setProjectionMode(ProjectionMode::Perspective);
+        setFOV(camera->fieldOfView);
+        setNear(camera->nearPlane);
+        setFar(camera->farPlane);
     }
 
     void Camera::updateCameraVectors()

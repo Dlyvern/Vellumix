@@ -4,13 +4,12 @@
 #include "assets/binary_file.hpp"
 
 #include "engine/assets/asset_id.hpp"
-#include "engine/assets/asset_meta.hpp"
 #include "engine/assets/model_data.hpp"
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <optional>
-#include <string>
 #include <unordered_set>
 
 namespace vlx::engine::assets
@@ -19,7 +18,6 @@ namespace vlx::engine::assets
     {
         AssetId id;
         FileStamp source;
-        std::string settings;
 
         bool operator==(const ModelCacheKey&) const = default;
     };
@@ -29,9 +27,9 @@ namespace vlx::engine::assets
     public:
         explicit ModelCache(const std::filesystem::path& cacheDirectory);
 
-        static std::optional<ModelCacheKey> makeKey(AssetId id, const std::filesystem::path& source, const AssetMeta& meta);
+        static std::optional<ModelCacheKey> makeKey(AssetId id, const std::filesystem::path& source);
 
-        bool load(const ModelCacheKey& key, const std::filesystem::path& source, ModelData& out) const;
+        bool load(const ModelCacheKey& key, const std::filesystem::path& source, ModelData& out, const std::function<void(float)>& onProgress = {}) const;
         bool save(const ModelCacheKey& key, const std::filesystem::path& source, const ModelData& model) const;
         size_t removeOutdated(const std::unordered_set<AssetId>& existing) const;
 

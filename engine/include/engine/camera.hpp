@@ -7,6 +7,8 @@
 
 namespace vlx::engine
 {
+    class Entity;
+
     class Camera
     {
     public:
@@ -38,6 +40,7 @@ namespace vlx::engine
 
         void setYaw(float yaw);
         void setPitch(float pitch);
+        void setRotation(const vlx::math::Quat& rotation);
         void setPosition(const vlx::math::Vec3 &position);
         void setFOV(float fov);
         void setAspect(float aspect);
@@ -46,6 +49,8 @@ namespace vlx::engine
         void setProjectionMode(ProjectionMode mode);
         void setOrthographicSize(float size);
         void setExposure(float ev100);
+
+        void lookThrough(Entity entity);
 
         ~Camera() = default;
 

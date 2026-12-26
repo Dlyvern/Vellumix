@@ -257,7 +257,8 @@ namespace vlx::gpu::vk
         VkDynamicState dynamicStates[] = {
             VK_DYNAMIC_STATE_VIEWPORT,
             VK_DYNAMIC_STATE_SCISSOR,
-            VK_DYNAMIC_STATE_FRONT_FACE
+            VK_DYNAMIC_STATE_FRONT_FACE,
+            VK_DYNAMIC_STATE_CULL_MODE
         };
 
         VkPipelineDynamicStateCreateInfo dynamicState{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
@@ -331,7 +332,11 @@ namespace vlx::gpu::vk
         pushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
         pushRange.size = k_pushConstantSize;
 
+        const VkDescriptorSetLayout setLayout = m_bindless.getLayout();
+
         VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        layoutInfo.setLayoutCount = 1;
+        layoutInfo.pSetLayouts = &setLayout;
         layoutInfo.pushConstantRangeCount = 1;
         layoutInfo.pPushConstantRanges = &pushRange;
 

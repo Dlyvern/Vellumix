@@ -4,8 +4,10 @@
 #include "editor_settings.hpp"
 #include "editor_ui.hpp"
 #include "history/history.hpp"
+#include "play_session.hpp"
 #include "scene_document.hpp"
 #include "scene_selection.hpp"
+#include "settings_file.hpp"
 #include "stats_data.hpp"
 
 #include "engine/asset_store.hpp"
@@ -13,6 +15,7 @@
 #include "engine/camera.hpp"
 #include "engine/model_loader.hpp"
 #include "engine/scene.hpp"
+#include "engine/script/script_registry.hpp"
 #include "vellumix/core/profiler.hpp"
 #include "vellumix/gpu/command_list.hpp"
 #include "vellumix/gpu/device.hpp"
@@ -32,7 +35,8 @@ namespace vlx::editor
     class Editor
     {
     public:
-        static std::unique_ptr<Editor> create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, std::filesystem::path layoutFile);
+        static std::unique_ptr<Editor> create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, const engine::script::ScriptRegistry& scripts, std::filesystem::path layoutFile, std::filesystem::path settingsFile);
+        ~Editor();
         Editor(const Editor&) = delete;
         Editor& operator=(const Editor&) = delete;
 
@@ -43,6 +47,7 @@ namespace vlx::editor
         gpu::Extent2D getViewportSize() const;
         void setCamera(const engine::Camera* camera);
         void setSceneRenderer(const engine::SceneRenderer* sceneRenderer);
+        void setPlaySession(PlaySession* session);
 
         void update();
         void render(gpu::CommandList& commands);
@@ -68,19 +73,31 @@ namespace vlx::editor
         history::History& getHistory();
 
         bool importModel(const std::filesystem::path& path);
+        void finishLoading();
 
         void openDefaultScene();
+        void openScene(const std::filesystem::path& path);
+        const std::filesystem::path& getScenePath() const;
         void clearScene();
         bool hasUnsavedWork() const;
         void requestQuit();
+        void requestRestart();
         bool isQuitting() const;
+        bool isRestarting() const;
+        bool isPlaying() const;
+        bool hasGameInput() const;
+        const platform::Input& getGameInput() const;
+        engine::Entity getGameCamera() const;
 
         void switchScene(engine::Scene* scene);
 
     private:
-        Editor(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase);
+        Editor(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, std::filesystem::path settingsFile);
 
         void connectUi();
+        void updatePlay();
+        void togglePlay();
+        void updateMouseLock();
         void applySceneReplaced();
         void updateTitle();
         void applyDisplaySettings();
@@ -92,12 +109,19 @@ namespace vlx::editor
         core::CpuProfiler& m_profiler;
 
         EditorSettings m_settings;
+        SettingsFile m_settingsFile;
+        bool m_settingsChanged{false};
         SceneSelection m_selection;
         history::History m_history;
+        history::History m_editHistory;
         StatsData m_statsData;
         SceneDocument m_document;
         std::unique_ptr<EditorUi> m_ui;
         std::string m_title;
+
+        PlaySession* m_playSession{nullptr};
+        bool m_playToggled{false};
+        bool m_mouseLocked{false};
 
         graph::TargetHandle m_viewport;
         std::optional<PickRequest> m_pickRequest;

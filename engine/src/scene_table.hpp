@@ -22,6 +22,7 @@ namespace vlx::engine
         explicit SceneTable(gpu::Device& device, size_t copyCount = gpu::CommandQueue::k_framesInFlight);
 
         bool markChanges(std::span<const std::byte> previous, std::span<const std::byte> current);
+        void markChanged(size_t firstByte, size_t byteCount);
         void markAll();
 
         uint64_t upload(gpu::CommandList& commands, std::span<const std::byte> data);

@@ -50,6 +50,29 @@ namespace vlx::gpu::vk
         vkUpdateDescriptorSets(m_context.getDevice(), 1, &write, 0, nullptr);
     }
 
+    void BindlessSet::setImage(uint32_t index, VkImageView view)
+    {
+        if(index >= k_maxTextures)
+        {
+            VLX_ERROR("Bindless index {} out of range (max {})", index, k_maxTextures);
+            return;
+        }
+
+        VkDescriptorImageInfo imageInfo{};
+        imageInfo.imageView = view;
+        imageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = m_set;
+        write.dstBinding = 2;
+        write.dstArrayElement = index;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        write.pImageInfo = &imageInfo;
+
+        vkUpdateDescriptorSets(m_context.getDevice(), 1, &write, 0, nullptr);
+    }
+
     void BindlessSet::fill(VkImageView view)
     {
         VkDescriptorImageInfo imageInfo{};
@@ -124,48 +147,54 @@ namespace vlx::gpu::vk
 
         constexpr uint32_t k_samplerCount = static_cast<uint32_t>(SamplerSlot::Count);
 
-        VkDescriptorSetLayoutBinding bindings[2]{};
+        constexpr uint32_t k_bindingCount = 3;
+        constexpr VkShaderStageFlags k_stages = VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT;
+        constexpr VkDescriptorBindingFlags k_changingArray = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+
+        VkDescriptorSetLayoutBinding bindings[k_bindingCount]{};
         bindings[0].binding = 0;
         bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         bindings[0].descriptorCount = k_maxTextures;
-        bindings[0].stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS;
+        bindings[0].stageFlags = k_stages;
 
         bindings[1].binding = 1;
         bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
         bindings[1].descriptorCount = k_samplerCount;
-        bindings[1].stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS;
+        bindings[1].stageFlags = k_stages;
         bindings[1].pImmutableSamplers = m_samplers.data();
 
-        const VkDescriptorBindingFlags bindingFlags[2]
-        {
-            VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT,
-            0
-        };
+        bindings[2].binding = 2;
+        bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        bindings[2].descriptorCount = k_maxTextures;
+        bindings[2].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+
+        const VkDescriptorBindingFlags bindingFlags[k_bindingCount]{k_changingArray, 0, k_changingArray};
 
         VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
-        flagsInfo.bindingCount = 2;
+        flagsInfo.bindingCount = k_bindingCount;
         flagsInfo.pBindingFlags = bindingFlags;
 
         VkDescriptorSetLayoutCreateInfo layoutCI{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         layoutCI.pNext = &flagsInfo;
         layoutCI.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-        layoutCI.bindingCount = 2;
+        layoutCI.bindingCount = k_bindingCount;
         layoutCI.pBindings = bindings;
 
         if(VkResult result = vkCreateDescriptorSetLayout(device, &layoutCI, nullptr, &m_layout);
             result != VK_SUCCESS)
             throw std::runtime_error("Failed to create descriptor set layout: " + vkResultToString(result));
 
-        const VkDescriptorPoolSize poolSizes[2]
+        const VkDescriptorPoolSize poolSizes[k_bindingCount]
         {
             {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, k_maxTextures},
-            {VK_DESCRIPTOR_TYPE_SAMPLER, k_samplerCount}
+            {VK_DESCRIPTOR_TYPE_SAMPLER, k_samplerCount},
+            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, k_maxTextures}
         };
 
         VkDescriptorPoolCreateInfo poolCI{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         poolCI.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
         poolCI.maxSets = 1;
-        poolCI.poolSizeCount = 2;
+        poolCI.poolSizeCount = k_bindingCount;
         poolCI.pPoolSizes = poolSizes;
 
         if(VkResult result = vkCreateDescriptorPool(device, &poolCI, nullptr, &m_pool); result != VK_SUCCESS)

@@ -12,41 +12,59 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <span>
 
 namespace vlx::engine
 {
+    struct GeometrySize
+    {
+        size_t vertices{0};
+        size_t indices{0};
+        size_t groups{0};
+
+        static GeometrySize of(const assets::MeshData& mesh) { return {mesh.vertices.size(), mesh.indices.size(), mesh.groups.size()}; }
+
+        GeometrySize& operator+=(const GeometrySize& other);
+        GeometrySize& operator-=(const GeometrySize& other);
+
+        GeometrySize clamp(const GeometrySize& smallest, const GeometrySize& largest) const;
+        uint64_t getBytes() const;
+    };
+
     struct GeometryRange
     {
         gpu::Range vertices;
         gpu::Range indices;
+        gpu::Range groups;
 
         uint32_t getFirstVertex() const { return static_cast<uint32_t>(vertices.getOffset()); }
         uint32_t getFirstIndex() const { return static_cast<uint32_t>(indices.getOffset()); }
+        uint32_t getFirstGroup() const { return static_cast<uint32_t>(groups.getOffset()); }
     };
 
     class GeometryBuffer
     {
     public:
-        static std::shared_ptr<GeometryBuffer> create(gpu::Device& device, size_t vertexCount, size_t indexCount);
-        static uint64_t getMemorySize(size_t vertexCount, size_t indexCount);
+        static std::shared_ptr<GeometryBuffer> create(gpu::Device& device, const GeometrySize& size);
 
         GeometryBuffer(const GeometryBuffer&) = delete;
         GeometryBuffer& operator=(const GeometryBuffer&) = delete;
 
-        bool hasRoom(size_t vertexCount, size_t indexCount) const;
-        std::optional<GeometryRange> allocate(size_t vertexCount, size_t indexCount);
-        bool write(const GeometryRange& range, std::span<const assets::MeshVertex> vertices, std::span<const uint32_t> indices);
+        bool hasRoom(const GeometrySize& size) const;
+        std::optional<GeometryRange> allocate(const GeometrySize& size);
+        bool write(const GeometryRange& range, const assets::MeshData& mesh);
 
         void bind(gpu::CommandList& commands) const;
+        uint64_t getGroupsAddress() const;
 
     private:
         GeometryBuffer() = default;
 
         std::unique_ptr<gpu::Buffer> m_vertices;
         std::unique_ptr<gpu::Buffer> m_indices;
+        std::unique_ptr<gpu::Buffer> m_groups;
         std::unique_ptr<gpu::RangeAllocator> m_vertexRanges;
         std::unique_ptr<gpu::RangeAllocator> m_indexRanges;
+        std::unique_ptr<gpu::RangeAllocator> m_groupRanges;
     };
 } //namespace vlx::engine
 

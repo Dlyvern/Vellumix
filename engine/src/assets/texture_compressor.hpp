@@ -23,6 +23,7 @@ namespace vlx::engine::assets
     {
         TextureKind kind{TextureKind::Data};
         float alphaCutoff{0.0f};
+        bool compressed{true};
 
         bool operator==(const TextureImport&) const = default;
     };
@@ -32,10 +33,10 @@ namespace vlx::engine::assets
     public:
         explicit TextureCompressor(const TextureImport& settings);
 
-        TextureData compress(const TextureData& image) const;
+        TextureData convert(const TextureData& image) const;
 
-        static gpu::Format getFormat(TextureKind kind);
-        static std::vector<MipLevel> getMipmaps(uint32_t width, uint32_t height);
+        static gpu::Format getFormat(const TextureImport& settings);
+        static std::vector<MipLevel> getMipmaps(gpu::Format format, uint32_t width, uint32_t height);
 
     private:
         using Pixel = std::array<uint8_t, 4>;
@@ -62,6 +63,7 @@ namespace vlx::engine::assets
 
         std::vector<Pixel> shrink(const Image& image) const;
         void encode(const Image& image, const AlphaMap& alphaMap, std::byte* blocks) const;
+        static void copy(const Image& image, const AlphaMap& alphaMap, std::byte* out);
 
         uint32_t getAlphaLimit() const;
         double getCoverage(const Image& image) const;

@@ -4,7 +4,9 @@
 #include "engine/ambient_occlusion_settings.hpp"
 #include "engine/asset_store.hpp"
 #include "engine/camera.hpp"
+#include "engine/detail_level.hpp"
 #include "engine/probe_settings.hpp"
+#include "engine/reflection_settings.hpp"
 #include "engine/scene.hpp"
 #include "engine/shadow_settings.hpp"
 
@@ -37,12 +39,14 @@ namespace vlx::engine
         Cascades,
         LightCount,
         Emissive,
-        Motion
+        Motion,
+        Reflections,
+        MirrorRays
     };
 
     constexpr bool showsLighting(DebugView view)
     {
-        return view == DebugView::Lit || view == DebugView::Cascades || view == DebugView::LightCount;
+        return view == DebugView::Lit || view == DebugView::Cascades || view == DebugView::LightCount || view == DebugView::Reflections || view == DebugView::MirrorRays;
     }
 
     class AmbientOcclusion;
@@ -51,6 +55,7 @@ namespace vlx::engine
     class LightClusters;
     class ObjectMotion;
     class ProbeRenderer;
+    class Reflections;
     class RenderScene;
     class ShadowRenderer;
     class SkyRenderer;
@@ -67,6 +72,7 @@ namespace vlx::engine
         SceneRenderer& operator=(const SceneRenderer&) = delete;
 
         void addPasses(graph::RenderGraph& graph, graph::TargetHandle output);
+        void addReflectionPass(graph::RenderGraph& graph, graph::TargetHandle motion);
         void addObjectMotionPass(graph::RenderGraph& graph, graph::TargetHandle motion);
 
         void setScene(Scene* scene);
@@ -82,6 +88,10 @@ namespace vlx::engine
         void setObjectMotion(bool enabled);
         bool isObjectMotion() const;
 
+        bool usesReflections() const;
+
+        void resetHistory();
+
         graph::TargetHandle getDepthTarget() const;
 
         void setAmbientIlluminance(const math::Vec3& illuminance);
@@ -93,6 +103,9 @@ namespace vlx::engine
         void setDebugView(DebugView view);
         DebugView getDebugView() const;
 
+        void setModelDetail(DetailLevel detail);
+        DetailLevel getModelDetail() const;
+
         void setShadowSettings(const ShadowSettings& settings);
         const ShadowSettings& getShadowSettings() const;
 
@@ -101,6 +114,9 @@ namespace vlx::engine
 
         void setAmbientOcclusionSettings(const AmbientOcclusionSettings& settings);
         const AmbientOcclusionSettings& getAmbientOcclusionSettings() const;
+
+        void setReflectionSettings(const ReflectionSettings& settings);
+        const ReflectionSettings& getReflectionSettings() const;
 
         void setLightClustering(bool enabled);
         bool isLightClustering() const;
@@ -157,12 +173,15 @@ namespace vlx::engine
 
         void gather(gpu::CommandList& commands);
         void readDrawCounters();
+        math::Vec2 getScreenShift() const;
         math::Mat4 getJitteredViewProjection(const Camera& camera) const;
         void cull(gpu::CommandList& commands, const Camera& camera);
+        void cullSunShadows(gpu::CommandList& commands, const Camera& camera);
         bool usesAmbientOcclusion() const;
         void renderDepth(gpu::CommandList& commands, const Camera& camera);
         void renderAmbientOcclusion(gpu::CommandList& commands);
-        void render(gpu::CommandList& commands, const Camera& camera);
+        void renderScene(gpu::CommandList& commands);
+        void drawObjects(gpu::CommandList& commands, const Camera& camera, bool savesSurface);
         void renderObjectMotion(gpu::CommandList& commands, graph::TargetHandle motion);
         void chooseLights(const Camera& camera);
         void fillLightData();
@@ -180,8 +199,10 @@ namespace vlx::engine
         std::unique_ptr<ProbeRenderer> m_probes;
         uint64_t m_probeData{0};
         std::unique_ptr<AmbientOcclusion> m_ambientOcclusion;
+        std::unique_ptr<Reflections> m_reflections;
         std::unique_ptr<RenderScene> m_renderScene;
         std::unique_ptr<GpuDrawList> m_drawList;
+        std::unique_ptr<GpuDrawList> m_sunDrawList;
         std::unique_ptr<GpuDrawList> m_tileDrawList;
         std::unique_ptr<DrawCounters> m_drawCounters;
         uint32_t m_cameraView{0};
@@ -198,6 +219,7 @@ namespace vlx::engine
         uint64_t m_shadowData{0};
         bool m_gathered{false};
         bool m_occlusionReady{false};
+        bool m_surfaceReady{false};
         bool m_lightClustering{true};
         math::Vec2 m_jitter{0.0f};
         float m_textureBias{0.0f};
@@ -205,6 +227,7 @@ namespace vlx::engine
         math::Vec3 m_ambientIlluminance{0.0f};
         float m_emissiveStrength{1.0f};
         DebugView m_debugView{DebugView::Lit};
+        DetailLevel m_modelDetail{DetailLevel::Normal};
     };
 } //namespace vlx::engine
 

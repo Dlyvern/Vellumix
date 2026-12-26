@@ -10,6 +10,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace vlx::engine::script
 {
@@ -24,6 +25,9 @@ namespace vlx::engine::script
         }
 
         std::unique_ptr<Script> create(std::string_view name) const;
+
+        bool has(std::string_view name) const;
+        std::vector<std::string> getNames() const;
 
     private:
         using Factory = std::function<std::unique_ptr<Script>()>;

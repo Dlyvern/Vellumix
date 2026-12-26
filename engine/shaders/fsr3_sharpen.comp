@@ -1,0 +1,23 @@
+#version 460
+
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "fsr3_resources.glsl"
+
+void StoreUpscaledOutput(ivec2 pixel, vec3 color)
+{
+    imageStore(imagesRgba16f[pc.upscaler.outputTexture], pixel, vec4(color, 1.0));
+}
+
+#include "fsr3upscaler/ffx_fsr3upscaler_common.h"
+#include "fsr3upscaler/ffx_fsr3upscaler_rcas.h"
+
+layout(local_size_x = 64) in;
+
+void main()
+{
+    RCAS(gl_LocalInvocationID, gl_WorkGroupID, gl_GlobalInvocationID);
+}

@@ -43,7 +43,7 @@ namespace vlx::engine::assets
         return count;
     }
 
-    bool loadModel(const std::filesystem::path& path, ModelData& out)
+    bool loadModel(const std::filesystem::path& path, ModelData& out, const std::function<void(float)>& onProgress)
     {
         std::string ext = lowerExtension(path);
         auto start = std::chrono::steady_clock::now();
@@ -51,7 +51,7 @@ namespace vlx::engine::assets
         bool loaded = false;
         if(ext == ".fbx")
         {
-            loaded = loadFbx(path, out);
+            loaded = loadFbx(path, out, onProgress);
         }
         else
         {

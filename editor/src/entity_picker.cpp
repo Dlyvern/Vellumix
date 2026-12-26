@@ -65,7 +65,6 @@ namespace vlx::editor
         };
 
         gpu::GraphicsPipelineDesc masked = opaque;
-        masked.cullMode = gpu::CullMode::None;
         masked.constants = {{k_alphaMaskConstant, 1}};
 
         auto readback = gpu::Buffer::create(device, {gpu::BufferUsage::Readback, nullptr, sizeof(uint32_t)});
@@ -118,6 +117,11 @@ namespace vlx::editor
     void EntityPicker::setScene(engine::Scene* scene)
     {
         m_scene = scene;
+        m_drawnScene = nullptr;
+        m_drawnEntities.clear();
+        m_request.reset();
+        m_result.reset();
+        m_inFlight = false;
     }
 
     void EntityPicker::setCamera(const engine::Camera* camera)
@@ -232,6 +236,8 @@ namespace vlx::editor
                     mesh->geometry->bind(commands);
                     boundMesh = mesh;
                 }
+
+                commands.setCullMode(material && material->doubleSided ? gpu::CullMode::None : gpu::CullMode::Back);
 
                 const gpu::Texture* baseColor = isMasked ? m_assets.get(material->baseColor) : nullptr;
 

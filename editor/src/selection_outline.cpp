@@ -58,7 +58,6 @@ namespace vlx::editor
         };
 
         gpu::GraphicsPipelineDesc alphaMask = opaqueMask;
-        alphaMask.cullMode = gpu::CullMode::None;
         alphaMask.constants = {{k_alphaMaskConstant, 1}};
 
         outline.colorFormat = colorFormat;
@@ -153,6 +152,8 @@ namespace vlx::editor
                 mesh->geometry->bind(commands);
                 boundPipeline = pipeline;
             }
+
+            commands.setCullMode(material && material->doubleSided ? gpu::CullMode::None : gpu::CullMode::Back);
 
             const gpu::Texture* baseColor = isMasked ? m_assets.get(material->baseColor) : nullptr;
 

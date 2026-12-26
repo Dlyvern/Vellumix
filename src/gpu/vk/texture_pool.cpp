@@ -155,6 +155,9 @@ namespace vlx::gpu::vk
 
             get(handle)->sampled = true;
             m_bindless.setTexture(handle.index, textureSlot.view);
+
+            if(info.usage & VK_IMAGE_USAGE_STORAGE_BIT)
+                m_bindless.setImage(handle.index, textureSlot.view);
         }
 
         return handle;

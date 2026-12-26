@@ -34,5 +34,12 @@ target_link_libraries(vellumix_gpu
     PRIVATE volk GPUOpen::VulkanMemoryAllocator
 )
 
+if(VLX_DLSS)
+    target_sources(vellumix_gpu PRIVATE vk/dlss.cpp)
+    target_link_libraries(vellumix_gpu PRIVATE dlss)
+else()
+    target_sources(vellumix_gpu PRIVATE vk/dlss_missing.cpp)
+endif()
+
 # VK_USE_PLATFORM_WIN32_KHR makes vulkan.h include windows.h.
 target_compile_definitions(vellumix_gpu PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

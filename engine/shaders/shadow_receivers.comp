@@ -1,0 +1,99 @@
+#version 460
+
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "bindless.glsl"
+#include "shadow_data.glsl"
+#include "shadow_receivers.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer ReceiverData
+{
+    vec3 cameraPosition;
+    float depthError;
+    vec3 cameraForward;
+    uint depthTexture;
+    vec3 cameraRight;
+    uint tilesPerSide;
+    vec3 cameraUp;
+    uint tilesPerCascade;
+    vec2 projectionScale;
+    vec2 projectionDepth;
+    vec2 jitter;
+    ivec2 size;
+    ShadowData shadows;
+    ReceiverTiles tiles;
+};
+
+layout(push_constant) uniform PushConstants
+{
+    ReceiverData receivers;
+} pc;
+
+const float k_roundingTexels = 0.25;
+
+void addReceiver(uint cascade, vec3 position, float error)
+{
+    ShadowData shadows = pc.receivers.shadows;
+    float resolution = 0.5 / shadows.sunTexelSize;
+    float reach = shadows.normalBias + error / shadows.cascadeTexelSizes[cascade] + k_roundingTexels;
+    float border = shadows.filterRadius + 1.0;
+
+    vec4 projected = shadows.cascadeMatrices[cascade] * vec4(position, 1.0);
+    vec2 texel = (projected.xy * 0.5 + 0.5) * resolution;
+    uvec2 first = uvec2(clamp(texel - reach, vec2(border), vec2(resolution - border)) - border) / k_texelsPerReceiverTile;
+    uvec2 last = uvec2(clamp(texel + reach, vec2(border), vec2(resolution - border)) + border) / k_texelsPerReceiverTile;
+    last = min(last, uvec2(pc.receivers.tilesPerSide - 1u));
+
+    uint depth = floatBitsToUint(clamp(projected.z + reach / resolution, k_nearestReceiver, 1.0));
+
+    for(uint y = first.y; y <= last.y; ++y)
+    {
+        for(uint x = first.x; x <= last.x; ++x)
+        {
+            uint tile = cascade * pc.receivers.tilesPerCascade + y * pc.receivers.tilesPerSide + x;
+
+            if(pc.receivers.tiles.farthest[tile] < depth)
+                atomicMax(pc.receivers.tiles.farthest[tile], depth);
+        }
+    }
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+
+    if(any(greaterThanEqual(pixel, pc.receivers.size)))
+        return;
+
+    float depth = texelFetch(sampler2D(textures[pc.receivers.depthTexture], samplers[k_samplerNearestClamp]), pixel, 0).r;
+
+    if(depth >= 1.0)
+        return;
+
+    float viewDepth = pc.receivers.projectionDepth.y / (depth + pc.receivers.projectionDepth.x);
+    float error = viewDepth * viewDepth * pc.receivers.depthError;
+    vec2 ndc = (vec2(pixel) + 0.5) / vec2(pc.receivers.size) * 2.0 - 1.0 - pc.receivers.jitter;
+    vec2 across = ndc * viewDepth / pc.receivers.projectionScale;
+    vec3 position = pc.receivers.cameraPosition + pc.receivers.cameraForward * viewDepth + pc.receivers.cameraRight * across.x + pc.receivers.cameraUp * across.y;
+
+    float splitNear = 0.0;
+    float blendStart = 0.0;
+
+    for(uint cascade = 0u; cascade < k_cascadeCount; ++cascade)
+    {
+        float splitFar = pc.receivers.shadows.cascadeSplits[cascade];
+
+        if(viewDepth + error < blendStart)
+            return;
+
+        if(viewDepth - error < splitFar)
+            addReceiver(cascade, position, error);
+
+        blendStart = splitFar - (splitFar - splitNear) * k_cascadeBlend;
+        splitNear = splitFar;
+    }
+}

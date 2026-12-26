@@ -9,6 +9,7 @@
 #include "light_clusters.hpp"
 #include "object_motion.hpp"
 #include "probe_renderer.hpp"
+#include "reflections.hpp"
 #include "render_scene.hpp"
 #include "shadow_renderer.hpp"
 
@@ -76,6 +77,7 @@ namespace vlx::engine
     {
         MeshPipelines depth;
         MeshPipelines lit;
+        MeshPipelines litWithSurface;
     };
 
     std::unique_ptr<SceneRenderer> SceneRenderer::create(gpu::Device& device, AssetStore& store, gpu::Format colorFormat, gpu::Format depthFormat)
@@ -83,11 +85,13 @@ namespace vlx::engine
         constexpr uint64_t k_tileDrawListBytes = 16 * 1024 * 1024;
 
         auto renderer = std::unique_ptr<SceneRenderer>(new SceneRenderer(device, store));
-        renderer->m_shadows = ShadowRenderer::create();
+        renderer->m_shadows = ShadowRenderer::create(device);
         renderer->m_probes = ProbeRenderer::create(device, colorFormat, depthFormat);
         renderer->m_ambientOcclusion = AmbientOcclusion::create();
-        renderer->m_drawList = GpuDrawList::create(device);
-        renderer->m_tileDrawList = GpuDrawList::create(device, k_tileDrawListBytes);
+        renderer->m_reflections = Reflections::create(colorFormat);
+        renderer->m_drawList = GpuDrawList::create(device, DrawUnit::TriangleGroups);
+        renderer->m_sunDrawList = GpuDrawList::create(device, DrawUnit::TriangleGroups);
+        renderer->m_tileDrawList = GpuDrawList::create(device, DrawUnit::WholeItems, k_tileDrawListBytes);
         renderer->m_drawCounters = DrawCounters::create(device);
         renderer->m_objectMotion = ObjectMotion::create(depthFormat);
 
@@ -98,21 +102,26 @@ namespace vlx::engine
         pipelines.lit.opaque.depthFormat = depthFormat;
 
         pipelines.lit.masked = pipelines.lit.opaque;
-        pipelines.lit.masked.cullMode = gpu::CullMode::None;
         pipelines.lit.masked.constants = {{k_alphaMaskConstant, 1}};
+
+        pipelines.litWithSurface.opaque = pipelines.lit.opaque;
+        pipelines.litWithSurface.opaque.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/static_mesh_surface.frag.spv");
+        pipelines.litWithSurface.opaque.extraColorFormats = Reflections::getSurfaceFormats();
+
+        pipelines.litWithSurface.masked = pipelines.litWithSurface.opaque;
+        pipelines.litWithSurface.masked.constants = {{k_alphaMaskConstant, 1}};
 
         pipelines.depth.opaque = makeMeshPipeline();
         pipelines.depth.opaque.depthFormat = depthFormat;
         pipelines.depth.opaque.depthBiasConstant = k_prepassDepthBias;
 
         pipelines.depth.masked = pipelines.depth.opaque;
-        pipelines.depth.masked.cullMode = gpu::CullMode::None;
         pipelines.depth.masked.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/shadow_masked.frag.spv");
 
-        if(!renderer->m_shadows || !renderer->m_probes || !renderer->m_ambientOcclusion || !renderer->m_drawList || !renderer->m_tileDrawList || !renderer->m_drawCounters || !renderer->m_objectMotion)
+        if(!renderer->m_shadows || !renderer->m_probes || !renderer->m_ambientOcclusion || !renderer->m_reflections || !renderer->m_drawList || !renderer->m_sunDrawList || !renderer->m_tileDrawList || !renderer->m_drawCounters || !renderer->m_objectMotion)
             return nullptr;
 
-        if(pipelines.lit.opaque.vertexShader.empty() || pipelines.lit.opaque.fragmentShader.empty() || pipelines.depth.masked.fragmentShader.empty())
+        if(pipelines.lit.opaque.vertexShader.empty() || pipelines.lit.opaque.fragmentShader.empty() || pipelines.litWithSurface.opaque.fragmentShader.empty() || pipelines.depth.masked.fragmentShader.empty())
             return nullptr;
 
         return renderer;
@@ -135,6 +144,7 @@ namespace vlx::engine
         m_probes->createTargets(graph);
         m_depth = graph.createTarget({"Scene depth", graph::RenderGraph::k_depthFormat, {}, output});
         m_ambientOcclusion->createTargets(graph, m_depth);
+        m_reflections->createTargets(graph, output, m_depth);
 
         auto gatherPass = std::make_unique<graph::RenderGraphPass>();
         gatherPass->name = "Gather scene";
@@ -151,13 +161,35 @@ namespace vlx::engine
 
         graph.addPass(std::move(cullPass));
 
+        auto depthPass = std::make_unique<graph::RenderGraphPass>();
+        depthPass->name = "Scene depth";
+        depthPass->depth = m_depth;
+        depthPass->execute = [this](gpu::CommandList& commands)
+        {
+            if(m_gathered)
+                renderDepth(commands, *m_camera);
+        };
+
+        graph.addPass(std::move(depthPass));
+
+        auto sunCullPass = std::make_unique<graph::RenderGraphPass>();
+        sunCullPass->name = "Sun culling";
+        sunCullPass->reads = {m_depth};
+        sunCullPass->execute = [this](gpu::CommandList& commands)
+        {
+            if(m_gathered)
+                cullSunShadows(commands, *m_camera);
+        };
+
+        graph.addPass(std::move(sunCullPass));
+
         auto sunPass = std::make_unique<graph::RenderGraphPass>();
         sunPass->name = "Sun shadows";
         sunPass->depth = m_shadows->getSunAtlas();
         sunPass->execute = [this](gpu::CommandList& commands)
         {
             if(m_gathered)
-                m_shadows->renderSun(commands, *m_renderScene, *m_drawList);
+                m_shadows->renderSun(commands, *m_renderScene, *m_sunDrawList);
         };
 
         graph.addPass(std::move(sunPass));
@@ -178,7 +210,7 @@ namespace vlx::engine
         wideSunPass->execute = [this](gpu::CommandList& commands)
         {
             if(m_gathered)
-                m_shadows->renderWideSun(commands, *m_renderScene, *m_drawList);
+                m_shadows->renderWideSun(commands, *m_renderScene, *m_sunDrawList);
         };
 
         graph.addPass(std::move(wideSunPass));
@@ -199,17 +231,6 @@ namespace vlx::engine
 
         graph.addPass(std::move(probePass));
 
-        auto depthPass = std::make_unique<graph::RenderGraphPass>();
-        depthPass->name = "Scene depth";
-        depthPass->depth = m_depth;
-        depthPass->execute = [this](gpu::CommandList& commands)
-        {
-            if(m_gathered && usesAmbientOcclusion())
-                renderDepth(commands, *m_camera);
-        };
-
-        graph.addPass(std::move(depthPass));
-
         auto occlusionPass = std::make_unique<graph::RenderGraphPass>();
         occlusionPass->name = "Ambient occlusion";
         occlusionPass->reads = {m_depth};
@@ -218,18 +239,32 @@ namespace vlx::engine
 
         auto scenePass = std::make_unique<graph::RenderGraphPass>();
         scenePass->name = "Scene";
-        scenePass->color = output;
-        scenePass->depth = m_depth;
-        scenePass->keepDepth = true;
-        scenePass->clear = {0.0f, 0.0f, 0.0f, 0.0f};
         scenePass->reads = {m_shadows->getSunAtlas(), m_shadows->getLocalAtlas(), m_ambientOcclusion->getResult()};
-        scenePass->execute = [this](gpu::CommandList& commands)
+        scenePass->execute = [this](gpu::CommandList& commands) { renderScene(commands); };
+        graph.addPass(std::move(scenePass));
+    }
+
+    void SceneRenderer::addReflectionPass(graph::RenderGraph& graph, graph::TargetHandle motion)
+    {
+        m_reflections->setMotion(motion);
+
+        auto pass = std::make_unique<graph::RenderGraphPass>();
+        pass->name = "Reflections";
+        pass->reads = m_reflections->getReadTargets();
+        pass->execute = [this](gpu::CommandList& commands)
         {
-            if(m_gathered)
-                render(commands, *m_camera);
+            const uint64_t data = m_surfaceReady ? m_reflections->render(commands, *m_camera, m_jitter, m_renderScene->getSun().direction) : 0;
+
+            if(data == 0)
+                return;
+
+            if(m_debugView == DebugView::Lit)
+                m_reflections->apply(commands, data, m_sky ? m_sky->getSkyData() : 0, m_probeData);
+            else
+                m_reflections->renderView(commands, data, m_debugView == DebugView::MirrorRays);
         };
 
-        graph.addPass(std::move(scenePass));
+        graph.addPass(std::move(pass));
     }
 
     void SceneRenderer::addObjectMotionPass(graph::RenderGraph& graph, graph::TargetHandle motion)
@@ -283,6 +318,11 @@ namespace vlx::engine
     bool SceneRenderer::isObjectMotion() const
     {
         return m_objectMotionEnabled;
+    }
+
+    void SceneRenderer::resetHistory()
+    {
+        m_reflections->resetHistory();
     }
 
     graph::TargetHandle SceneRenderer::getDepthTarget() const
@@ -342,36 +382,52 @@ namespace vlx::engine
         m_stats.probeTriangles = m_drawCounters->getCounts(DrawGroup::Probes).triangles;
     }
 
-    math::Mat4 SceneRenderer::getJitteredViewProjection(const Camera& camera) const
+    math::Vec2 SceneRenderer::getScreenShift() const
     {
         const gpu::Extent2D extent = m_graph->getExtent(m_output);
-        const math::Vec3 shift{2.0f * m_jitter.x / static_cast<float>(std::max(extent.width, 1u)), 2.0f * m_jitter.y / static_cast<float>(std::max(extent.height, 1u)), 0.0f};
+        return {2.0f * m_jitter.x / static_cast<float>(std::max(extent.width, 1u)), 2.0f * m_jitter.y / static_cast<float>(std::max(extent.height, 1u))};
+    }
 
-        return math::translate(math::identity(), shift) * camera.getProjectionMatrix() * camera.getViewMatrix();
+    math::Mat4 SceneRenderer::getJitteredViewProjection(const Camera& camera) const
+    {
+        return math::translate(math::identity(), math::Vec3(getScreenShift(), 0.0f)) * camera.getProjectionMatrix() * camera.getViewMatrix();
     }
 
     void SceneRenderer::cull(gpu::CommandList& commands, const Camera& camera)
     {
         const float height = static_cast<float>(std::max(m_graph->getExtent(m_output).height, 1u));
+        const bool orthographic = camera.getProjectionMode() == Camera::ProjectionMode::Orthographic;
 
         DetailLimit detail;
         detail.viewer = camera.getPosition();
 
-        if(camera.getProjectionMode() == Camera::ProjectionMode::Orthographic)
+        if(orthographic)
             detail.error = camera.getOrthographicSize() / height;
         else
             detail.errorPerMetre = 2.0f * std::tan(math::radians(camera.getFOV()) * 0.5f) / height;
 
-        const math::Frustum frustum = math::makeFrustum(camera.getProjectionMatrix() * camera.getViewMatrix());
+        detail = detail.at(m_modelDetail);
+
+        const math::Frustum frustum = math::makeFrustum(getJitteredViewProjection(camera));
+        const math::Vec4 eye = orthographic ? math::Vec4(-camera.getForward(), 0.0f) : math::Vec4(camera.getPosition(), 1.0f);
 
         m_drawList->clear();
-        m_cameraView = m_drawList->addView(frustum, detail, DrawFilter::Everything, m_drawCounters->getAddress(DrawGroup::Camera));
+        m_cameraView = m_drawList->addView(frustum, detail, DrawFilter::Everything, m_drawCounters->getAddress(DrawGroup::Camera), eye);
 
         if(m_objectMotionEnabled && m_renderScene->hasMovedObjects())
-            m_movedView = m_drawList->addView(frustum, detail, DrawFilter::MovedObjects, m_drawCounters->getAddress(DrawGroup::MovedObjects));
+            m_movedView = m_drawList->addView(frustum, detail, DrawFilter::MovedObjects, m_drawCounters->getAddress(DrawGroup::MovedObjects), eye);
 
-        m_shadows->addSunViews(*m_drawList, *m_drawCounters);
         m_drawList->cull(commands, *m_renderScene);
+    }
+
+    void SceneRenderer::cullSunShadows(gpu::CommandList& commands, const Camera& camera)
+    {
+        if(camera.getProjectionMode() == Camera::ProjectionMode::Perspective)
+            m_shadows->findReceivers(commands, camera, {m_graph->getTextureIndex(m_depth), m_graph->getExtent(m_depth), getScreenShift()}, m_shadowData);
+
+        m_sunDrawList->clear();
+        m_shadows->addSunViews(*m_sunDrawList, *m_drawCounters, m_renderScene->getSun().direction);
+        m_sunDrawList->cull(commands, *m_renderScene);
     }
 
     bool SceneRenderer::usesAmbientOcclusion() const
@@ -398,17 +454,61 @@ namespace vlx::engine
         m_occlusionReady = m_gathered && m_ambientOcclusion->render(commands, *m_camera);
     }
 
-    void SceneRenderer::render(gpu::CommandList& commands, const Camera& camera)
+    bool SceneRenderer::usesReflections() const
+    {
+        const bool applied = m_reflections->getSettings().enabled && m_debugView == DebugView::Lit;
+        const bool visible = applied || m_debugView == DebugView::Reflections || m_debugView == DebugView::MirrorRays;
+
+        return visible && m_camera && m_camera->getProjectionMode() == Camera::ProjectionMode::Perspective;
+    }
+
+    void SceneRenderer::renderScene(gpu::CommandList& commands)
+    {
+        m_surfaceReady = false;
+
+        const bool savesSurface = usesReflections() && m_reflections->prepareTargets();
+
+        if(!usesReflections())
+            m_reflections->releaseTargets();
+
+        const gpu::TextureHandle output = m_graph->getTexture(m_output);
+        const gpu::DepthAttachment depth{m_graph->getTexture(m_depth), true, true};
+
+        if(!output.valid() || !depth.texture.valid())
+            return;
+
+        std::vector<gpu::ColorAttachment> colors{{output, gpu::ClearColor{0.0f, 0.0f, 0.0f, 0.0f}}};
+
+        if(savesSurface)
+            m_reflections->addSurfaceAttachments(colors);
+
+        if(!commands.beginRendering(colors, depth))
+            return;
+
+        if(m_gathered)
+            drawObjects(commands, *m_camera, savesSurface);
+
+        commands.endRendering();
+        m_surfaceReady = savesSurface;
+
+        if(!m_gathered || !m_probes->getSettings().showProbes || !showsLighting(m_debugView))
+            return;
+
+        if(commands.beginRendering(output, std::nullopt, depth))
+        {
+            m_probes->drawProbes(commands, *m_camera, m_probeData);
+            commands.endRendering();
+        }
+    }
+
+    void SceneRenderer::drawObjects(gpu::CommandList& commands, const Camera& camera, bool savesSurface)
     {
         const uint64_t sceneData = writeSceneData(commands, camera);
 
         if(sceneData == 0)
             return;
 
-        m_drawList->record(commands, *m_renderScene, m_cameraView, getJitteredViewProjection(camera), m_pipelines->lit, sceneData);
-
-        if(showsLighting(m_debugView))
-            m_probes->drawProbes(commands, camera, m_probeData);
+        m_drawList->record(commands, *m_renderScene, m_cameraView, getJitteredViewProjection(camera), savesSurface ? m_pipelines->litWithSurface : m_pipelines->lit, sceneData);
 
         const ProbeRenderer::Stats& probes = m_probes->getStats();
         m_stats.probes = probes.probes;
@@ -475,6 +575,17 @@ namespace vlx::engine
         return m_debugView;
     }
 
+    void SceneRenderer::setModelDetail(DetailLevel detail)
+    {
+        m_modelDetail = detail;
+        m_probes->setModelDetail(detail);
+    }
+
+    DetailLevel SceneRenderer::getModelDetail() const
+    {
+        return m_modelDetail;
+    }
+
     void SceneRenderer::setShadowSettings(const ShadowSettings& settings)
     {
         m_shadows->setSettings(settings);
@@ -503,6 +614,16 @@ namespace vlx::engine
     const AmbientOcclusionSettings& SceneRenderer::getAmbientOcclusionSettings() const
     {
         return m_ambientOcclusion->getSettings();
+    }
+
+    void SceneRenderer::setReflectionSettings(const ReflectionSettings& settings)
+    {
+        m_reflections->setSettings(settings);
+    }
+
+    const ReflectionSettings& SceneRenderer::getReflectionSettings() const
+    {
+        return m_reflections->getSettings();
     }
 
     void SceneRenderer::setLightClustering(bool enabled)

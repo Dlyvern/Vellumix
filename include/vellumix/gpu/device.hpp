@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vlx::gpu
 {
@@ -12,6 +13,8 @@ namespace vlx::gpu
     {
         std::string applicationName;
         bool useValidation{false};
+        bool useDlss{false};
+        std::string gpuName;
     };
 
     class Device
@@ -25,6 +28,9 @@ namespace vlx::gpu
         void waitIdle();
 
         MemoryStats getMemoryStats() const;
+
+        const std::string& getGpuName() const;
+        const std::vector<std::string>& getGpuNames() const;
 
         struct Impl;
         Impl& impl() { return *m_impl; }

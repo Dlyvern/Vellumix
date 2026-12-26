@@ -3,11 +3,16 @@
 
 #extension GL_EXT_buffer_reference : require
 
+#include "shadow_receivers.glsl"
+
 const uint k_itemsPerGroup = 64u;
 const uint k_maxPlanes = 12u;
 
 const uint k_startsObject = 1u;
 const uint k_transparent = 2u;
+const uint k_doubleSided = 4u;
+
+const uint k_slotsPerGroup = 64u;
 
 const uint k_onlyLightBlockers = 1u;
 const uint k_onlyMovedObjects = 2u;
@@ -37,6 +42,17 @@ struct Level
     uint firstIndex;
     uint indexCount;
     float error;
+    uint firstTriangleGroup;
+    uint triangleGroupCount;
+};
+
+struct TriangleGroup
+{
+    uint indexOffset;
+    uint indexCount;
+    float center[3];
+    float radius;
+    uint facing;
 };
 
 struct Instance
@@ -61,6 +77,42 @@ struct DrawCommand
     uint firstInstance;
 };
 
+struct VisibleItem
+{
+    uint item;
+    uint level;
+    uint firstSlot;
+    uint triangleGroupCount;
+};
+
+struct BatchDispatch
+{
+    uint slotGroupCount;
+    uint groupCountY;
+    uint groupCountZ;
+    uint itemCount;
+};
+
+struct SlotMask
+{
+    uvec2 visible;
+    uvec2 starts;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer TriangleGroups
+{
+    TriangleGroup values[];
+};
+
+struct Batch
+{
+    TriangleGroups triangleGroups;
+    uint firstItem;
+    uint firstSlotGroup;
+    uint slotLimit;
+    uint firstCommand;
+};
+
 layout(buffer_reference, std430, buffer_reference_align = 4) buffer Counter
 {
     uint objects;
@@ -77,6 +129,10 @@ struct View
     vec3 viewer;
     float errorPerMetre;
     float error;
+    vec4 eye;
+    vec4 toReceivers[3];
+    ReceiverTiles receivers;
+    uint receiverTilesPerSide;
 };
 
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Views
@@ -129,6 +185,31 @@ layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Dr
     uint values[];
 };
 
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer Batches
+{
+    Batch values[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Numbers
+{
+    uint values[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) buffer VisibleItems
+{
+    VisibleItem values[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) buffer BatchDispatches
+{
+    BatchDispatch values[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) buffer SlotMasks
+{
+    SlotMask values[];
+};
+
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Cull
 {
     Views views;
@@ -146,11 +227,49 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Cu
     uint batchCount;
     uint trackedObjectCount;
     Objects previousObjects;
+    Batches batches;
+    Numbers itemLevels;
+    Numbers slotsPerItemGroup;
+    VisibleItems visibleItems;
+    BatchDispatches dispatches;
+    SlotMasks slotMasks;
+    Numbers commandsPerSlotGroup;
+    uint commandsPerView;
+    uint slotGroupsPerView;
+    uint splitsItems;
 };
 
 layout(push_constant) uniform PushConstants
 {
     Cull cull;
+    uint view;
+    uint batch;
 } pc;
+
+uint countBits(uvec2 mask)
+{
+    return uint(bitCount(mask.x) + bitCount(mask.y));
+}
+
+uvec2 maskBelow(uint bit)
+{
+    if(bit < 32u)
+        return uvec2((1u << bit) - 1u, 0u);
+
+    return uvec2(0xFFFFFFFFu, (1u << (bit - 32u)) - 1u);
+}
+
+float getScale(mat3 model)
+{
+    return max(max(length(model[0]), length(model[1])), length(model[2]));
+}
+
+void addTriangles(uint view, uint triangles)
+{
+    uint before = atomicAdd(pc.cull.views.values[view].counter.trianglesLow, triangles);
+
+    if(before + triangles < before)
+        atomicAdd(pc.cull.views.values[view].counter.trianglesHigh, 1u);
+}
 
 #endif

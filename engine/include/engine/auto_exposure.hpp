@@ -45,6 +45,7 @@ namespace vlx::engine
         void addPasses(graph::RenderGraph& graph, graph::TargetHandle color);
 
         void setCamera(const Camera* camera);
+        void resetHistory();
 
         void setMeasuring(bool measuring);
         bool isMeasuring() const;

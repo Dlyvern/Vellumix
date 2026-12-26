@@ -1,6 +1,7 @@
 #ifndef VLX_LIGHTING_GLSL
 #define VLX_LIGHTING_GLSL
 
+#include "brdf.glsl"
 #include "constants.glsl"
 #include "ibl.glsl"
 #include "lights.glsl"
@@ -19,21 +20,6 @@ struct Surface
     float occlusion;
     vec3 openDirection;
 };
-
-float distributionGgx(float NdotH, float alpha)
-{
-    float alpha2 = alpha * alpha;
-    float d = NdotH * NdotH * (alpha2 - 1.0) + 1.0;
-    return alpha2 / (k_pi * d * d);
-}
-
-float visibilitySmithGgxCorrelated(float NdotV, float NdotL, float alpha)
-{
-    float alpha2 = alpha * alpha;
-    float ggxV = NdotL * sqrt(NdotV * NdotV * (1.0 - alpha2) + alpha2);
-    float ggxL = NdotV * sqrt(NdotL * NdotL * (1.0 - alpha2) + alpha2);
-    return 0.5 / max(ggxV + ggxL, 1e-5);
-}
 
 vec3 fresnelSchlick(vec3 f0, float VdotH)
 {
@@ -143,7 +129,14 @@ float reflectionOpenness(float openness, vec3 openDirection, vec3 n, vec3 reflec
     return visible >= open ? 1.0 : visible / open;
 }
 
-vec3 evaluateLighting(Surface surface, SceneData scene, float sunShadow, vec2 fragCoord)
+struct SurfaceLight
+{
+    vec3 total;
+    vec3 softReflection;
+    vec3 mirrorShare;
+};
+
+SurfaceLight evaluateLighting(Surface surface, SceneData scene, float sunShadow, vec2 fragCoord)
 {
     float roughness = max(surface.roughness, 0.045);
 
@@ -191,7 +184,11 @@ vec3 evaluateLighting(Surface surface, SceneData scene, float sunShadow, vec2 fr
     ambientDiffuse *= occlusionWithBounces(surface.occlusion, surface.albedo);
     ambientSpecular *= occlusionWithBounces(reflectionShare, shading.f0);
 
-    return sun + localLights + ambientDiffuse + ambientSpecular;
+    SurfaceLight light;
+    light.total = sun + localLights + ambientDiffuse + ambientSpecular;
+    light.softReflection = ambientSpecular;
+    light.mirrorShare = environmentBrdf;
+    return light;
 }
 
 #endif

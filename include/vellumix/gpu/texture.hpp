@@ -21,6 +21,7 @@ namespace vlx::gpu
     enum class TextureUsage
     {
         ColorTarget,
+        StorageColorTarget,
         DepthTarget,
         SampledDepthTarget,
         Sampled
@@ -30,7 +31,8 @@ namespace vlx::gpu
     {
         ColorTarget,
         DepthTarget,
-        Sampled
+        Sampled,
+        ComputeWrite
     };
 
     struct TextureDesc

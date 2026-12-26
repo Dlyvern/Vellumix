@@ -31,6 +31,7 @@ namespace vlx::gpu::vk
         VkDescriptorSetLayout getLayout() const;
         VkDescriptorSet getSet() const;
         void setTexture(uint32_t index, VkImageView view); // one slot
+        void setImage(uint32_t index, VkImageView view);
         void fill(VkImageView view); // every slot, used once at startup
 
     private:

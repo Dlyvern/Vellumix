@@ -1,6 +1,8 @@
 #ifndef VLX_ENGINE_SHADOW_SETTINGS_HPP
 #define VLX_ENGINE_SHADOW_SETTINGS_HPP
 
+#include "engine/detail_level.hpp"
+
 #include <cstdint>
 
 namespace vlx::engine
@@ -9,6 +11,7 @@ namespace vlx::engine
     {
         bool enabled{true};
         uint32_t resolution{2048};
+        DetailLevel detail{DetailLevel::Normal};
         float distance{100.0f};
         float splitLambda{0.75f};
         float normalBias{1.0f};

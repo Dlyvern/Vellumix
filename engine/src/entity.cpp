@@ -39,6 +39,19 @@ namespace vlx::engine
         return m_scene->transform(m_id);
     }
 
+    const components::Transform& Entity::getTransform() const
+    {
+        const Scene::Node* node = m_scene ? m_scene->findNode(m_id) : nullptr;
+
+        if(!node)
+        {
+            VLX_ERROR("getTransform() called on an invalid entity");
+            std::abort();
+        }
+
+        return node->transform;
+    }
+
     math::Mat4 Entity::getWorldMatrix() const
     {
         const Scene::Node* node = m_scene ? m_scene->findNode(m_id) : nullptr;

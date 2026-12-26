@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -28,6 +29,7 @@ namespace vlx::ui
         Font& operator=(const Font&) = delete;
 
         math::Vec2 measure(std::string_view text) const;
+        std::string wrap(std::string_view text, float width) const;
         const Glyph& getGlyph(char32_t character) const;
 
         float getAscent() const;

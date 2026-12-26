@@ -12,13 +12,22 @@ namespace vlx::editor::icons
     void drawEntity(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawGroup(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawMesh(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawCamera(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawLight(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawSky(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawLightProbes(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawRigidBody(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawCollider(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawScript(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
 
     void drawFolder(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawModel(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawScene(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+
+    void drawPlay(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawStop(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawPause(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawStep(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
 
     void drawPlus(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawCross(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);

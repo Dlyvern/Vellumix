@@ -1,7 +1,12 @@
 #include "vellumix/core/log.hpp"
 
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <mutex>
+#include <string>
 
 #ifdef _WIN32
 #   ifndef NOMINMAX
@@ -92,12 +97,48 @@ namespace vlx::core
 
     void logMessage(LogLevel level, std::string_view message)
     {
-      // TODO check if msg is repeated and log it only once
-      std::lock_guard lock(g_mutex);
+        struct PrintedMessage
+        {
+            LogLevel level{LogLevel::Trace};
+            size_t hash{0};
+            std::chrono::steady_clock::time_point time;
+            uint32_t skipped{0};
+        };
 
-      if (g_sink)
-        g_sink(level, message);
-      else
-        defaultSink(level, message);
+        constexpr size_t k_rememberedMessages = 64;
+        constexpr std::chrono::seconds k_repeatInterval{5};
+
+        static std::array<PrintedMessage, k_rememberedMessages> printedMessages;
+
+        std::lock_guard lock(g_mutex);
+        std::string messageWithCount;
+
+        if (level == LogLevel::Warn || level == LogLevel::Error)
+        {
+            const size_t hash = std::hash<std::string_view>{}(message);
+            const auto now = std::chrono::steady_clock::now();
+
+            PrintedMessage& printed = printedMessages[hash % k_rememberedMessages];
+            const bool isRepeated = printed.level == level && printed.hash == hash;
+
+            if (isRepeated && now - printed.time < k_repeatInterval)
+            {
+                ++printed.skipped;
+                return;
+            }
+
+            if (isRepeated && printed.skipped > 0)
+            {
+                messageWithCount = std::format("{} (repeated {} {})", message, printed.skipped, printed.skipped == 1 ? "time" : "times");
+                message = messageWithCount;
+            }
+
+            printed = {level, hash, now, 0};
+        }
+
+        if (g_sink)
+            g_sink(level, message);
+        else
+            defaultSink(level, message);
     }
 } //namespace vlx::core

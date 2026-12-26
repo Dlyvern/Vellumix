@@ -15,6 +15,8 @@ namespace vlx::gpu::vk
     struct ContextDesc
     {
         bool useValidation{false};
+        std::string gpuName;
+        std::vector<const char*> optionalDeviceExtensions;
         std::string applicationName;
     };
 
@@ -32,12 +34,16 @@ namespace vlx::gpu::vk
         VkInstance getInstance() const;
         VmaAllocator getAllocator() const;
         bool hasMemoryBudget() const;
+        bool hasOptionalExtensions() const;
 
         bool supportsTimestamps() const;
         float getTimestampPeriod() const;
         uint64_t getTimestampMask() const;
 
         uint32_t getMaxTextureSize() const;
+
+        const std::string& getGpuName() const;
+        const std::vector<std::string>& getGpuNames() const;
 
         uint32_t getQueueFamily() const;
         VkQueue getQueue() const;
@@ -59,11 +65,14 @@ namespace vlx::gpu::vk
 
         VkPhysicalDevice m_physicalDevice{VK_NULL_HANDLE};
         uint32_t m_queueFamily{0};
+        std::string m_gpuName;
+        std::vector<std::string> m_gpuNames;
 
         VkDevice m_device{VK_NULL_HANDLE};
         VkQueue m_queue{VK_NULL_HANDLE};
         VmaAllocator m_allocator{VK_NULL_HANDLE};
         bool m_hasMemoryBudget{false};
+        bool m_hasOptionalExtensions{false};
 
         bool m_supportsTimestamps{false};
         float m_timestampPeriod{0.0f};

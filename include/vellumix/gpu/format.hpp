@@ -24,7 +24,8 @@ namespace vlx::gpu
         BC3Srgb,
         BC5Unorm,
         BC7Unorm,
-        BC7Srgb
+        BC7Srgb,
+        RG32Sfloat
     };
 
     constexpr Format toSrgb(Format format)

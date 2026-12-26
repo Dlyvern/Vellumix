@@ -4,8 +4,6 @@
 #include "bindless.glsl"
 #include "scene_data.glsl"
 
-const uint k_cascadeCount = 4u;
-const float k_cascadeBlend = 0.1;
 const float k_wideSunNormalBias = 2.0;
 
 float viewDepthOf(SceneData scene, vec3 position)

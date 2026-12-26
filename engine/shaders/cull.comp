@@ -1,12 +1,14 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 
-#include "cull_data.glsl"
+#include "detail_levels.glsl"
+#include "seen_shadows.glsl"
 
 layout(local_size_x = 64) in;
 
 shared uint s_mask[2];
 shared uint s_objects;
+shared uint s_slots;
 
 bool isVisible(uint view, Bounds bounds)
 {
@@ -42,6 +44,7 @@ void main()
         s_mask[0] = 0u;
         s_mask[1] = 0u;
         s_objects = 0u;
+        s_slots = 0u;
     }
 
     barrier();
@@ -49,8 +52,9 @@ void main()
     Item item = pc.cull.items.values[index];
     uint object = pc.cull.instances.values[index].objectIndex;
     uint drawFilter = pc.cull.views.values[view].drawFilter;
+    Bounds bounds = pc.cull.bounds.values[object];
 
-    if(item.levelCount > 0u && isVisible(view, pc.cull.bounds.values[object]) && (drawFilter != k_onlyMovedObjects || hasMoved(object)))
+    if(item.levelCount > 0u && isVisible(view, bounds) && isShadowSeen(view, bounds) && (drawFilter != k_onlyMovedObjects || hasMoved(object)))
     {
         bool skipped = drawFilter == k_onlyLightBlockers && (item.flags & k_transparent) != 0u;
 
@@ -59,6 +63,14 @@ void main()
 
         if(!skipped)
             atomicOr(s_mask[slot / 32u], 1u << (slot % 32u));
+
+        if(!skipped && pc.cull.splitsItems != 0u)
+        {
+            uint level = chooseLevel(view, item, object);
+
+            pc.cull.itemLevels.values[view * pc.cull.itemCount + index] = level;
+            atomicAdd(s_slots, max(pc.cull.levels.values[level].triangleGroupCount, 1u));
+        }
     }
 
     barrier();
@@ -67,6 +79,9 @@ void main()
         return;
 
     pc.cull.masks.values[view * pc.cull.groupCount + group] = uvec2(s_mask[0], s_mask[1]);
+
+    if(pc.cull.splitsItems != 0u)
+        pc.cull.slotsPerItemGroup.values[view * pc.cull.groupCount + group] = s_slots;
 
     if(s_objects > 0u)
         atomicAdd(pc.cull.views.values[view].counter.objects, s_objects);

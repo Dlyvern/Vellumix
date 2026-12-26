@@ -7,6 +7,7 @@
 #include "engine/assets/texture_data.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -31,12 +32,14 @@ namespace vlx::engine::assets
         std::optional<TextureCacheKey> makeKey(const std::filesystem::path& source, const TextureImport& settings) const;
 
         bool load(const TextureCacheKey& key, TextureData& out) const;
+        bool loadSmall(const TextureCacheKey& key, uint32_t largestSide, TextureData& out) const;
         bool save(const TextureCacheKey& key, const TextureData& texture) const;
         size_t removeOutdated() const;
 
     private:
         static void writeKey(BinaryWriter& writer, const TextureCacheKey& key);
         static TextureCacheKey readKey(BinaryReader& reader);
+        static bool readHeader(BinaryReader& reader, const TextureCacheKey& key, TextureData& out);
 
         std::filesystem::path getFile(const TextureCacheKey& key) const;
 

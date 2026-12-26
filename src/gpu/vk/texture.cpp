@@ -27,6 +27,14 @@ namespace vlx::gpu
 
     std::unique_ptr<Texture> Texture::create(Device& device, const TextureDesc& desc)
     {
+        const bool isSrgb = desc.format == Format::BGRA8Srgb || desc.format == Format::RGBA8Srgb;
+
+        if(desc.usage == TextureUsage::StorageColorTarget && (isSrgb || desc.mipLevels > 1))
+        {
+            VLX_ERROR("A texture that compute shaders write can not have an sRGB format or mip levels");
+            return nullptr;
+        }
+
         auto impl = std::make_unique<Impl>();
         impl->pool = device.impl().texturePool.get();
 
@@ -41,6 +49,8 @@ namespace vlx::gpu
 
         if(desc.usage == TextureUsage::ColorTarget)
             textureInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        else if(desc.usage == TextureUsage::StorageColorTarget)
+            textureInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         else if(desc.usage == TextureUsage::DepthTarget)
             textureInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
         else if(desc.usage == TextureUsage::SampledDepthTarget)

@@ -6,8 +6,9 @@
 
 namespace vlx::engine::script
 {
-    void ScriptRunner::start(Scene& scene, const ScriptRegistry& registry)
+    void ScriptRunner::start(Scene& scene, const ScriptRegistry& registry, GameInput& input)
     {
+        m_input = &input;
         m_slots.clear();
 
         scene.each<components::Scripts>([&](Entity entity, components::Scripts& scripts)
@@ -24,30 +25,51 @@ namespace vlx::engine::script
 
     void ScriptRunner::add(Entity entity, std::unique_ptr<Script> script)
     {
-        if(!script || !entity.isValid())
+        if(!script || !entity.isValid() || !m_input)
             return;
 
         script->m_entity = entity;
+        script->m_input = m_input;
         m_slots.push_back({std::move(script)});
     }
 
-    void ScriptRunner::update(float deltaTime)
+    void ScriptRunner::fixedUpdate(float deltaTime)
     {
-        std::erase_if(m_slots, [](const Slot& slot) { return !slot.script->m_entity.isValid(); });
+        startNewScripts();
 
         for(Slot& slot : m_slots)
         {
             Script& script = *slot.script;
 
-            if(!slot.started && script.m_entity.isValid())
-            {
-                slot.started = true;
-                script.onStart();
-            }
+            if(script.needsToBeUpdated && script.m_entity.isValid())
+                script.onFixedUpdate(deltaTime);
+        }
+    }
+
+    void ScriptRunner::update(float deltaTime)
+    {
+        startNewScripts();
+
+        for(Slot& slot : m_slots)
+        {
+            Script& script = *slot.script;
 
             if(script.needsToBeUpdated && script.m_entity.isValid())
                 script.onUpdate(deltaTime);
         }
     }
 
+    void ScriptRunner::startNewScripts()
+    {
+        std::erase_if(m_slots, [](const Slot& slot) { return !slot.script->m_entity.isValid(); });
+
+        for(Slot& slot : m_slots)
+        {
+            if(slot.started || !slot.script->m_entity.isValid())
+                continue;
+
+            slot.started = true;
+            slot.script->onStart();
+        }
+    }
 } //namespace vlx::engine::script

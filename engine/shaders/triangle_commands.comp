@@ -1,0 +1,93 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#include "triangle_slots.glsl"
+
+layout(local_size_x = 64) in;
+
+shared uint s_commandsBefore;
+shared uint s_triangles;
+
+uint findEnd(SlotMask mask, uint start)
+{
+    uvec2 ends = ~mask.visible | mask.starts;
+
+    if(start < 31u)
+    {
+        uint later = ends.x & (0xFFFFFFFFu << (start + 1u));
+
+        if(later != 0u)
+            return uint(findLSB(later));
+    }
+
+    uint later = start < 32u ? ends.y : ends.y & ~(0xFFFFFFFFu >> (63u - start));
+    return later != 0u ? 32u + uint(findLSB(later)) : 64u;
+}
+
+void main()
+{
+    uint slotGroup = gl_WorkGroupID.x;
+    uint local = gl_LocalInvocationIndex;
+    uint viewBatch = pc.view * pc.cull.batchCount + pc.batch;
+    uint firstMask = getSlotMask(0u);
+    SlotMask mask = pc.cull.slotMasks.values[firstMask + slotGroup];
+    bool endsBatch = slotGroup + 1u == pc.cull.dispatches.values[viewBatch].slotGroupCount;
+
+    if(mask.starts == uvec2(0u) && !endsBatch)
+        return;
+
+    if(local == 0u)
+    {
+        s_commandsBefore = 0u;
+        s_triangles = 0u;
+    }
+
+    barrier();
+
+    uint commands = 0u;
+
+    for(uint i = local; i < slotGroup; i += k_slotsPerGroup)
+        commands += pc.cull.commandsPerSlotGroup.values[firstMask + i];
+
+    atomicAdd(s_commandsBefore, commands);
+
+    barrier();
+
+    if((mask.starts[local / 32u] & (1u << (local % 32u))) != 0u)
+    {
+        uint slot = slotGroup * k_slotsPerGroup + local;
+        Batch batch = pc.cull.batches.values[pc.batch];
+        VisibleItem visibleItem = findVisibleItem(slot);
+        Level level = pc.cull.levels.values[visibleItem.level];
+
+        uint firstIndex = level.firstIndex;
+        uint indexCount = level.indexCount;
+
+        if(visibleItem.triangleGroupCount > 0u)
+        {
+            uint first = level.firstTriangleGroup + slot - visibleItem.firstSlot;
+            TriangleGroup last = batch.triangleGroups.values[first + findEnd(mask, local) - local - 1u];
+            uint offset = batch.triangleGroups.values[first].indexOffset;
+
+            firstIndex += offset;
+            indexCount = last.indexOffset + last.indexCount - offset;
+        }
+
+        uint place = s_commandsBefore + countBits(mask.starts & maskBelow(local));
+        int firstVertex = int(pc.cull.items.values[visibleItem.item].firstVertex);
+
+        pc.cull.commands.values[pc.view * pc.cull.commandsPerView + batch.firstCommand + place] = DrawCommand(indexCount, 1u, firstIndex, firstVertex, visibleItem.item);
+        atomicAdd(s_triangles, indexCount / 3u);
+    }
+
+    barrier();
+
+    if(local != 0u)
+        return;
+
+    if(endsBatch)
+        pc.cull.counts.values[viewBatch] = s_commandsBefore + countBits(mask.starts);
+
+    if(s_triangles > 0u)
+        addTriangles(pc.view, s_triangles);
+}

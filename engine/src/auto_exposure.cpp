@@ -93,6 +93,15 @@ namespace vlx::engine
         m_camera = camera;
     }
 
+    void AutoExposure::resetHistory()
+    {
+        for(Readback& readback : m_readbacks)
+            readback.pending = false;
+
+        m_luminance.reset();
+        m_adapted = false;
+    }
+
     void AutoExposure::setMeasuring(bool measuring)
     {
         m_measuring = measuring;

@@ -243,7 +243,7 @@ namespace vlx::graph
         desc.format = target.desc.format;
         desc.extent = extent;
         if(target.desc.format != k_depthFormat)
-            desc.usage = gpu::TextureUsage::ColorTarget;
+            desc.usage = target.desc.storage ? gpu::TextureUsage::StorageColorTarget : gpu::TextureUsage::ColorTarget;
         else
             desc.usage = target.sampled ? gpu::TextureUsage::SampledDepthTarget : gpu::TextureUsage::DepthTarget;
 

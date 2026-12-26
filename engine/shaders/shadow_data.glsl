@@ -1,6 +1,9 @@
 #ifndef VLX_SHADOW_DATA_GLSL
 #define VLX_SHADOW_DATA_GLSL
 
+const uint k_cascadeCount = 4u;
+const float k_cascadeBlend = 0.1;
+
 struct ShadowTile
 {
     mat4 matrix;
@@ -21,7 +24,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Sh
     float filterRadius;
     vec4 cascadeSplits;
     vec4 cascadeTexelSizes;
-    mat4 cascadeMatrices[4];
+    mat4 cascadeMatrices[k_cascadeCount];
     uint localTexture;
     float localTexelSize;
     vec2 localTileScale;

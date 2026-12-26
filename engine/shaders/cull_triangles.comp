@@ -1,0 +1,103 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#include "seen_shadows.glsl"
+#include "triangle_slots.glsl"
+
+layout(local_size_x = 64) in;
+
+shared uint s_visible[2];
+shared uint s_starts[2];
+
+bool isInView(vec3 center, float radius)
+{
+    for(uint i = 0u; i < pc.cull.views.values[pc.view].planeCount; ++i)
+    {
+        vec4 plane = pc.cull.views.values[pc.view].planes[i];
+
+        if(dot(plane.xyz, center) + plane.w < -radius)
+            return false;
+    }
+
+    return true;
+}
+
+bool facesAway(TriangleGroup group, vec3 center, Object object)
+{
+    vec4 facing = unpackSnorm4x8(group.facing);
+
+    if(facing.w >= 1.0)
+        return false;
+
+    vec4 eye = pc.cull.views.values[pc.view].eye;
+    vec3 toEye = eye.xyz - object.model[3].xyz * eye.w;
+    vec3 localEye = vec3(dot(object.normalMatrix[0].xyz, toEye), dot(object.normalMatrix[1].xyz, toEye), dot(object.normalMatrix[2].xyz, toEye));
+    vec3 view = center * eye.w - localEye;
+
+    return dot(view, facing.xyz) >= facing.w * length(view) + group.radius * eye.w;
+}
+
+bool isVisible(VisibleItem visibleItem, uint place)
+{
+    if(visibleItem.triangleGroupCount == 0u)
+        return true;
+
+    uint index = pc.cull.levels.values[visibleItem.level].firstTriangleGroup + place;
+    TriangleGroup group = pc.cull.batches.values[pc.batch].triangleGroups.values[index];
+    Object object = pc.cull.objects.values[pc.cull.instances.values[visibleItem.item].objectIndex];
+    vec3 center = vec3(group.center[0], group.center[1], group.center[2]);
+
+    vec3 worldCenter = (object.model * vec4(center, 1.0)).xyz;
+    float worldRadius = group.radius * getScale(mat3(object.model));
+
+    if(!isInView(worldCenter, worldRadius))
+        return false;
+
+    bool isDoubleSided = (pc.cull.items.values[visibleItem.item].flags & k_doubleSided) != 0u;
+
+    if(!isDoubleSided && facesAway(group, center, object))
+        return false;
+
+    return isShadowSeen(pc.view, worldCenter, worldRadius);
+}
+
+void main()
+{
+    uint slotGroup = gl_WorkGroupID.x;
+    uint local = gl_LocalInvocationIndex;
+    uint slot = slotGroup * k_slotsPerGroup + local;
+
+    if(local == 0u)
+    {
+        s_visible[0] = 0u;
+        s_visible[1] = 0u;
+        s_starts[0] = 0u;
+        s_starts[1] = 0u;
+    }
+
+    barrier();
+
+    VisibleItem visibleItem = findVisibleItem(slot);
+    uint place = slot - visibleItem.firstSlot;
+
+    if(place < max(visibleItem.triangleGroupCount, 1u) && isVisible(visibleItem, place))
+    {
+        atomicOr(s_visible[local / 32u], 1u << (local % 32u));
+
+        if(place == 0u)
+            atomicOr(s_starts[local / 32u], 1u << (local % 32u));
+    }
+
+    barrier();
+
+    if(local != 0u)
+        return;
+
+    uvec2 visible = uvec2(s_visible[0], s_visible[1]);
+    uvec2 followsVisible = uvec2(visible.x << 1u, (visible.y << 1u) | (visible.x >> 31u));
+    uvec2 starts = visible & (~followsVisible | uvec2(s_starts[0], s_starts[1]));
+    uint index = getSlotMask(slotGroup);
+
+    pc.cull.slotMasks.values[index] = SlotMask(visible, starts);
+    pc.cull.commandsPerSlotGroup.values[index] = countBits(starts);
+}

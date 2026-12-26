@@ -20,13 +20,14 @@ namespace vlx::engine
 
     bool uploadMesh(const std::shared_ptr<GeometryBuffer>& geometry, GeometryRange range, const assets::MeshData& data, std::span<const MaterialId> materials, Mesh& out)
     {
-        if(!geometry->write(range, data.vertices, data.indices))
+        if(!geometry->write(range, data))
         {
             VLX_ERROR("Failed to upload mesh {}", data.name);
             return false;
         }
 
         const uint32_t firstIndex = range.getFirstIndex();
+        const uint32_t firstGroup = range.getFirstGroup();
 
         out.name = data.name;
         out.geometry = geometry;
@@ -52,6 +53,7 @@ namespace vlx::engine
             MeshSection& section = out.sections.emplace_back();
             section.firstIndex = firstIndex + part.indexOffset;
             section.indexCount = part.indexCount;
+            section.groups = {firstGroup + part.groups.first, part.groups.count};
 
             if(part.materialIndex < materials.size())
                 section.material = materials[part.materialIndex];
@@ -59,7 +61,7 @@ namespace vlx::engine
             section.levels.reserve(part.levels.size());
 
             for(const assets::MeshLevel& level : part.levels)
-                section.levels.push_back({firstIndex + level.indexOffset, level.indexCount, level.error});
+                section.levels.push_back({firstIndex + level.indexOffset, level.indexCount, level.error, {firstGroup + level.groups.first, level.groups.count}});
         }
 
         return true;

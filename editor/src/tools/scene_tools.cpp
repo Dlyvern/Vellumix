@@ -5,9 +5,12 @@
 
 #include "editor.hpp"
 
+#include "engine/components/camera.hpp"
 #include "engine/components/light.hpp"
 #include "engine/components/light_probes.hpp"
 #include "engine/components/name.hpp"
+#include "engine/components/physics.hpp"
+#include "engine/components/scripts.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
 #include "engine/scene.hpp"
@@ -83,6 +86,9 @@ namespace vlx::editor::tools
             if(entity.get<engine::components::StaticMesh>())
                 components.push_back("StaticMesh");
 
+            if(entity.get<engine::components::Camera>())
+                components.push_back("Camera");
+
             if(entity.get<engine::components::DirectionalLight>())
                 components.push_back("DirectionalLight");
 
@@ -97,6 +103,21 @@ namespace vlx::editor::tools
 
             if(entity.get<engine::components::LightProbes>())
                 components.push_back("LightProbes");
+
+            if(entity.get<engine::components::RigidBody>())
+                components.push_back("RigidBody");
+
+            if(entity.get<engine::components::BoxCollider>())
+                components.push_back("BoxCollider");
+
+            if(entity.get<engine::components::SphereCollider>())
+                components.push_back("SphereCollider");
+
+            if(entity.get<engine::components::CapsuleCollider>())
+                components.push_back("CapsuleCollider");
+
+            if(entity.get<engine::components::Scripts>())
+                components.push_back("Scripts");
 
             const engine::Entity parent = entity.getParent();
 
@@ -122,12 +143,17 @@ namespace vlx::editor::tools
             if(!std::filesystem::is_regular_file(path))
                 return ToolResult::error(std::format("File not found: {}", text));
 
+            if(editor.isPlaying())
+                return ToolResult::error("The editor is playing the scene, models can only be loaded after it stops");
+
             engine::Scene& scene = requireScene(editor);
             const uint32_t before = scene.getEntityCount();
             const auto start = std::chrono::steady_clock::now();
 
             if(!editor.importModel(path))
                 return ToolResult::error(std::format("Failed to import {}, see the editor log", text));
+
+            editor.finishLoading();
 
             const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
 
@@ -164,6 +190,9 @@ namespace vlx::editor::tools
         ToolResult clearScene(Editor& editor, const platform::Window& window)
         {
             requireScene(editor);
+
+            if(editor.isPlaying())
+                return ToolResult::error("The editor is playing the scene, it can only be cleared after it stops");
 
             if(window.isVisible() && editor.hasUnsavedWork())
                 return ToolResult::error("The scene has unsaved changes and this editor is open on the user's screen, so it was not cleared. Ask the user to save it or to choose File > New Scene, or use a hidden editor of your own from editor_launch.");

@@ -24,7 +24,7 @@ namespace vlx::engine::assets
         std::vector<unsigned char> makeVertexFlags(std::span<const uint32_t> fixedVertices) const;
         std::array<float, 5> getAttributeWeights(const MeshPart& part) const;
         void addLevels(MeshPart& part, const std::vector<unsigned char>& vertexFlags);
-        void reorderTriangles(uint32_t indexOffset, uint32_t indexCount);
+        GroupRange splitIntoGroups(uint32_t indexOffset, uint32_t indexCount);
         float getLargestExtent() const;
         double getSurface(uint32_t indexOffset, uint32_t indexCount) const;
 

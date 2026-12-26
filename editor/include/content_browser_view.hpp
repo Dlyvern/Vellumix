@@ -11,6 +11,7 @@
 #include "vellumix/ui/button.hpp"
 #include "vellumix/ui/grid_view.hpp"
 #include "vellumix/ui/label.hpp"
+#include "vellumix/ui/menu.hpp"
 #include "vellumix/ui/text_field.hpp"
 #include "vellumix/ui/tree_view.hpp"
 #include "vellumix/ui/widget.hpp"
@@ -18,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -32,6 +34,9 @@ namespace vlx::editor
 
         void setProject(const project::Project* project);
         void update();
+
+        std::function<void(const std::filesystem::path&)> onModelChosen;
+        std::function<void(const std::filesystem::path&)> onImportSettingsRequested;
 
     private:
         static constexpr float k_tileSize = 96.0f;
@@ -54,6 +59,7 @@ namespace vlx::editor
         void goThroughHistory(int step);
         void openFolder(const std::string& key);
         void activate(const AssetFolders::Item& item);
+        void openMenu(const AssetFolders::Item& item, math::Vec2 position);
         std::string getEmptyText() const;
 
         engine::assets::AssetDatabase& m_database;
@@ -81,6 +87,7 @@ namespace vlx::editor
         ui::TextField* m_search{nullptr};
         ui::TreeView* m_tree{nullptr};
         ui::GridView* m_grid{nullptr};
+        ui::Menu* m_menu{nullptr};
         ui::Widget* m_empty{nullptr};
         ui::Label* m_emptyText{nullptr};
         ui::Label* m_footer{nullptr};

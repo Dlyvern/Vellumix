@@ -77,6 +77,16 @@ namespace vlx::engine
         graph.addPass(std::move(pass));
     }
 
+    void Bloom::setColor(graph::TargetHandle color)
+    {
+        m_color = color;
+    }
+
+    graph::TargetHandle Bloom::getColor() const
+    {
+        return m_color;
+    }
+
     void Bloom::setVisible(bool visible)
     {
         m_visible = visible;

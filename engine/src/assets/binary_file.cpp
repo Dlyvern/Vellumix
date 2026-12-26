@@ -148,7 +148,8 @@ namespace vlx::engine::assets
         const uintmax_t size = std::filesystem::file_size(path, error);
 
         m_good = m_stream.is_open() && !error;
-        m_remaining = m_good ? size : 0;
+        m_size = m_good ? size : 0;
+        m_remaining = m_size;
     }
 
     size_t BinaryReader::readCount(size_t elementSize)
@@ -170,9 +171,28 @@ namespace vlx::engine::assets
         return {text.begin(), text.end()};
     }
 
+    void BinaryReader::skip(uint64_t size)
+    {
+        if(!m_good)
+            return;
+
+        if(size > m_remaining || !m_stream.seekg(static_cast<std::streamoff>(size), std::ios::cur))
+        {
+            m_good = false;
+            return;
+        }
+
+        m_remaining -= size;
+    }
+
     bool BinaryReader::isGood() const
     {
         return m_good;
+    }
+
+    float BinaryReader::getReadShare() const
+    {
+        return m_size > 0 ? static_cast<float>(static_cast<double>(m_size - m_remaining) / static_cast<double>(m_size)) : 1.0f;
     }
 
     bool BinaryReader::finish()

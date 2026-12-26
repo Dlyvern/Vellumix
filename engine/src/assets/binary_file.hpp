@@ -85,23 +85,32 @@ namespace vlx::engine::assets
         template<typename T>
         std::vector<T> readArray()
         {
+            return readValues<T>(readCount(sizeof(T)));
+        }
+
+        template<typename T>
+        std::vector<T> readValues(size_t count)
+        {
             static_assert(std::is_trivially_copyable_v<T> && !std::is_pointer_v<T>);
 
-            std::vector<T> values(readCount(sizeof(T)));
+            std::vector<T> values(count);
             readBytes(values.data(), values.size() * sizeof(T));
             return values;
         }
 
         size_t readCount(size_t elementSize);
         std::string readText();
+        void skip(uint64_t size);
 
         bool isGood() const;
+        float getReadShare() const;
         bool finish();
 
     private:
         void readBytes(void* data, size_t size);
 
         std::ifstream m_stream;
+        uint64_t m_size{0};
         uint64_t m_remaining{0};
         uint64_t m_checksum{0};
         bool m_good{false};

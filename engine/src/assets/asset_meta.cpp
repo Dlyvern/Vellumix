@@ -5,38 +5,134 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
+#include <cstddef>
 #include <exception>
 #include <fstream>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
 
 namespace vlx::engine::assets
 {
     namespace
     {
         constexpr int k_formatVersion = 1;
-        constexpr const char* k_automatic = "automatic";
-        constexpr const char* k_off = "off";
+
+        template<typename T, size_t Count>
+        using Options = std::array<std::pair<std::string_view, T>, Count>;
+
+        constexpr Options<DetailLevel, 4> k_details{{{"full", DetailLevel::Full}, {"high", DetailLevel::High}, {"normal", DetailLevel::Normal}, {"low", DetailLevel::Low}}};
+        constexpr Options<AlphaMode, 2> k_surfaces{{{"solid", AlphaMode::Opaque}, {"cutout", AlphaMode::Mask}}};
+        constexpr Options<SpecularPacking, 2> k_packings{{{"occlusionRoughnessMetal", SpecularPacking::OcclusionRoughnessMetal}, {"ordinary", SpecularPacking::Ordinary}}};
+
+        template<typename T, size_t Count>
+        std::optional<T> readOption(const nlohmann::json& json, const char* key, const Options<T, Count>& options)
+        {
+            const auto found = json.find(key);
+
+            if(found == json.end())
+                return std::nullopt;
+
+            const std::string text = found->template get<std::string>();
+
+            for(const auto& [name, value] : options)
+            {
+                if(name == text)
+                    return value;
+            }
+
+            VLX_WARN("Unknown import setting '{}': '{}'", key, text);
+            return std::nullopt;
+        }
+
+        template<typename T, size_t Count>
+        std::string_view getText(T value, const Options<T, Count>& options)
+        {
+            for(const auto& [name, option] : options)
+            {
+                if(option == value)
+                    return name;
+            }
+
+            return {};
+        }
+
+        ImportSettings readImportSettings(const nlohmann::json& json)
+        {
+            ImportSettings result;
+            result.specularPacking = readOption(json, "specularPacking", k_packings).value_or(SpecularPacking::OcclusionRoughnessMetal);
+
+            const nlohmann::json meshes = json.value("meshes", nlohmann::json::object());
+
+            for(const auto& [name, settings] : meshes.items())
+            {
+                const bool hadLevelsOff = settings.value("detailLevels", "") == "off";
+                const std::optional<DetailLevel> detail = readOption(settings, "detail", k_details);
+
+                result.meshes[name].detail = detail.value_or(hadLevelsOff ? DetailLevel::Full : DetailLevel::Normal);
+            }
+
+            const nlohmann::json materials = json.value("materials", nlohmann::json::object());
+
+            for(const auto& [name, settings] : materials.items())
+            {
+                MaterialSettings& material = result.materials[name];
+                material.alphaMode = readOption(settings, "surface", k_surfaces);
+
+                if(const auto doubleSided = settings.find("doubleSided"); doubleSided != settings.end())
+                    material.doubleSided = doubleSided->get<bool>();
+
+                material.compressTextures = settings.value("compressTextures", true);
+            }
+
+            return result;
+        }
+
+        void writeImportSettings(const ImportSettings& settings, nlohmann::json& json)
+        {
+            if(settings.specularPacking != SpecularPacking::OcclusionRoughnessMetal)
+                json["specularPacking"] = getText(settings.specularPacking, k_packings);
+
+            for(const auto& [name, mesh] : settings.meshes)
+            {
+                if(mesh.detail != DetailLevel::Normal)
+                    json["meshes"][name]["detail"] = getText(mesh.detail, k_details);
+            }
+
+            for(const auto& [name, material] : settings.materials)
+            {
+                if(material.alphaMode)
+                    json["materials"][name]["surface"] = getText(*material.alphaMode, k_surfaces);
+
+                if(material.doubleSided)
+                    json["materials"][name]["doubleSided"] = *material.doubleSided;
+
+                if(!material.compressTextures)
+                    json["materials"][name]["compressTextures"] = false;
+            }
+        }
     } //namespace
+
+    MeshSettings ImportSettings::getMesh(const std::string& name) const
+    {
+        const auto found = meshes.find(name);
+        return found != meshes.end() ? found->second : MeshSettings{};
+    }
+
+    MaterialSettings ImportSettings::getMaterial(const std::string& name) const
+    {
+        const auto found = materials.find(name);
+        return found != materials.end() ? found->second : MaterialSettings{};
+    }
 
     std::filesystem::path getMetaPath(const std::filesystem::path& asset)
     {
         std::filesystem::path path = asset;
         path += k_metaExtension;
         return path;
-    }
-
-    std::string getImportSettings(const AssetMeta& meta)
-    {
-        nlohmann::json json = nlohmann::json::object();
-
-        for(const auto& [name, settings] : meta.meshes)
-        {
-            if(settings.detailLevels == DetailLevels::Off)
-                json["meshes"][name]["detailLevels"] = k_off;
-        }
-
-        return json.dump();
     }
 
     bool loadAssetMeta(const std::filesystem::path& path, AssetMeta& out)
@@ -69,19 +165,7 @@ namespace vlx::engine::assets
             }
 
             out.id = *id;
-
-            const nlohmann::json meshes = json.value("meshes", nlohmann::json::object());
-
-            for(const auto& [name, settings] : meshes.items())
-            {
-                const std::string detailLevels = settings.value("detailLevels", k_automatic);
-
-                if(detailLevels != k_automatic && detailLevels != k_off)
-                    VLX_WARN("Unknown detail levels '{}' for mesh {} in {}, use '{}' or '{}'", detailLevels, name, core::toUtf8(path), k_automatic, k_off);
-
-                out.meshes[name].detailLevels = detailLevels == k_off ? DetailLevels::Off : DetailLevels::Automatic;
-            }
-
+            out.importSettings = readImportSettings(json);
             return true;
         }
         catch(const std::exception& error)
@@ -93,16 +177,28 @@ namespace vlx::engine::assets
 
     bool saveAssetMeta(const std::filesystem::path& path, const AssetMeta& meta)
     {
-        nlohmann::json json = nlohmann::json::parse(getImportSettings(meta));
+        nlohmann::json json;
         json["formatVersion"] = k_formatVersion;
         json["id"] = meta.id.toString();
+        writeImportSettings(meta.importSettings, json);
 
-        std::ofstream stream(path);
+        std::filesystem::path temporary = path;
+        temporary += ".tmp";
+
+        std::ofstream stream(temporary);
         stream << json.dump(4) << '\n';
         stream.close();
 
-        if(!stream)
+        std::error_code error;
+
+        if(stream)
+            std::filesystem::rename(temporary, path, error);
+
+        if(!stream || error)
         {
+            std::error_code removeError;
+            std::filesystem::remove(temporary, removeError);
+
             VLX_ERROR("Failed to write asset meta: {}", core::toUtf8(path));
             return false;
         }

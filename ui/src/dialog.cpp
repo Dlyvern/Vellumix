@@ -21,40 +21,6 @@ namespace vlx::ui
         constexpr float k_sectionGap = 20.0f;
         constexpr float k_buttonHeight = 32.0f;
         constexpr float k_minButtonWidth = 90.0f;
-
-        std::string wrap(const Font& font, std::string_view text, float width)
-        {
-            std::string result;
-            std::string line;
-
-            while(!text.empty())
-            {
-                const size_t end = text.find_first_of(" \n");
-                const std::string_view word = text.substr(0, end);
-                const char separator = end == std::string_view::npos ? '\0' : text[end];
-                text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
-
-                if(!line.empty() && font.measure(line + std::string(word)).x > width)
-                {
-                    result += line + '\n';
-                    line.clear();
-                }
-
-                line += word;
-
-                if(separator == '\n')
-                {
-                    result += line + '\n';
-                    line.clear();
-                }
-                else if(separator == ' ')
-                {
-                    line += ' ';
-                }
-            }
-
-            return result + line;
-        }
     } //namespace
 
     Dialog::Dialog(std::string title)
@@ -188,7 +154,7 @@ namespace vlx::ui
         m_title->setPosition({k_padding, y});
         y += m_title->getFont()->getLineHeight();
 
-        m_label->setText(wrap(*font, m_text, innerWidth));
+        m_label->setText(font->wrap(m_text, innerWidth));
 
         if(!m_text.empty())
         {

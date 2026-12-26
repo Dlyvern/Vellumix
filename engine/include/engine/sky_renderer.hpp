@@ -63,6 +63,7 @@ namespace vlx::engine
 
         void setScene(Scene* scene);
         void setCamera(const Camera* camera);
+        void resetHistory();
 
         void advance(float seconds);
 
@@ -73,6 +74,7 @@ namespace vlx::engine
         const SkySettings& getSettings() const;
 
         const SkyLighting& getLighting() const;
+        uint64_t getSkyData() const;
 
         void setProbeData(uint64_t address);
 

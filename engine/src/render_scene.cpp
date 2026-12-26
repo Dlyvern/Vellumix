@@ -22,9 +22,9 @@ namespace vlx::engine
         const float k_minConeAngle = math::radians(0.1f);
         const float k_maxConeAngle = math::radians(89.0f);
 
-        uint64_t makeSortKey(bool masked, bool mirrored, bool transparent, uint32_t meshIndex, uint32_t materialIndex)
+        uint64_t makeSortKey(bool masked, bool mirrored, bool doubleSided, bool transparent, uint32_t meshIndex, uint32_t materialIndex)
         {
-            return (uint64_t(masked) << 63) | (uint64_t(mirrored) << 62) | (uint64_t(transparent) << 61) | (uint64_t(meshIndex & 0x1FFFFFFFu) << 32) | materialIndex;
+            return (uint64_t(masked) << 63) | (uint64_t(mirrored) << 62) | (uint64_t(doubleSided) << 61) | (uint64_t(transparent) << 60) | (uint64_t(meshIndex & 0x0FFFFFFFu) << 32) | materialIndex;
         }
 
         LightBounds makeSpotBounds(const math::Vec3& position, const math::Vec3& direction, float range, float outerAngle)
@@ -46,12 +46,162 @@ namespace vlx::engine
 
     void RenderScene::gather(Scene& scene, const AssetStore& assets, float emissiveStrength)
     {
-        gatherObjects(scene, assets, emissiveStrength);
-        sortItems();
-        findOutdatedData();
+        const bool knowsMoves = scene.takeMovedEntities(m_movedEntities);
+        const GatheredFrom source{&scene, scene.getRevision(), assets.getRevision(), emissiveStrength};
+
+        m_onlyMoved = knowsMoves && source == m_gatheredFrom && hasSameMeshes(scene) && updateMovedObjects(scene, assets);
+
+        if(m_onlyMoved)
+        {
+            checkTransforms(scene);
+        }
+        else
+        {
+            gatherObjects(scene, assets, emissiveStrength);
+            sortItems();
+            findOutdatedData();
+            m_gatheredFrom = source;
+        }
+
         gatherSun(scene);
         gatherLights(scene);
         gatherLightProbes(scene);
+    }
+
+    bool RenderScene::hasSameMeshes(Scene& scene) const
+    {
+        bool same = true;
+        size_t index = 0;
+
+        scene.each<components::StaticMesh>([&](Entity, const components::StaticMesh& staticMesh)
+        {
+            same &= index < m_meshes.size() && m_meshes[index] == staticMesh.mesh;
+            ++index;
+        });
+
+        return same && index == m_meshes.size();
+    }
+
+    bool RenderScene::updateMovedObjects(Scene& scene, const AssetStore& assets)
+    {
+        findMovedObjects(scene);
+
+        KnownParent parent;
+
+        for(MovedObject& moved : m_movedObjects)
+        {
+            const RenderObject& object = m_objects[moved.object];
+            moved.model = getModelMatrix(Entity(&scene, object.entity), parent);
+
+            if(object.itemCount > 0 && math::isMirrored(moved.model) != m_items[object.firstItem].isMirrored())
+                return false;
+        }
+
+        m_changes.clear();
+        m_trackedObjects = 0;
+
+        for(const MovedObject& moved : m_movedObjects)
+        {
+            const size_t object = moved.object;
+
+            if(std::memcmp(&moved.model, &m_objectData[object].model, sizeof(math::Mat4)) == 0)
+                continue;
+
+            const math::AABB bounds = math::transform(assets.get(m_objects[object].mesh)->bounds, moved.model);
+
+            m_changes.push_back(m_bounds[object]);
+
+            if(std::memcmp(&bounds, &m_bounds[object], sizeof(math::AABB)) != 0)
+                m_changes.push_back(bounds);
+
+            m_objectData[object] = makeObjectData(moved.model);
+            m_bounds[object] = bounds;
+            m_objectTable.markChanged(object * sizeof(ObjectGpuData), sizeof(ObjectGpuData));
+            m_boundsTable.markChanged(object * sizeof(math::AABB), sizeof(math::AABB));
+            m_trackedObjects = static_cast<uint32_t>(m_objects.size());
+        }
+
+        return true;
+    }
+
+    void RenderScene::findMovedObjects(Scene& scene)
+    {
+        const auto add = [this](Entity entity)
+        {
+            if(!std::exchange(getLink(entity.getId()).isMoved, true))
+                m_movedFamily.push_back(entity);
+        };
+
+        m_movedFamily.clear();
+        m_movedObjects.clear();
+
+        for(const EntityId entity : m_movedEntities)
+            add(Entity(&scene, entity));
+
+        for(size_t i = 0; i < m_movedFamily.size(); ++i)
+        {
+            const Entity entity = m_movedFamily[i];
+            entity.eachChild(add);
+        }
+
+        for(const Entity entity : m_movedFamily)
+        {
+            EntityLink& link = getLink(entity.getId());
+            link.isMoved = false;
+
+            if(link.object != k_noObject)
+                m_movedObjects.push_back({link.object});
+        }
+    }
+
+    RenderScene::EntityLink& RenderScene::getLink(EntityId entity)
+    {
+        if(entity.index >= m_links.size())
+            m_links.resize(entity.index + 1);
+
+        return m_links[entity.index];
+    }
+
+    void RenderScene::checkTransforms([[maybe_unused]] Scene& scene)
+    {
+#ifndef NDEBUG
+        KnownParent parent;
+
+        for(size_t i = 0; i < std::min(k_checksPerFrame, m_objects.size()); ++i)
+        {
+            m_nextCheck = (m_nextCheck + 1) % m_objects.size();
+            const math::Mat4 model = getModelMatrix(Entity(&scene, m_objects[m_nextCheck].entity), parent);
+
+            if(std::memcmp(&model, &m_objectData[m_nextCheck].model, sizeof(math::Mat4)) != 0)
+                VLX_ERROR("An object moved and the renderer did not notice. Call Entity::transform() every time, do not keep its reference for later frames");
+        }
+#endif
+    }
+
+    math::Mat4 RenderScene::getModelMatrix(Entity entity, KnownParent& parent)
+    {
+        const Entity above = entity.getParent();
+
+        if(above.getId() != parent.entity)
+        {
+            parent.entity = above.getId();
+            parent.world = above.getWorldMatrix();
+        }
+
+        const math::Mat4 local = entity.getTransform().matrix();
+        return parent.entity.valid() ? parent.world * local : local;
+    }
+
+    RenderScene::ObjectGpuData RenderScene::makeObjectData(const math::Mat4& model)
+    {
+        const math::Mat3 normalMatrix = math::Mat3(math::transpose(math::inverse(model)));
+
+        ObjectGpuData data;
+        data.model = model;
+        data.normalMatrix[0] = math::Vec4(normalMatrix[0], 0.0f);
+        data.normalMatrix[1] = math::Vec4(normalMatrix[1], 0.0f);
+        data.normalMatrix[2] = math::Vec4(normalMatrix[2], 0.0f);
+        return data;
     }
 
     void RenderScene::findOutdatedData()
@@ -86,7 +236,7 @@ namespace vlx::engine
 
     bool RenderScene::uploadItems(gpu::CommandList& commands)
     {
-        static_assert(sizeof(math::AABB) == 24 && sizeof(ItemGpuData) == 16 && sizeof(LevelGpuData) == 12 && sizeof(InstanceGpuData) == 8 && sizeof(ItemGroupGpuData) == 12, "Item data must match the structs in cull_data.glsl");
+        static_assert(sizeof(math::AABB) == 24 && sizeof(ItemGpuData) == 16 && sizeof(LevelGpuData) == 20 && sizeof(InstanceGpuData) == 8 && sizeof(ItemGroupGpuData) == 12, "Item data must match the structs in cull_data.glsl");
 
         if(m_itemData.empty())
             return true;
@@ -104,6 +254,7 @@ namespace vlx::engine
     {
         constexpr uint32_t k_startsObject = 1;
         constexpr uint32_t k_transparent = 2;
+        constexpr uint32_t k_doubleSided = 4;
 
         if(m_items == m_previousItems)
             return;
@@ -132,24 +283,29 @@ namespace vlx::engine
             if(!previous || previous->geometry != item.geometry || previous->firstIndex != item.firstIndex || previous->indexCount != item.indexCount)
             {
                 firstLevel = static_cast<uint32_t>(m_levelData.size());
-                m_levelData.push_back({item.firstIndex, item.indexCount, 0.0f});
+                m_levelData.push_back({item.firstIndex, item.indexCount, 0.0f, item.groups});
 
                 for(const SectionLevel& level : item.getLevels())
-                    m_levelData.push_back({level.firstIndex, level.indexCount, level.error});
+                    m_levelData.push_back({level.firstIndex, level.indexCount, level.error * item.errorScale, level.groups});
             }
 
             previous = &item;
 
-            if(m_batches.empty() || m_batches.back().geometry != item.geometry || m_batches.back().masked != item.isMasked() || m_batches.back().mirrored != item.isMirrored())
+            const DrawBatch batch{item.geometry, item.isMasked(), item.isMirrored(), item.isDoubleSided()};
+
+            if(m_batches.empty() || !m_batches.back().drawsLike(batch))
             {
                 fillItemGroup();
-                m_batches.push_back({item.geometry, item.isMasked(), item.isMirrored(), getItemCount(), 0});
+                m_batches.push_back(batch);
+                m_batches.back().firstItem = getItemCount();
             }
 
             const bool startsObject = m_objects[item.objectIndex].firstItem == index;
+            const uint32_t flags = (startsObject ? k_startsObject : 0) | (item.isTransparent() ? k_transparent : 0) | (item.isDoubleSided() ? k_doubleSided : 0);
 
-            m_itemData.push_back({item.firstVertex, (startsObject ? k_startsObject : 0) | (item.isTransparent() ? k_transparent : 0), firstLevel, item.levelCount + 1});
+            m_itemData.push_back({item.firstVertex, flags, firstLevel, item.levelCount + 1});
             m_instanceData.push_back({item.objectIndex, item.materialIndex});
+            m_batches.back().triangleGroupCount += item.groups.count;
             ++m_batches.back().itemCount;
         }
 
@@ -178,7 +334,7 @@ namespace vlx::engine
         m_instanceData.resize(count);
     }
 
-    uint64_t RenderScene::countLightBlockerTriangles(const math::AABB& viewers, float viewDistance, float errorPerMetre) const
+    uint64_t RenderScene::countLightBlockerTriangles(const math::AABB& viewers, float viewDistance, const DetailLimit& detail) const
     {
         const math::AABB area{viewers.min - math::Vec3(viewDistance), viewers.max + math::Vec3(viewDistance)};
         uint64_t indices = 0;
@@ -191,7 +347,7 @@ namespace vlx::engine
                 continue;
 
             const math::Vec3 gap = math::max(math::max(bounds.min - viewers.max, viewers.min - bounds.max), math::Vec3(0.0f));
-            const float allowedError = math::length(gap) * errorPerMetre;
+            const float allowedError = detail.getAllowedError(math::length(gap));
 
             const math::Mat4& model = m_objectData[i].model;
             const float scale = std::max({math::length(math::Vec3(model[0])), math::length(math::Vec3(model[1])), math::length(math::Vec3(model[2]))});
@@ -205,7 +361,7 @@ namespace vlx::engine
 
                 for(const SectionLevel& level : item.getLevels())
                 {
-                    if(level.error * scale > allowedError)
+                    if(level.error * item.errorScale * scale > allowedError)
                         break;
 
                     indexCount = level.indexCount;
@@ -220,6 +376,9 @@ namespace vlx::engine
 
     std::span<const math::AABB> RenderScene::findChanges()
     {
+        if(m_onlyMoved)
+            return m_changes;
+
         m_changes.clear();
 
         const size_t count = std::max(m_objects.size(), m_previousObjects.size());
@@ -260,6 +419,9 @@ namespace vlx::engine
             const DrawItem& previousItem = m_previousItems[previous.firstItem + i];
 
             if(item.isMasked() != previousItem.isMasked() || item.isTransparent() != previousItem.isTransparent())
+                return false;
+
+            if(item.levelCount != previousItem.levelCount || item.errorScale != previousItem.errorScale)
                 return false;
 
             if(std::memcmp(&m_materials[item.materialIndex], &m_previousMaterials[previousItem.materialIndex], sizeof(MaterialGpuData)) != 0)
@@ -370,6 +532,8 @@ namespace vlx::engine
         m_objects.clear();
         m_items.clear();
         m_materials.clear();
+        m_meshes.clear();
+        std::fill(m_links.begin(), m_links.end(), EntityLink{});
         std::fill(m_materialSlots.begin(), m_materialSlots.end(), k_noMaterialSlot);
 
         MaterialGpuData& fallback = m_materials.emplace_back();
@@ -379,43 +543,31 @@ namespace vlx::engine
         fallback.ormTexture = k_noTexture;
         fallback.emissiveTexture = k_noTexture;
 
-        EntityId parentId;
-        math::Mat4 parentWorld = math::identity();
+        KnownParent parent;
 
-        scene.each<components::StaticMesh>([&](Entity entity, components::StaticMesh& staticMesh)
+        scene.each<components::StaticMesh>([&](Entity entity, const components::StaticMesh& staticMesh)
         {
+            m_meshes.push_back(staticMesh.mesh);
             const Mesh* mesh = assets.get(staticMesh.mesh);
 
             if(!mesh)
                 return;
 
-            const Entity parent = entity.getParent();
-
-            if(parent.getId() != parentId)
-            {
-                parentId = parent.getId();
-                parentWorld = parent.getWorldMatrix();
-            }
-
-            const math::Mat4 local = entity.transform().matrix();
-            const math::Mat4 model = parentId.valid() ? parentWorld * local : local;
-            const math::Mat3 normalMatrix = math::Mat3(math::transpose(math::inverse(model)));
+            const math::Mat4 model = getModelMatrix(entity, parent);
             const bool isMirrored = math::isMirrored(model);
-
             const uint32_t objectIndex = static_cast<uint32_t>(m_objectData.size());
 
-            ObjectGpuData& objectData = m_objectData.emplace_back();
-            objectData.model = model;
-            objectData.normalMatrix[0] = math::Vec4(normalMatrix[0], 0.0f);
-            objectData.normalMatrix[1] = math::Vec4(normalMatrix[1], 0.0f);
-            objectData.normalMatrix[2] = math::Vec4(normalMatrix[2], 0.0f);
-
+            m_objectData.push_back(makeObjectData(model));
             m_bounds.push_back(math::transform(mesh->bounds, model));
+            getLink(entity.getId()).object = objectIndex;
 
             RenderObject& object = m_objects.emplace_back();
             object.entity = entity.getId();
             object.mesh = staticMesh.mesh;
             object.firstItem = static_cast<uint32_t>(m_items.size());
+
+            const bool usesLevels = mesh->detail != DetailLevel::Full;
+            const float errorScale = usesLevels ? 1.0f / getAllowedPixels(mesh->detail) : 1.0f;
 
             for(const MeshSection& section : mesh->sections)
             {
@@ -423,11 +575,13 @@ namespace vlx::engine
                 const bool isMasked = material && material->alphaMode == assets::AlphaMode::Mask;
                 const uint32_t materialIndex = material ? getMaterialIndex(section.material, assets, emissiveStrength) : 0;
 
+                const bool isDoubleSided = material && material->doubleSided;
                 const bool isTransparent = material && material->transparent;
+                const uint32_t levelCount = usesLevels ? static_cast<uint32_t>(section.levels.size()) : 0;
 
-                const uint64_t key = makeSortKey(isMasked, isMirrored, isTransparent, staticMesh.mesh.index, materialIndex);
+                const uint64_t key = makeSortKey(isMasked, isMirrored, isDoubleSided, isTransparent, staticMesh.mesh.index, materialIndex);
 
-                m_items.push_back({key, mesh->geometry.get(), section.levels.data(), static_cast<uint32_t>(section.levels.size()), mesh->firstVertex, section.firstIndex, section.indexCount, materialIndex, objectIndex, staticMesh.mesh.generation});
+                m_items.push_back({key, mesh->geometry.get(), section.levels.data(), levelCount, mesh->firstVertex, section.firstIndex, section.indexCount, section.groups, materialIndex, objectIndex, staticMesh.mesh.generation, errorScale});
             }
 
             object.itemCount = static_cast<uint32_t>(m_items.size()) - object.firstItem;
@@ -533,6 +687,7 @@ namespace vlx::engine
         data.metallic = material->metallic;
         data.roughness = material->roughness;
         data.occlusionStrength = material->occlusionStrength;
+        data.doubleSided = material->doubleSided ? 1 : 0;
         data.emissive = material->emissiveColor * (material->emissiveLuminance * emissiveStrength);
         data.emissiveTexture = emissive ? emissive->getIndex() : k_noTexture;
 

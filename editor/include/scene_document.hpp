@@ -50,6 +50,7 @@ namespace vlx::editor
 
         void setProject(project::Project* project);
         void setScene(engine::Scene* scene);
+        void setLocked(bool locked);
 
         void openDefaultScene();
         void openNewScene();
@@ -58,6 +59,7 @@ namespace vlx::editor
         void requestSave();
         void requestSaveAs();
         void requestQuit();
+        void requestRestart();
         void setDefaultScene();
 
         Dialog getDialog() const;
@@ -69,14 +71,15 @@ namespace vlx::editor
         void closeDialog();
 
         std::vector<File> findScenes();
-        std::vector<File> findModels();
         bool isDefaultScene(engine::assets::AssetId id) const;
         bool isDefaultScene() const;
 
         bool canSave() const;
+        bool isLocked() const;
         bool isDialogOpen() const;
         bool isModified() const;
         bool isQuitting() const;
+        bool isRestarting() const;
         bool takeSceneReplaced();
 
         std::string getTitle() const;
@@ -89,7 +92,8 @@ namespace vlx::editor
             None,
             New,
             Open,
-            Quit
+            Quit,
+            Restart
         };
 
         void request(Action action, const std::filesystem::path& path = {});
@@ -123,8 +127,10 @@ namespace vlx::editor
         Dialog m_dialog{Dialog::None};
         std::string m_message;
 
+        bool m_locked{false};
         bool m_replaced{false};
         bool m_quitting{false};
+        bool m_restarting{false};
     };
 } //namespace vlx::editor
 

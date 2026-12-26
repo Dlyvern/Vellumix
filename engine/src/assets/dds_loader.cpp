@@ -3,7 +3,6 @@
 #include "vellumix/core/log.hpp"
 
 #include <algorithm>
-#include <cstring>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -134,48 +133,34 @@ namespace
         }
         return text;
     }
-
-    bool readFile(const std::filesystem::path& path, std::vector<std::byte>& out)
-    {
-        std::ifstream file(path, std::ios::binary | std::ios::ate);
-        if(!file)
-        {
-            return false;
-        }
-
-        const std::streamsize size = file.tellg();
-        if(size < 0)
-        {
-            return false;
-        }
-
-        out.resize(static_cast<size_t>(size));
-        file.seekg(0);
-        return static_cast<bool>(file.read(reinterpret_cast<char*>(out.data()), size));
-    }
 }
 
 namespace vlx::engine::assets
 {
-    bool loadDds(const std::filesystem::path& path, TextureData& out)
+    bool loadDds(const std::filesystem::path& path, TextureData& out, uint32_t largestSide)
     {
         const std::string name = path.filename().string();
 
-        std::vector<std::byte> file;
-        if(!readFile(path, file))
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        const std::streamoff end = file ? static_cast<std::streamoff>(file.tellg()) : -1;
+
+        if(end < 0)
         {
             VLX_ERROR("DDS {}: cannot read file", name);
             return false;
         }
 
-        if(file.size() < sizeof(uint32_t) + sizeof(DdsHeader))
+        const uint64_t fileSize = static_cast<uint64_t>(end);
+        file.seekg(0);
+
+        if(fileSize < sizeof(uint32_t) + sizeof(DdsHeader))
         {
             VLX_ERROR("DDS {}: file too small", name);
             return false;
         }
 
         uint32_t magic = 0;
-        std::memcpy(&magic, file.data(), sizeof(magic));
+        file.read(reinterpret_cast<char*>(&magic), sizeof(magic));
         if(magic != k_magic)
         {
             VLX_ERROR("DDS {}: bad magic", name);
@@ -183,7 +168,7 @@ namespace vlx::engine::assets
         }
 
         DdsHeader header{};
-        std::memcpy(&header, file.data() + sizeof(magic), sizeof(header));
+        file.read(reinterpret_cast<char*>(&header), sizeof(header));
         if(header.size != sizeof(DdsHeader) || header.pixelFormat.size != sizeof(DdsPixelFormat))
         {
             VLX_ERROR("DDS {}: bad header size", name);
@@ -207,14 +192,14 @@ namespace vlx::engine::assets
 
         if(header.pixelFormat.fourCC == k_fourCCDx10)
         {
-            if(file.size() < dataOffset + sizeof(DdsHeaderDx10))
+            if(fileSize < dataOffset + sizeof(DdsHeaderDx10))
             {
                 VLX_ERROR("DDS {}: file too small for DX10 header", name);
                 return false;
             }
 
             DdsHeaderDx10 dx10{};
-            std::memcpy(&dx10, file.data() + dataOffset, sizeof(dx10));
+            file.read(reinterpret_cast<char*>(&dx10), sizeof(dx10));
             dataOffset += sizeof(DdsHeaderDx10);
 
             if(dx10.arraySize > 1)
@@ -272,18 +257,30 @@ namespace vlx::engine::assets
             height = std::max(1u, height / 2);
         }
 
-        if(dataOffset + offset > file.size())
+        if(dataOffset + offset > fileSize)
         {
-            VLX_ERROR("DDS {}: truncated, need {} bytes, have {}", name, dataOffset + offset, file.size());
+            VLX_ERROR("DDS {}: truncated, need {} bytes, have {}", name, dataOffset + offset, fileSize);
             return false;
         }
 
-        out.format = format;
-        out.width = header.width;
-        out.height = header.height;
-        out.depth = 1;
-        out.mipmaps = std::move(mipmaps);
-        out.bytes.assign(file.begin() + static_cast<std::ptrdiff_t>(dataOffset), file.begin() + static_cast<std::ptrdiff_t>(dataOffset + offset));
+        TextureData texture;
+        texture.format = format;
+        texture.width = header.width;
+        texture.height = header.height;
+        texture.mipmaps = std::move(mipmaps);
+
+        const uint64_t skipped = removeLargeLevels(texture, largestSide);
+
+        texture.bytes.resize(static_cast<size_t>(offset - skipped));
+        file.seekg(static_cast<std::streamoff>(dataOffset + skipped));
+
+        if(!file.read(reinterpret_cast<char*>(texture.bytes.data()), static_cast<std::streamsize>(texture.bytes.size())))
+        {
+            VLX_ERROR("DDS {}: cannot read file", name);
+            return false;
+        }
+
+        out = std::move(texture);
         return true;
     }
 } //namespace vlx::engine::assets

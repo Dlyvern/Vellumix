@@ -122,9 +122,27 @@ namespace vlx::engine::assets
 {
     static_assert(sizeof(MeshVertex) == 32, "MeshVertex must have no padding for ufbx_generate_indices");
 
-    bool loadFbx(const std::filesystem::path& path, ModelData& out)
+    bool loadFbx(const std::filesystem::path& path, ModelData& out, const std::function<void(float)>& onProgress)
     {
+        constexpr float k_fileShare = 0.6f;
+        constexpr uint64_t k_progressBytes = 1024 * 1024;
+
+        std::function<void(float)> reportFile = [&onProgress](float fraction)
+        {
+            if(onProgress)
+                onProgress(fraction * k_fileShare);
+        };
+
         ufbx_load_opts opts{};
+        opts.progress_interval_hint = k_progressBytes;
+        opts.progress_cb.user = &reportFile;
+        opts.progress_cb.fn = [](void* user, const ufbx_progress* progress)
+        {
+            if(progress->bytes_total > 0)
+                (*static_cast<std::function<void(float)>*>(user))(static_cast<float>(progress->bytes_read) / static_cast<float>(progress->bytes_total));
+
+            return UFBX_PROGRESS_CONTINUE;
+        };
         opts.target_axes = ufbx_axes_right_handed_y_up;
         opts.target_unit_meters = 1.0f;
         opts.handedness_conversion_axis = UFBX_MIRROR_AXIS_X;
@@ -249,6 +267,9 @@ namespace vlx::engine::assets
         for(size_t i = 0; i < scene->meshes.count; ++i)
         {
             const ufbx_mesh* mesh = scene->meshes.data[i];
+
+            if(onProgress)
+                onProgress(k_fileShare + (1.0f - k_fileShare) * static_cast<float>(i) / static_cast<float>(scene->meshes.count));
 
             std::string meshName = toString(mesh->name);
             if(meshName.empty() && mesh->instances.count > 0)

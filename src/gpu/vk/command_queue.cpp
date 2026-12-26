@@ -44,7 +44,7 @@ namespace vlx::gpu
         uint32_t current{0};
         static constexpr uint64_t k_frameMemorySize = 8 * 1024 * 1024;
 
-        static constexpr uint32_t k_maxQueries = 64;
+        static constexpr uint32_t k_maxQueries = 128;
 
         float fenceWaitMs{0.0f};
         uint64_t frameMemoryPeak{0};

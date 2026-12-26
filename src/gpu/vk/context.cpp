@@ -38,12 +38,15 @@ namespace vlx::gpu::vk
             features.core.features.depthClamp = VK_TRUE;
             features.core.features.multiDrawIndirect = VK_TRUE;
             features.core.features.drawIndirectFirstInstance = VK_TRUE;
+            features.core.features.shaderStorageImageExtendedFormats = VK_TRUE;
+            features.core.features.shaderStorageImageArrayDynamicIndexing = VK_TRUE;
 
             features.v12.drawIndirectCount = VK_TRUE;
             features.v12.bufferDeviceAddress = VK_TRUE;
             features.v12.runtimeDescriptorArray = VK_TRUE;
             features.v12.descriptorBindingPartiallyBound = VK_TRUE;
             features.v12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+            features.v12.descriptorBindingStorageImageUpdateAfterBind = VK_TRUE;
             features.v12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
             features.v12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
             features.v12.hostQueryReset = VK_TRUE;
@@ -64,12 +67,15 @@ namespace vlx::gpu::vk
             if (!supported.core.features.depthClamp) return "depthClamp";
             if (!supported.core.features.multiDrawIndirect) return "multiDrawIndirect";
             if (!supported.core.features.drawIndirectFirstInstance) return "drawIndirectFirstInstance";
+            if (!supported.core.features.shaderStorageImageExtendedFormats) return "shaderStorageImageExtendedFormats";
+            if (!supported.core.features.shaderStorageImageArrayDynamicIndexing) return "shaderStorageImageArrayDynamicIndexing";
 
             if (!supported.v12.drawIndirectCount) return "drawIndirectCount";
             if (!supported.v12.bufferDeviceAddress) return "bufferDeviceAddress";
             if (!supported.v12.runtimeDescriptorArray) return "runtimeDescriptorArray";
             if (!supported.v12.descriptorBindingPartiallyBound) return "descriptorBindingPartiallyBound";
             if (!supported.v12.descriptorBindingSampledImageUpdateAfterBind) return "descriptorBindingSampledImageUpdateAfterBind";
+            if (!supported.v12.descriptorBindingStorageImageUpdateAfterBind) return "descriptorBindingStorageImageUpdateAfterBind";
             if (!supported.v12.descriptorBindingUpdateUnusedWhilePending) return "descriptorBindingUpdateUnusedWhilePending";
             if (!supported.v12.shaderSampledImageArrayNonUniformIndexing) return "shaderSampledImageArrayNonUniformIndexing";
             if (!supported.v12.hostQueryReset) return "hostQueryReset";
@@ -223,8 +229,15 @@ namespace vlx::gpu::vk
         std::vector<VkPhysicalDevice> physicalDevices(physicalDeviceCount);
         vkEnumeratePhysicalDevices(m_instance, &physicalDeviceCount, physicalDevices.data());
 
-        std::string pickedName;
-        bool pickedDiscrete{false};
+        struct Candidate
+        {
+            VkPhysicalDevice device{VK_NULL_HANDLE};
+            uint32_t queueFamily{0};
+            bool discrete{false};
+            std::string name;
+        };
+
+        std::vector<Candidate> candidates;
 
         for (VkPhysicalDevice physicalDevice : physicalDevices)
         {
@@ -249,21 +262,32 @@ namespace vlx::gpu::vk
                 continue;
             }
 
-            const bool discrete = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
-
-            if (!m_physicalDevice || (discrete && !pickedDiscrete))
-            {
-                m_physicalDevice = physicalDevice;
-                m_queueFamily = *queueFamily;
-                pickedName = properties.deviceName;
-                pickedDiscrete = discrete;
-            }
+            candidates.push_back({physicalDevice, *queueFamily, properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, properties.deviceName});
         }
 
-        if (!m_physicalDevice)
+        if (candidates.empty())
             throw std::runtime_error("No suitable GPU found");
 
-        VLX_INFO("Using GPU \"{}\"", pickedName);
+        std::stable_partition(candidates.begin(), candidates.end(), [](const Candidate& candidate) { return candidate.discrete; });
+
+        for (const Candidate& candidate : candidates)
+            m_gpuNames.push_back(candidate.name);
+
+        auto picked = std::find_if(candidates.begin(), candidates.end(), [this](const Candidate& candidate) { return candidate.name == m_contextDesc.gpuName; });
+
+        if (picked == candidates.end())
+        {
+            picked = candidates.begin();
+
+            if (!m_contextDesc.gpuName.empty())
+                VLX_WARN("GPU \"{}\" is not available", m_contextDesc.gpuName);
+        }
+
+        m_physicalDevice = picked->device;
+        m_queueFamily = picked->queueFamily;
+        m_gpuName = picked->name;
+
+        VLX_INFO("Using GPU \"{}\"", m_gpuName);
     }
 
     void Context::createDevice()
@@ -283,6 +307,14 @@ namespace vlx::gpu::vk
 
         if(m_hasMemoryBudget)
             extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+
+        const std::vector<const char*>& optional = m_contextDesc.optionalDeviceExtensions;
+
+        m_hasOptionalExtensions = !optional.empty() && std::all_of(optional.begin(), optional.end(),
+            [this](const char* extension) { return hasDeviceExtension(m_physicalDevice, extension); });
+
+        if(m_hasOptionalExtensions)
+            extensions.insert(extensions.end(), optional.begin(), optional.end());
 
         BaselineFeatures features;
         enableBaselineFeatures(features);
@@ -481,6 +513,11 @@ namespace vlx::gpu::vk
         return m_hasMemoryBudget;
     }
 
+    bool Context::hasOptionalExtensions() const
+    {
+        return m_hasOptionalExtensions;
+    }
+
     bool Context::supportsTimestamps() const
     {
         return m_supportsTimestamps;
@@ -489,6 +526,16 @@ namespace vlx::gpu::vk
     uint32_t Context::getMaxTextureSize() const
     {
         return m_maxTextureSize;
+    }
+
+    const std::string& Context::getGpuName() const
+    {
+        return m_gpuName;
+    }
+
+    const std::vector<std::string>& Context::getGpuNames() const
+    {
+        return m_gpuNames;
     }
 
     float Context::getTimestampPeriod() const

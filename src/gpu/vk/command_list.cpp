@@ -28,7 +28,9 @@ namespace vlx::gpu
                 case VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL:
                     return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
                 case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
-                    return {VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, forRead ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : VK_ACCESS_2_NONE};
+                    return {VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, forRead ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : VK_ACCESS_2_NONE};
+                case VK_IMAGE_LAYOUT_GENERAL:
+                    return {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | (forRead ? VK_ACCESS_2_SHADER_STORAGE_READ_BIT : VK_ACCESS_2_NONE)};
                 case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
                     return {VK_PIPELINE_STAGE_2_COPY_BIT, forRead ? VK_ACCESS_2_TRANSFER_READ_BIT : VK_ACCESS_2_NONE};
                 default:
@@ -43,6 +45,7 @@ namespace vlx::gpu
                 case TextureState::ColorTarget: return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
                 case TextureState::DepthTarget: return VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
                 case TextureState::Sampled: return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                case TextureState::ComputeWrite: return VK_IMAGE_LAYOUT_GENERAL;
             }
 
             return VK_IMAGE_LAYOUT_UNDEFINED;
@@ -82,7 +85,7 @@ namespace vlx::gpu
             return;
         }
 
-        if(slot->layout == newLayout)
+        if(slot->layout == newLayout && state != TextureState::ComputeWrite)
             return;
 
         const LayoutAccess src = getLayoutAccess(slot->layout, false);
@@ -356,6 +359,11 @@ namespace vlx::gpu
         vkCmdSetFrontFace(m_impl->commandBuffer, frontFace == FrontFace::Clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE);
     }
 
+    void CommandList::setCullMode(CullMode cullMode)
+    {
+        vkCmdSetCullMode(m_impl->commandBuffer, vk::toVkCullMode(cullMode));
+    }
+
     void CommandList::bindVertexBuffer(const Buffer& buffer)
     {
         auto bufferSlot = m_impl->bufferPool->get(buffer.impl().handle);
@@ -442,6 +450,7 @@ namespace vlx::gpu
 
         vkCmdBindPipeline(m_impl->commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline);
         ++m_impl->pipelineBinds;
+        setCullMode(desc.cullMode);
 
         VkDescriptorSet set = m_impl->bindlessSet->getSet();
 
@@ -460,6 +469,11 @@ namespace vlx::gpu
 
         vkCmdBindPipeline(m_impl->commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->pipeline);
         ++m_impl->pipelineBinds;
+
+        const VkDescriptorSet set = m_impl->bindlessSet->getSet();
+
+        vkCmdBindDescriptorSets(m_impl->commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+            pipeline->layout, 0, 1, &set, 0, nullptr);
     }
 
     void CommandList::dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ)
@@ -474,6 +488,30 @@ namespace vlx::gpu
         }
 
         vkCmdDispatch(m_impl->commandBuffer, groupCountX, groupCountY, groupCountZ);
+    }
+
+    void CommandList::dispatchIndirect(const Buffer& commands, uint64_t offset)
+    {
+        static_assert(sizeof(DispatchCommand) == sizeof(VkDispatchIndirectCommand), "DispatchCommand must match VkDispatchIndirectCommand");
+
+        if(m_impl->boundPipeline != Impl::BoundPipeline::Compute)
+            return;
+
+        if(m_impl->rendering)
+        {
+            VLX_ERROR("dispatchIndirect is not allowed between beginRendering and endRendering");
+            return;
+        }
+
+        const vk::BufferSlot* slot = m_impl->bufferPool->get(commands.impl().handle);
+
+        if(!slot || offset % sizeof(uint32_t) != 0 || slot->size < sizeof(DispatchCommand) || offset > slot->size - sizeof(DispatchCommand))
+        {
+            VLX_ERROR("An indirect dispatch at offset {} does not fit into the buffer", offset);
+            return;
+        }
+
+        vkCmdDispatchIndirect(m_impl->commandBuffer, slot->buffer, offset);
     }
 
     void CommandList::pushConstants(const void* data, uint32_t size)
@@ -555,10 +593,11 @@ namespace vlx::gpu
         {
             const std::optional<ClearColor>& clear = colors[i].clear;
             vk::TextureSlot* texture = textures[i];
+            const LayoutAccess lastUse = getLayoutAccess(texture->layout, false);
 
             VkImageMemoryBarrier2& barrier = barriers.emplace_back(VkImageMemoryBarrier2{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2});
-            barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT;
-            barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT | lastUse.stage;
+            barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | lastUse.access;
             barrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
             barrier.dstAccessMask = clear
                                         ? VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
@@ -573,9 +612,11 @@ namespace vlx::gpu
 
         if(depthTexture)
         {
+            const LayoutAccess lastUse = getLayoutAccess(depthTexture->layout, false);
+
             VkImageMemoryBarrier2& barrier = barriers.emplace_back(VkImageMemoryBarrier2{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2});
-            barrier.srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-            barrier.srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            barrier.srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | lastUse.stage;
+            barrier.srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | lastUse.access;
             barrier.dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
             barrier.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
             barrier.oldLayout = depth.keep ? depthTexture->layout : VK_IMAGE_LAYOUT_UNDEFINED;

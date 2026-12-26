@@ -1,6 +1,7 @@
 #ifndef VLX_EDITOR_INSPECTOR_VIEW_HPP
 #define VLX_EDITOR_INSPECTOR_VIEW_HPP
 
+#include "collider_fit.hpp"
 #include "history/history.hpp"
 #include "property_list.hpp"
 #include "scene_selection.hpp"
@@ -8,11 +9,13 @@
 #include "engine/asset_store.hpp"
 #include "engine/components/transform.hpp"
 #include "engine/scene.hpp"
+#include "engine/script/script_registry.hpp"
 
 #include "vellumix/math/math.hpp"
 #include "vellumix/ui/icon_function.hpp"
 #include "vellumix/ui/widget.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -34,7 +37,9 @@ namespace vlx::editor
     class InspectorView : public ui::Widget
     {
     public:
-        InspectorView(SceneSelection& selection, engine::AssetStore& assets, history::History& history);
+        InspectorView(SceneSelection& selection, engine::AssetStore& assets, const engine::script::ScriptRegistry& registry, history::History& history);
+
+        void setScriptsLocked(bool locked);
 
         void update();
 
@@ -45,13 +50,24 @@ namespace vlx::editor
         void addHeader();
         void addTransform();
         void addStaticMesh();
+        void addCamera();
         void addDirectionalLight();
         void addPointLight();
         void addSpotLight();
         void addSky();
         void addLightProbes();
+        void addRigidBody();
+        void addBoxCollider();
+        void addSphereCollider();
+        void addCapsuleCollider();
+        void addScripts();
         void addComponentButton();
         void fillComponentMenu(ui::Menu& menu);
+        void fillScriptMenu(ui::Menu& menu);
+
+        const std::vector<std::string>& getScripts(engine::Entity entity) const;
+        void addScript(const std::string& name);
+        void removeScript(size_t index);
 
         ui::Section& addSection(const std::string& title, ui::IconFunction icon);
         PropertyList& addProperties(ui::Section& section, float nameWidth);
@@ -65,6 +81,12 @@ namespace vlx::editor
         template<typename Component, typename T>
         Property<T> bind(T Component::* member);
 
+        template<typename Collider>
+        void addSurface(PropertyList& list);
+
+        ColliderFit fitCollider() const;
+        static bool hasCollider(engine::Entity entity);
+
         engine::components::Transform getTransform(engine::Entity entity) const;
         void setTransform(engine::Entity entity, const engine::components::Transform& transform);
         void syncRotation(engine::Entity entity);
@@ -72,10 +94,14 @@ namespace vlx::editor
 
         SceneSelection& m_selection;
         engine::AssetStore& m_assets;
+        const engine::script::ScriptRegistry& m_registry;
         history::History& m_history;
 
         engine::Entity m_entity;
         uint32_t m_components{0};
+        std::vector<std::string> m_scripts;
+        bool m_scriptsLocked{false};
+        bool m_outdated{false};
 
         engine::Entity m_rotationEntity;
         math::Quat m_rotationSource{1.0f, 0.0f, 0.0f, 0.0f};

@@ -1,11 +1,15 @@
 #include "inspector_view.hpp"
 
+#include "collider_fit.hpp"
 #include "icons.hpp"
 #include "mesh_picker.hpp"
 
+#include "engine/components/camera.hpp"
 #include "engine/components/light.hpp"
 #include "engine/components/light_probes.hpp"
 #include "engine/components/name.hpp"
+#include "engine/components/physics.hpp"
+#include "engine/components/scripts.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
 
@@ -27,6 +31,7 @@ namespace vlx::editor
     namespace
     {
         constexpr float k_nameWidth = 64.0f;
+        constexpr float k_physicsNameWidth = 84.0f;
         constexpr float k_gap = 8.0f;
 
         template<typename... Components>
@@ -47,7 +52,7 @@ namespace vlx::editor
         }
     } //namespace
 
-    InspectorView::InspectorView(SceneSelection& selection, engine::AssetStore& assets, history::History& history) : m_selection(selection), m_assets(assets), m_history(history)
+    InspectorView::InspectorView(SceneSelection& selection, engine::AssetStore& assets, const engine::script::ScriptRegistry& registry, history::History& history) : m_selection(selection), m_assets(assets), m_registry(registry), m_history(history)
     {
         setLayout({ui::Direction::Column, 0.0f, math::Vec2(k_gap)});
 
@@ -60,12 +65,19 @@ namespace vlx::editor
         m_area->getContent().setLayout({ui::Direction::Column});
     }
 
+    void InspectorView::setScriptsLocked(bool locked)
+    {
+        m_outdated |= locked != m_scriptsLocked;
+        m_scriptsLocked = locked;
+    }
+
     void InspectorView::update()
     {
         const engine::Entity entity = m_selection.getEntity();
-        const uint32_t found = findComponents<components::Name, components::StaticMesh, components::DirectionalLight, components::PointLight, components::SpotLight, components::Sky, components::LightProbes>(entity);
+        const uint32_t found = findComponents<components::Name, components::StaticMesh, components::DirectionalLight, components::PointLight, components::SpotLight, components::Sky, components::LightProbes,
+            components::RigidBody, components::BoxCollider, components::SphereCollider, components::CapsuleCollider, components::Camera>(entity);
 
-        if(entity != m_entity || found != m_components)
+        if(entity != m_entity || found != m_components || getScripts(entity) != m_scripts || m_outdated)
             showEntity(entity, found);
 
         if(m_name && !m_name->isFocused())
@@ -79,7 +91,7 @@ namespace vlx::editor
 
     void InspectorView::showEntity(engine::Entity entity, uint32_t found)
     {
-        if(entity != m_entity)
+        if(entity.getId() != m_entity.getId())
             m_area->setScroll(0.0f);
         else if(containsFocus())
             requestFocus();
@@ -89,6 +101,8 @@ namespace vlx::editor
 
         m_entity = entity;
         m_components = found;
+        m_scripts = getScripts(entity);
+        m_outdated = false;
         m_content = nullptr;
         m_name = nullptr;
         m_lists.clear();
@@ -108,6 +122,9 @@ namespace vlx::editor
         if(entity.get<components::StaticMesh>())
             addStaticMesh();
 
+        if(entity.get<components::Camera>())
+            addCamera();
+
         if(entity.get<components::DirectionalLight>())
             addDirectionalLight();
 
@@ -122,6 +139,21 @@ namespace vlx::editor
 
         if(entity.get<components::LightProbes>())
             addLightProbes();
+
+        if(entity.get<components::RigidBody>())
+            addRigidBody();
+
+        if(entity.get<components::BoxCollider>())
+            addBoxCollider();
+
+        if(entity.get<components::SphereCollider>())
+            addSphereCollider();
+
+        if(entity.get<components::CapsuleCollider>())
+            addCapsuleCollider();
+
+        if(!m_scripts.empty())
+            addScripts();
 
         addComponentButton();
     }
@@ -231,6 +263,45 @@ namespace vlx::editor
         };
     }
 
+    void InspectorView::addCamera()
+    {
+        constexpr float k_wideNameWidth = 92.0f;
+
+        using Camera = components::Camera;
+        const Property<float> nearPlane = bind(&Camera::nearPlane);
+        const Property<float> farPlane = bind(&Camera::farPlane);
+        PropertyList& list = addProperties(addRemovableSection<Camera>("Camera", icons::drawCamera), k_wideNameWidth);
+
+        list.addNumber("Field of view", {.min = 1.0f, .max = 179.0f, .speed = 0.2f, .decimals = 1, .suffix = "\xC2\xB0"}, bind(&Camera::fieldOfView))
+            .describe("How much the camera sees from top to bottom. 60 is common for games, less zooms in.");
+        list.addNumber("Near", {.min = 0.001f, .max = 1000.0f, .speed = 0.001f, .decimals = 3, .suffix = " m", .growing = true}, nearPlane, [nearPlane, farPlane](float value) { nearPlane() = std::min(value, farPlane()); })
+            .describe("Things closer than this are cut off");
+        list.addNumber("Far", {.min = 0.01f, .max = 100000.0f, .speed = 0.1f, .decimals = 1, .suffix = " m", .growing = true}, farPlane, [nearPlane, farPlane](float value) { farPlane() = std::max(value, nearPlane()); })
+            .describe("Things farther away than this are cut off");
+
+        PropertyRow& row = list.addRow("Used");
+        auto& button = row.getContent().add<ui::Button>("");
+        button.setStretch(1.0f);
+        button.onClicked = [this]
+        {
+            if(engine::Entity entity = m_selection.getEntity(); entity.isValid())
+                entity.getScene()->setActiveCamera(entity);
+        };
+
+        row.describe("The game is seen through one camera at a time, the active one.\nScripts can switch it with scene().setActiveCamera(entity).");
+        row.onUpdate = [entity = m_entity, &button]
+        {
+            const bool isActive = entity.isValid() && entity.getScene()->getActiveCamera() == entity;
+            const std::string text = isActive ? "Active Camera" : "Use This Camera";
+
+            if(text == button.getText())
+                return;
+
+            button.setText(text);
+            button.setEnabled(!isActive);
+        };
+    }
+
     void InspectorView::addDirectionalLight()
     {
         using Light = components::DirectionalLight;
@@ -321,6 +392,130 @@ namespace vlx::editor
             .describe("How fast the light follows a change. At 4 it takes about a second.");
     }
 
+    void InspectorView::addRigidBody()
+    {
+        using Body = components::RigidBody;
+        const Property<bool> kinematic = bind(&Body::kinematic);
+        const auto isDynamic = [kinematic] { return !kinematic(); };
+        const NumberStyle damping{.min = 0.0f, .max = 100.0f, .speed = 0.005f};
+        PropertyList& list = addProperties(addRemovableSection<Body>("Rigid Body", icons::drawRigidBody), k_physicsNameWidth);
+
+        list.addText([] { return "Needs a collider, here or in a child"; })
+            .showIf([entity = m_entity] { return !hasCollider(entity); });
+        list.addNumber("Mass", {.min = 0.001f, .max = 1000000.0f, .speed = 0.05f, .suffix = " kg", .growing = true}, bind(&Body::mass))
+            .enableIf(isDynamic);
+        list.addNumber("Gravity", {.min = -100.0f, .max = 100.0f, .speed = 0.01f, .suffix = " x"}, bind(&Body::gravityScale))
+            .describe("How strongly gravity pulls this body. 1 = normal, 0 = floats, below 0 = falls up")
+            .enableIf(isDynamic);
+        list.addNumber("Damping", damping, bind(&Body::linearDamping))
+            .describe("How fast the body loses speed by itself, like in air or water. 0 = never")
+            .enableIf(isDynamic);
+        list.addNumber("Spin damping", damping, bind(&Body::angularDamping))
+            .describe("How fast the body stops turning by itself. 0 = never")
+            .enableIf(isDynamic);
+        list.addCheckbox("Kinematic", kinematic)
+            .describe("Only scripts move it, not physics. It pushes and carries other bodies.\nMove it in onFixedUpdate, otherwise bodies on it slide.");
+        list.addCheckbox("Fast", bind(&Body::continuousCollision))
+            .describe("For small fast things like bullets: checks the whole way, so they do not fly through thin walls. Costs more.")
+            .enableIf(isDynamic);
+    }
+
+    void InspectorView::addBoxCollider()
+    {
+        using Box = components::BoxCollider;
+        const Property<math::Vec3> center = bind(&Box::center);
+        const Property<math::Vec3> size = bind(&Box::size);
+        PropertyList& list = addProperties(addRemovableSection<Box>("Box Collider", icons::drawCollider), k_physicsNameWidth);
+
+        list.addVector("Center", {.speed = 0.01f}, center, [center](math::Vec3 value) { center() = value; }, [this, center] { center() = fitCollider().getBox().center; });
+        list.addVector("Size", {.min = 0.001f, .speed = 0.01f}, size, [size](math::Vec3 value) { size() = value; }, [this, size] { size() = fitCollider().getBox().size; })
+            .describe("Before the scale of the entity. The arrow fits it to the mesh.");
+        addSurface<Box>(list);
+    }
+
+    void InspectorView::addSphereCollider()
+    {
+        using Sphere = components::SphereCollider;
+        const Property<math::Vec3> center = bind(&Sphere::center);
+        PropertyList& list = addProperties(addRemovableSection<Sphere>("Sphere Collider", icons::drawCollider), k_physicsNameWidth);
+
+        list.addVector("Center", {.speed = 0.01f}, center, [center](math::Vec3 value) { center() = value; }, [this, center] { center() = fitCollider().getSphere().center; });
+        list.addNumber("Radius", {.min = 0.001f, .max = 100000.0f, .speed = 0.01f, .decimals = 3, .suffix = " m"}, bind(&Sphere::radius))
+            .describe("Before the scale of the entity. It always stays round: the largest scale counts.");
+        addSurface<Sphere>(list);
+    }
+
+    void InspectorView::addCapsuleCollider()
+    {
+        using Capsule = components::CapsuleCollider;
+        const Property<math::Vec3> center = bind(&Capsule::center);
+        const NumberStyle length{.min = 0.001f, .max = 100000.0f, .speed = 0.01f, .decimals = 3, .suffix = " m"};
+        PropertyList& list = addProperties(addRemovableSection<Capsule>("Capsule Collider", icons::drawCollider), k_physicsNameWidth);
+
+        list.addVector("Center", {.speed = 0.01f}, center, [center](math::Vec3 value) { center() = value; }, [this, center] { center() = fitCollider().getCapsule().center; });
+        list.addNumber("Radius", length, bind(&Capsule::radius));
+        list.addNumber("Height", length, bind(&Capsule::height))
+            .describe("From end to end, along the Y axis. Never less than two times the radius.");
+        addSurface<Capsule>(list);
+    }
+
+    template<typename Collider>
+    void InspectorView::addSurface(PropertyList& list)
+    {
+        list.addNumber("Friction", {.min = 0.0f, .max = 10.0f, .speed = 0.005f}, bind(&Collider::friction))
+            .describe("0 = ice, 0.5 = wood, 1 = rubber. Both surfaces that touch count.");
+        list.addNumber("Bounciness", {.min = 0.0f, .max = 1.0f, .speed = 0.005f}, bind(&Collider::bounciness))
+            .describe("How much speed is left after a bounce. 0 = none, 1 = all. The bouncier surface counts.");
+    }
+
+    ColliderFit InspectorView::fitCollider() const
+    {
+        return ColliderFit(m_selection.getEntity(), m_assets);
+    }
+
+    bool InspectorView::hasCollider(engine::Entity entity)
+    {
+        if(entity.get<components::BoxCollider>() || entity.get<components::SphereCollider>() || entity.get<components::CapsuleCollider>())
+            return true;
+
+        bool found = false;
+        entity.eachChild([&found](engine::Entity child) { found = found || (!child.get<components::RigidBody>() && hasCollider(child)); });
+        return found;
+    }
+
+    void InspectorView::addScripts()
+    {
+        constexpr float k_buttonSize = 22.0f;
+
+        ui::Widget& content = addSection("Scripts", icons::drawScript).getContent();
+
+        for(size_t index = 0; index < m_scripts.size(); ++index)
+        {
+            const std::string& name = m_scripts[index];
+            auto& row = content.add<ui::Widget>();
+            row.setLayout({ui::Direction::Row, k_gap, {}, ui::Align::Center});
+
+            auto& label = row.add<ui::Label>(name);
+            label.setElide(ui::Elide::End);
+            label.setStretch(1.0f);
+            label.setTooltip(name);
+
+            if(!m_registry.has(name))
+            {
+                label.setText(name + " (missing)");
+                label.setStyle(ui::TextStyle::Warning);
+                label.setTooltip("No script with the name " + name + " is registered, so it does not run.\nThe name stays in the scene until you remove it.");
+            }
+
+            auto& button = row.add<ui::Button>("");
+            button.setIcon(icons::drawCross);
+            button.setSize(math::Vec2(k_buttonSize));
+            button.setTooltip("Remove " + name);
+            button.setEnabled(!m_scriptsLocked);
+            button.onClicked = [this, index] { removeScript(index); };
+        }
+    }
+
     void InspectorView::addComponentButton()
     {
         auto& button = m_content->add<ui::Button>("Add Component");
@@ -349,14 +544,76 @@ namespace vlx::editor
 
         addMenuItem<components::Name>(menu, "Name", entity.get<components::Name>() ? added : "", {"Entity"});
         addMenuItem<components::StaticMesh>(menu, "Static Mesh", entity.get<components::StaticMesh>() ? added : "");
+        addMenuItem<components::Camera>(menu, "Camera", entity.get<components::Camera>() ? added : "")
+            .setTooltip("The game is seen through this entity while the scene plays.\nIt looks along its blue axis, away from the arrow. The first camera of a scene is the active one.");
+        fillScriptMenu(menu.addMenu("Scripts"));
         menu.addSeparator();
         addMenuItem<components::DirectionalLight>(menu, "Directional Light", sceneHas<components::DirectionalLight>(entity) ? inScene : light);
         addMenuItem<components::PointLight>(menu, "Point Light", light);
         addMenuItem<components::SpotLight>(menu, "Spot Light", light);
         menu.addSeparator();
-        addMenuItem<components::Sky>(menu, "Sky", sceneHas<components::Sky>(entity) ? inScene : "");
+        addMenuItem<components::RigidBody>(menu, "Rigid Body", entity.get<components::RigidBody>() ? added : "")
+            .setTooltip("Lets physics move this entity while the scene plays. Needs a collider too.\nAn entity with only a collider is solid and never moves.");
+        addMenuItem<components::BoxCollider>(menu, "Box Collider", entity.get<components::BoxCollider>() ? added : "", fitCollider().getBox());
+        addMenuItem<components::SphereCollider>(menu, "Sphere Collider", entity.get<components::SphereCollider>() ? added : "", fitCollider().getSphere());
+        addMenuItem<components::CapsuleCollider>(menu, "Capsule Collider", entity.get<components::CapsuleCollider>() ? added : "", fitCollider().getCapsule());
+        menu.addSeparator();
+        addMenuItem<components::Sky>(menu, "Sky",sceneHas<components::Sky>(entity) ? inScene : "");
         addMenuItem<components::LightProbes>(menu, "Light Probes", sceneHas<components::LightProbes>(entity) ? inScene : "")
             .setTooltip("Points around the camera that measure the light at each place: sky through windows and doors,\nand sun, lamps and glow bouncing off walls. One is enough for the whole scene, it does not matter where.");
+    }
+
+    void InspectorView::fillScriptMenu(ui::Menu& menu)
+    {
+        const std::vector<std::string> names = m_registry.getNames();
+
+        if(m_scriptsLocked || names.empty())
+        {
+            menu.addItem(m_scriptsLocked ? "Stop playing first" : "No scripts are registered").setEnabled(false);
+            return;
+        }
+
+        for(const std::string& name : names)
+        {
+            const bool isAdded = std::ranges::find(m_scripts, name) != m_scripts.end();
+            ui::MenuItem& item = menu.addItem(name, isAdded ? "already added" : "");
+            item.setEnabled(!isAdded);
+            item.onClicked = [this, name] { addScript(name); };
+        }
+    }
+
+    const std::vector<std::string>& InspectorView::getScripts(engine::Entity entity) const
+    {
+        static const std::vector<std::string> s_none;
+        const auto* scripts = entity.get<components::Scripts>();
+        return scripts ? scripts->names : s_none;
+    }
+
+    void InspectorView::addScript(const std::string& name)
+    {
+        engine::Entity entity = m_selection.getEntity();
+
+        if(!entity.isValid())
+            return;
+
+        if(auto* scripts = entity.get<components::Scripts>())
+            scripts->names.push_back(name);
+        else
+            entity.add<components::Scripts>({{name}});
+    }
+
+    void InspectorView::removeScript(size_t index)
+    {
+        engine::Entity entity = m_selection.getEntity();
+        auto* scripts = entity.get<components::Scripts>();
+
+        if(!scripts || scripts->names != m_scripts)
+            return;
+
+        scripts->names.erase(scripts->names.begin() + static_cast<std::ptrdiff_t>(index));
+
+        if(scripts->names.empty())
+            entity.remove<components::Scripts>();
     }
 
     ui::Section& InspectorView::addSection(const std::string& title, ui::IconFunction icon)

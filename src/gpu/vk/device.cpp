@@ -4,6 +4,7 @@
 #include "device_impl.hpp"
 #include "vk/bindless_set.hpp"
 #include "vk/buffer_pool.hpp"
+#include "vk/dlss.hpp"
 #include "vk/pipeline_pool.hpp"
 #include "vk/vk_errors.hpp"
 #include "vellumix/core/log.hpp"
@@ -69,10 +70,24 @@ namespace vlx::gpu
         return stats;
     }
 
+    const std::string& Device::getGpuName() const
+    {
+        return m_impl->context->getGpuName();
+    }
+
+    const std::vector<std::string>& Device::getGpuNames() const
+    {
+        return m_impl->context->getGpuNames();
+    }
+
     std::unique_ptr<Device> Device::create(const DeviceDesc& desc)
     {
         vk::ContextDesc contextDesc;
         contextDesc.useValidation = desc.useValidation;
+        contextDesc.gpuName = desc.gpuName;
+
+        if(desc.useDlss)
+            contextDesc.optionalDeviceExtensions = vk::getDlssExtensions();
 
         auto context = vk::Context::create(contextDesc);
         

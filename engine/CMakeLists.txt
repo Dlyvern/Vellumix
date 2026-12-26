@@ -6,6 +6,7 @@ add_library(vellumix_engine STATIC
     src/entity.cpp
     src/geometry_buffer.cpp
     src/model_loader.cpp
+    src/model_textures.cpp
     src/motion_vectors.cpp
     src/scene.cpp
     src/scene_file.cpp
@@ -16,20 +17,25 @@ add_library(vellumix_engine STATIC
     src/gpu_draw_list.cpp
     src/light_clusters.cpp
     src/object_motion.cpp
+    src/physics_runner.cpp
     src/primitives.cpp
     src/probe_cache.cpp
     src/probe_grid.cpp
     src/probe_grids.cpp
     src/probe_readback.cpp
     src/probe_renderer.cpp
+    src/reflections.cpp
     src/render_scene.cpp
     src/scene_renderer.cpp
     src/scene_table.cpp
+    src/shadow_receivers.cpp
     src/shadow_renderer.cpp
+    src/simulation.cpp
     src/sky_renderer.cpp
     src/temporal_anti_aliasing.cpp
     src/tonemapper.cpp
     src/upload.cpp
+    src/upscaler.cpp
     src/assets/asset_database.cpp
     src/assets/asset_id.cpp
     src/assets/asset_meta.cpp
@@ -44,6 +50,8 @@ add_library(vellumix_engine STATIC
     src/assets/texture_data.cpp
     src/assets/dds_loader.cpp
     src/assets/stb_image.cpp
+    src/input/game_input.cpp
+    src/input/input_map.cpp
     src/script/script_registry.cpp
     src/script/script_runner.cpp
 )
@@ -55,20 +63,34 @@ target_include_directories(vellumix_engine
 )
 
 target_link_libraries(vellumix_engine
-    PUBLIC vellumix::core vellumix::math vellumix::gpu vellumix::graph
+    PUBLIC vellumix::core vellumix::math vellumix::platform vellumix::gpu vellumix::graph vellumix::physics
     PRIVATE ufbx stb_image nlohmann_json::nlohmann_json meshoptimizer basisu_encoder
 )
 
 vlx_compile_shaders(vellumix_engine
     shaders/static_mesh.vert
     shaders/static_mesh.frag
+    shaders/static_mesh_surface.frag
     shaders/cull.comp
     shaders/draw_commands.comp
+    shaders/visible_items.comp
+    shaders/cull_triangles.comp
+    shaders/triangle_commands.comp
+    shaders/shadow_receivers.comp
+    shaders/shadow_receiver_levels.comp
     shaders/fullscreen.vert
     shaders/tonemap.frag
     shaders/fxaa.frag
     shaders/taa.frag
     shaders/taa_sharpen.frag
+    shaders/fsr3_prepare_inputs.comp
+    shaders/fsr3_farthest_depth.comp
+    shaders/fsr3_shading_change_pyramid.comp
+    shaders/fsr3_shading_change.comp
+    shaders/fsr3_prepare_reactivity.comp
+    shaders/fsr3_luma_instability.comp
+    shaders/fsr3_accumulate.comp
+    shaders/fsr3_sharpen.comp
     shaders/motion_vectors.frag
     shaders/motion_view.frag
     shaders/object_motion.vert
@@ -77,6 +99,13 @@ vlx_compile_shaders(vellumix_engine
     shaders/ambient_occlusion_depth.frag
     shaders/ambient_occlusion.frag
     shaders/ambient_occlusion_blur.frag
+    shaders/reflection_depth.frag
+    shaders/reflection_trace.frag
+    shaders/reflection_resolve.frag
+    shaders/reflection_blend.frag
+    shaders/reflection_blur.frag
+    shaders/reflection_apply.frag
+    shaders/reflection_view.frag
     shaders/bloom_downsample.frag
     shaders/bloom_upsample.frag
     shaders/shadow_masked.frag
@@ -101,4 +130,5 @@ vlx_compile_shaders(vellumix_engine
     shaders/sky_clouds.frag
     shaders/sky_cloud_shadow.frag
     shaders/sky_composite.frag
+    INCLUDES ${PROJECT_SOURCE_DIR}/vendor/fidelityfx/gpu
 )

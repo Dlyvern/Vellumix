@@ -259,20 +259,28 @@ namespace vlx::engine
         return m_wantedSettings;
     }
 
+    void ProbeRenderer::setModelDetail(DetailLevel detail)
+    {
+        m_wantedModelDetail = detail;
+    }
+
     void ProbeRenderer::setLightProbes(const std::optional<components::LightProbes>& lightProbes)
     {
         const bool active = m_wantedSettings.enabled && lightProbes.has_value();
         const components::LightProbes wanted = lightProbes ? sanitize(*lightProbes) : m_lightProbes;
 
-        if(active == m_active && wanted == m_lightProbes && m_wantedSettings == m_settings)
+        const bool newModelDetail = m_wantedModelDetail != m_modelDetail;
+
+        if(active == m_active && wanted == m_lightProbes && m_wantedSettings == m_settings && !newModelDetail)
             return;
 
-        const bool newPictures = active != m_active || wanted.spacing != m_lightProbes.spacing || wanted.detail != m_lightProbes.detail;
+        const bool newPictures = active != m_active || wanted.spacing != m_lightProbes.spacing || wanted.detail != m_lightProbes.detail || newModelDetail;
         const bool newArea = m_wantedSettings.areaWidth != m_settings.areaWidth || m_wantedSettings.areaHeight != m_settings.areaHeight || m_wantedSettings.coarseGrid != m_settings.coarseGrid;
 
         m_active = active;
         m_lightProbes = wanted;
         m_settings = m_wantedSettings;
+        m_modelDetail = m_wantedModelDetail;
         m_cache.setLimit(m_settings.cacheMegabytes * k_megabyte);
 
         if(newPictures)
@@ -552,10 +560,12 @@ namespace vlx::engine
         m_restores.resize(finished);
     }
 
-    float ProbeRenderer::getErrorPerMetre() const
+    DetailLimit ProbeRenderer::getDetailLimit(const math::Vec3& viewer) const
     {
         constexpr float k_allowedPixels = 0.5f;
-        return k_allowedPixels * 2.0f / static_cast<float>(m_lightProbes.detail);
+
+        const DetailLimit limit{.viewer = viewer, .errorPerMetre = k_allowedPixels * 2.0f / static_cast<float>(m_lightProbes.detail)};
+        return limit.at(m_modelDetail);
     }
 
     void ProbeRenderer::limitLooks(const RenderScene& scene)
@@ -569,7 +579,7 @@ namespace vlx::engine
             viewers = math::merge(viewers, {position, position});
         }
 
-        const uint64_t triangles = std::max<uint64_t>(scene.countLightBlockerTriangles(viewers, k_viewDistance, getErrorPerMetre()), 1);
+        const uint64_t triangles = std::max<uint64_t>(scene.countLightBlockerTriangles(viewers, k_viewDistance, getDetailLimit(first)), 1);
         const uint64_t affordable = (k_maxLookTriangles + triangles - 1) / triangles;
 
         if(affordable < m_looks.size())
@@ -630,7 +640,7 @@ namespace vlx::engine
             for(const Face& face : k_faces)
             {
                 const math::Mat4& matrix = m_lookMatrices.emplace_back(projection * math::lookAt(position, position + face.forward, face.up));
-                drawList.addView(math::makeFrustum(matrix), {.viewer = position, .errorPerMetre = getErrorPerMetre()}, DrawFilter::LightBlockers, counter);
+                drawList.addView(math::makeFrustum(matrix), getDetailLimit(position), DrawFilter::LightBlockers, counter);
             }
         }
 

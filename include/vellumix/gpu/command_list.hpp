@@ -51,6 +51,13 @@ namespace vlx::gpu
         uint32_t firstInstance{0};
     };
 
+    struct DispatchCommand
+    {
+        uint32_t groupCountX{0};
+        uint32_t groupCountY{0};
+        uint32_t groupCountZ{0};
+    };
+
     struct FrameMemory
     {
         void* data{nullptr};
@@ -80,6 +87,7 @@ namespace vlx::gpu
         void setScissor(const Rect2D& rect);
         void setViewport(const Rect2D& rect);
         void setFrontFace(FrontFace frontFace);
+        void setCullMode(CullMode cullMode);
 
         void bindPipeline(const GraphicsPipelineDesc& desc);
         void draw(uint32_t vertexCount);
@@ -92,6 +100,7 @@ namespace vlx::gpu
 
         void bindPipeline(const ComputePipelineDesc& desc);
         void dispatch(uint32_t groupCountX, uint32_t groupCountY = 1, uint32_t groupCountZ = 1);
+        void dispatchIndirect(const Buffer& commands, uint64_t offset);
 
         FrameMemory allocateFrameMemory(uint64_t size, uint64_t alignment = 16);
         uint64_t getFreeFrameMemory() const;

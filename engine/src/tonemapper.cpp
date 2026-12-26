@@ -54,6 +54,16 @@ namespace vlx::engine
         graph.addPass(std::move(pass));
     }
 
+    void Tonemapper::setInput(graph::TargetHandle input)
+    {
+        m_input = input;
+    }
+
+    graph::TargetHandle Tonemapper::getInput() const
+    {
+        return m_input;
+    }
+
     void Tonemapper::setCurve(TonemapCurve curve)
     {
         m_curve = curve;

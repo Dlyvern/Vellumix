@@ -1,6 +1,7 @@
 #ifndef VLX_ENGINE_PROBE_RENDERER_HPP
 #define VLX_ENGINE_PROBE_RENDERER_HPP
 
+#include "detail_limit.hpp"
 #include "draw_list.hpp"
 #include "gpu_draw_list.hpp"
 #include "probe_cache.hpp"
@@ -54,6 +55,8 @@ namespace vlx::engine
 
         void setSettings(const ProbeSettings& settings);
         const ProbeSettings& getSettings() const;
+
+        void setModelDetail(DetailLevel detail);
 
         void setLightProbes(const std::optional<components::LightProbes>& lightProbes);
         bool isActive() const;
@@ -114,7 +117,7 @@ namespace vlx::engine
 
         TileGpuData makeTile(uint32_t probe) const;
         void restore(gpu::CommandList& commands, TileGpuData* tiles);
-        float getErrorPerMetre() const;
+        DetailLimit getDetailLimit(const math::Vec3& viewer) const;
         void limitLooks(const RenderScene& scene);
         void look(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, uint64_t counter);
         bool lookFrom(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, uint64_t counter, size_t firstLook, size_t count);
@@ -151,6 +154,8 @@ namespace vlx::engine
 
         ProbeSettings m_wantedSettings;
         ProbeSettings m_settings;
+        DetailLevel m_wantedModelDetail{DetailLevel::Normal};
+        DetailLevel m_modelDetail{DetailLevel::Normal};
         components::LightProbes m_lightProbes;
         bool m_active{false};
 

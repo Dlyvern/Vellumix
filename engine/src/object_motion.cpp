@@ -30,7 +30,6 @@ namespace vlx::engine
 
         gpu::GraphicsPipelineDesc& masked = objectMotion->m_pipelines.masked;
         masked = opaque;
-        masked.cullMode = gpu::CullMode::None;
         masked.constants = {{k_alphaMaskConstant, 1}};
 
         return objectMotion;

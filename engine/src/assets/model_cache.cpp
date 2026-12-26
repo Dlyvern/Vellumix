@@ -14,7 +14,7 @@ namespace vlx::engine::assets
     namespace
     {
         constexpr uint32_t k_magic = 0x4D584C56;
-        constexpr uint32_t k_formatVersion = 1;
+        constexpr uint32_t k_formatVersion = 3;
         constexpr std::string_view k_folder = "models";
         constexpr std::string_view k_extension = ".vlxmodel";
     } //namespace
@@ -24,17 +24,17 @@ namespace vlx::engine::assets
 
     }
 
-    std::optional<ModelCacheKey> ModelCache::makeKey(AssetId id, const std::filesystem::path& source, const AssetMeta& meta)
+    std::optional<ModelCacheKey> ModelCache::makeKey(AssetId id, const std::filesystem::path& source)
     {
         const std::optional<FileStamp> stamp = readFileStamp(source);
 
         if(!id.isValid() || !stamp)
             return std::nullopt;
 
-        return ModelCacheKey{id, *stamp, getImportSettings(meta)};
+        return ModelCacheKey{id, *stamp};
     }
 
-    bool ModelCache::load(const ModelCacheKey& key, const std::filesystem::path& source, ModelData& out) const
+    bool ModelCache::load(const ModelCacheKey& key, const std::filesystem::path& source, ModelData& out, const std::function<void(float)>& onProgress) const
     {
         const auto start = std::chrono::steady_clock::now();
         const std::filesystem::path file = getFile(key.id);
@@ -57,7 +57,12 @@ namespace vlx::engine::assets
         const size_t meshCount = reader.readCount(1);
 
         for(size_t i = 0; i < meshCount && reader.isGood(); ++i)
+        {
             model.meshes.push_back(readMesh(reader));
+
+            if(onProgress)
+                onProgress(reader.getReadShare());
+        }
 
         const size_t instanceCount = reader.readCount(1);
 
@@ -160,7 +165,6 @@ namespace vlx::engine::assets
     {
         writer.write(key.id.value);
         writer.write(key.source);
-        writer.writeText(key.settings);
     }
 
     ModelCacheKey ModelCache::readKey(BinaryReader& reader)
@@ -168,7 +172,6 @@ namespace vlx::engine::assets
         ModelCacheKey key;
         key.id.value = reader.read<uint64_t>();
         key.source = reader.read<FileStamp>();
-        key.settings = reader.readText();
         return key;
     }
 
@@ -177,6 +180,7 @@ namespace vlx::engine::assets
         writer.writeText(mesh.name);
         writer.writeArray(std::span<const MeshVertex>(mesh.vertices));
         writer.writeArray(std::span<const uint32_t>(mesh.indices));
+        writer.writeArray(std::span<const TriangleGroup>(mesh.groups));
         writer.writeCount(mesh.parts.size());
 
         for(const MeshPart& part : mesh.parts)
@@ -184,6 +188,7 @@ namespace vlx::engine::assets
             writer.write(part.indexOffset);
             writer.write(part.indexCount);
             writer.write(part.materialIndex);
+            writer.write(part.groups);
             writer.writeArray(std::span<const MeshLevel>(part.levels));
         }
     }
@@ -194,6 +199,7 @@ namespace vlx::engine::assets
         mesh.name = reader.readText();
         mesh.vertices = reader.readArray<MeshVertex>();
         mesh.indices = reader.readArray<uint32_t>();
+        mesh.groups = reader.readArray<TriangleGroup>();
 
         const size_t partCount = reader.readCount(1);
 
@@ -203,6 +209,7 @@ namespace vlx::engine::assets
             part.indexOffset = reader.read<uint32_t>();
             part.indexCount = reader.read<uint32_t>();
             part.materialIndex = reader.read<uint32_t>();
+            part.groups = reader.read<GroupRange>();
             part.levels = reader.readArray<MeshLevel>();
         }
 
@@ -283,14 +290,18 @@ namespace vlx::engine::assets
 
         for(const MeshData& mesh : model.meshes)
         {
-            const auto fits = [&mesh](uint32_t offset, uint32_t count)
+            const auto fits = [&mesh](uint32_t offset, uint32_t count, const GroupRange& groups)
             {
-                return uint64_t{offset} + count <= mesh.indices.size();
+                if(uint64_t{offset} + count > mesh.indices.size() || uint64_t{groups.first} + groups.count > mesh.groups.size())
+                    return false;
+
+                const auto first = mesh.groups.begin() + groups.first;
+                return std::all_of(first, first + groups.count, [count](const TriangleGroup& group) { return uint64_t{group.indexOffset} + group.indexCount <= count; });
             };
 
             for(const MeshPart& part : mesh.parts)
             {
-                if(!fits(part.indexOffset, part.indexCount))
+                if(!fits(part.indexOffset, part.indexCount, part.groups))
                     return false;
 
                 if(part.materialIndex != MeshPart::k_noMaterial && part.materialIndex >= model.materialsData.size())
@@ -298,7 +309,7 @@ namespace vlx::engine::assets
 
                 for(const MeshLevel& level : part.levels)
                 {
-                    if(!fits(level.indexOffset, level.indexCount))
+                    if(!fits(level.indexOffset, level.indexCount, level.groups))
                         return false;
                 }
             }

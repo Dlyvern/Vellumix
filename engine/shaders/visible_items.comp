@@ -1,0 +1,86 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#include "cull_data.glsl"
+
+layout(local_size_x = 64) in;
+
+shared uint s_itemsBefore;
+shared uint s_slotsBefore;
+shared uint s_slots[k_itemsPerGroup];
+
+void main()
+{
+    uint group = gl_WorkGroupID.x;
+    uint view = gl_WorkGroupID.y;
+    uint item = gl_LocalInvocationIndex;
+
+    uint firstMask = view * pc.cull.groupCount;
+    uint firstViewItem = view * pc.cull.itemCount;
+    ItemGroup itemGroup = pc.cull.groups.values[group];
+    uvec2 mask = pc.cull.masks.values[firstMask + group];
+
+    if(mask == uvec2(0u) && itemGroup.endsBatch == 0u)
+        return;
+
+    if(item == 0u)
+    {
+        s_itemsBefore = 0u;
+        s_slotsBefore = 0u;
+    }
+
+    barrier();
+
+    uint items = 0u;
+    uint slots = 0u;
+
+    for(uint i = itemGroup.firstGroup + item; i < group; i += k_itemsPerGroup)
+    {
+        items += countBits(pc.cull.masks.values[firstMask + i]);
+        slots += pc.cull.slotsPerItemGroup.values[firstMask + i];
+    }
+
+    atomicAdd(s_itemsBefore, items);
+    atomicAdd(s_slotsBefore, slots);
+
+    uint index = group * k_itemsPerGroup + item;
+    bool isVisible = (mask[item / 32u] & (1u << (item % 32u))) != 0u;
+    uint level = isVisible ? pc.cull.itemLevels.values[firstViewItem + index] : 0u;
+    uint triangleGroups = isVisible ? pc.cull.levels.values[level].triangleGroupCount : 0u;
+
+    s_slots[item] = isVisible ? max(triangleGroups, 1u) : 0u;
+
+    barrier();
+
+    Batch batch = pc.cull.batches.values[itemGroup.batch];
+
+    if(isVisible)
+    {
+        uint place = s_itemsBefore + countBits(mask & maskBelow(item));
+        uint firstSlot = s_slotsBefore;
+
+        for(uint i = 0u; i < item; ++i)
+            firstSlot += s_slots[i];
+
+        bool fits = firstSlot + s_slots[item] <= batch.slotLimit;
+
+        pc.cull.visibleItems.values[firstViewItem + batch.firstItem + place] = VisibleItem(index, level, fits ? firstSlot : batch.slotLimit + place, fits ? triangleGroups : 0u);
+    }
+
+    if(item != 0u || itemGroup.endsBatch == 0u)
+        return;
+
+    uint itemCount = s_itemsBefore + countBits(mask);
+    uint slotCount = s_slotsBefore;
+
+    for(uint i = 0u; i < k_itemsPerGroup; ++i)
+        slotCount += s_slots[i];
+
+    if(slotCount > batch.slotLimit)
+        slotCount = batch.slotLimit + itemCount;
+
+    uint viewBatch = view * pc.cull.batchCount + itemGroup.batch;
+
+    pc.cull.dispatches.values[viewBatch] = BatchDispatch((slotCount + k_slotsPerGroup - 1u) / k_slotsPerGroup, 1u, 1u, itemCount);
+    pc.cull.counts.values[viewBatch] = 0u;
+}

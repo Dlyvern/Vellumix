@@ -1,9 +1,12 @@
 #include "engine/scene_file.hpp"
 
+#include "engine/components/camera.hpp"
 #include "engine/components/light.hpp"
 #include "engine/components/light_probes.hpp"
 #include "engine/components/missing_mesh.hpp"
 #include "engine/components/name.hpp"
+#include "engine/components/physics.hpp"
+#include "engine/components/scripts.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
 
@@ -116,6 +119,18 @@ namespace vlx::engine
             read(json, "scale", transform.scale);
         }
 
+        nlohmann::json toJson(const components::Camera& camera)
+        {
+            return {{"fieldOfView", toNumber(camera.fieldOfView)}, {"nearPlane", toNumber(camera.nearPlane)}, {"farPlane", toNumber(camera.farPlane)}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::Camera& camera)
+        {
+            read(json, "fieldOfView", camera.fieldOfView);
+            read(json, "nearPlane", camera.nearPlane);
+            read(json, "farPlane", camera.farPlane);
+        }
+
         nlohmann::json toJson(const components::DirectionalLight& light)
         {
             return {{"color", toJson(light.color)}, {"illuminance", toNumber(light.illuminance)}, {"castShadow", light.castShadow}};
@@ -193,6 +208,79 @@ namespace vlx::engine
             read(json, "reactionSpeed", probes.reactionSpeed);
         }
 
+        nlohmann::json toJson(const components::RigidBody& body)
+        {
+            return {{"mass", toNumber(body.mass)}, {"gravityScale", toNumber(body.gravityScale)}, {"linearDamping", toNumber(body.linearDamping)},
+                {"angularDamping", toNumber(body.angularDamping)}, {"kinematic", body.kinematic}, {"continuousCollision", body.continuousCollision}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::RigidBody& body)
+        {
+            read(json, "mass", body.mass);
+            read(json, "gravityScale", body.gravityScale);
+            read(json, "linearDamping", body.linearDamping);
+            read(json, "angularDamping", body.angularDamping);
+            read(json, "kinematic", body.kinematic);
+            read(json, "continuousCollision", body.continuousCollision);
+        }
+
+        nlohmann::json toJson(const components::BoxCollider& box)
+        {
+            return {{"center", toJson(box.center)}, {"size", toJson(box.size)}, {"friction", toNumber(box.friction)}, {"bounciness", toNumber(box.bounciness)}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::BoxCollider& box)
+        {
+            read(json, "center", box.center);
+            read(json, "size", box.size);
+            read(json, "friction", box.friction);
+            read(json, "bounciness", box.bounciness);
+        }
+
+        nlohmann::json toJson(const components::SphereCollider& sphere)
+        {
+            return {{"center", toJson(sphere.center)}, {"radius", toNumber(sphere.radius)}, {"friction", toNumber(sphere.friction)}, {"bounciness", toNumber(sphere.bounciness)}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::SphereCollider& sphere)
+        {
+            read(json, "center", sphere.center);
+            read(json, "radius", sphere.radius);
+            read(json, "friction", sphere.friction);
+            read(json, "bounciness", sphere.bounciness);
+        }
+
+        nlohmann::json toJson(const components::CapsuleCollider& capsule)
+        {
+            return {{"center", toJson(capsule.center)}, {"radius", toNumber(capsule.radius)}, {"height", toNumber(capsule.height)},
+                {"friction", toNumber(capsule.friction)}, {"bounciness", toNumber(capsule.bounciness)}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::CapsuleCollider& capsule)
+        {
+            read(json, "center", capsule.center);
+            read(json, "radius", capsule.radius);
+            read(json, "height", capsule.height);
+            read(json, "friction", capsule.friction);
+            read(json, "bounciness", capsule.bounciness);
+        }
+
+        nlohmann::json toJson(const components::Scripts& scripts)
+        {
+            nlohmann::json json = nlohmann::json::array();
+
+            for(const std::string& name : scripts.names)
+                json.push_back(nlohmann::json{{"name", name}});
+
+            return json;
+        }
+
+        void fromJson(const nlohmann::json& json, components::Scripts& scripts)
+        {
+            for(const nlohmann::json& script : json)
+                scripts.names.push_back(script.at("name").get<std::string>());
+        }
+
         nlohmann::json toJson(const components::MissingMesh& missing)
         {
             return {{"asset", missing.asset.toString()}, {"mesh", missing.mesh}, {"lastPath", missing.lastPath}};
@@ -265,12 +353,21 @@ namespace vlx::engine
                     entity.add<components::Name>(components::Name{name->get<std::string>()});
 
                 loadStaticMesh(entityJson, entity, models);
+                loadComponent<components::Camera>(entityJson, "camera", entity);
                 loadComponent<components::DirectionalLight>(entityJson, "directionalLight", entity);
                 loadComponent<components::PointLight>(entityJson, "pointLight", entity);
                 loadComponent<components::SpotLight>(entityJson, "spotLight", entity);
                 loadComponent<components::Sky>(entityJson, "sky", entity);
                 loadComponent<components::LightProbes>(entityJson, "lightProbes", entity);
+                loadComponent<components::RigidBody>(entityJson, "rigidBody", entity);
+                loadComponent<components::BoxCollider>(entityJson, "boxCollider", entity);
+                loadComponent<components::SphereCollider>(entityJson, "sphereCollider", entity);
+                loadComponent<components::CapsuleCollider>(entityJson, "capsuleCollider", entity);
+                loadComponent<components::Scripts>(entityJson, "scripts", entity);
             }
+
+            if(const auto activeCamera = json.find("activeCamera"); activeCamera != json.end())
+                scene.setActiveCamera(entities.at(activeCamera->get<size_t>()));
         }
 
         void loadMissingMeshes(Scene& scene, ModelLoader& models)
@@ -278,17 +375,23 @@ namespace vlx::engine
             std::vector<Entity> entities;
             scene.each<components::MissingMesh>([&entities](Entity entity, components::MissingMesh&) { entities.push_back(entity); });
 
-            std::unordered_map<assets::AssetId, const Model*> loaded;
+            std::vector<assets::AssetId> ids;
+            std::unordered_map<assets::AssetId, size_t> indices;
+
+            for(Entity entity : entities)
+            {
+                const assets::AssetId id = entity.get<components::MissingMesh>()->asset;
+
+                if(indices.try_emplace(id, ids.size()).second)
+                    ids.push_back(id);
+            }
+
+            const std::vector<const Model*> loaded = models.load(ids);
 
             for(Entity entity : entities)
             {
                 const components::MissingMesh& missing = *entity.get<components::MissingMesh>();
-                const auto [entry, isNew] = loaded.try_emplace(missing.asset, nullptr);
-
-                if(isNew)
-                    entry->second = models.load(missing.asset);
-
-                const Model* model = entry->second;
+                const Model* model = loaded[indices.at(missing.asset)];
                 const MeshId mesh = model ? models.findMesh(*model, missing.mesh) : MeshId{};
 
                 if(!mesh.valid())
@@ -302,6 +405,8 @@ namespace vlx::engine
         std::string toText(Scene& scene, const AssetStore& assets, const assets::AssetDatabase& database, uint32_t& skippedMeshes)
         {
             nlohmann::json entities = nlohmann::json::array();
+            const Entity activeCamera = scene.getActiveCamera();
+            std::optional<size_t> activeCameraIndex;
 
             const auto write = [&](const auto& writeChild, Entity entity, std::optional<size_t> parent) -> void
             {
@@ -340,21 +445,34 @@ namespace vlx::engine
                     }
                 }
 
+                saveComponent<components::Camera>(json, "camera", entity);
                 saveComponent<components::DirectionalLight>(json, "directionalLight", entity);
                 saveComponent<components::PointLight>(json, "pointLight", entity);
                 saveComponent<components::SpotLight>(json, "spotLight", entity);
                 saveComponent<components::Sky>(json, "sky", entity);
                 saveComponent<components::LightProbes>(json, "lightProbes", entity);
+                saveComponent<components::RigidBody>(json, "rigidBody", entity);
+                saveComponent<components::BoxCollider>(json, "boxCollider", entity);
+                saveComponent<components::SphereCollider>(json, "sphereCollider", entity);
+                saveComponent<components::CapsuleCollider>(json, "capsuleCollider", entity);
+                saveComponent<components::Scripts>(json, "scripts", entity);
 
                 const size_t index = entities.size();
                 entities.push_back(std::move(json));
+
+                if(entity == activeCamera)
+                    activeCameraIndex = index;
 
                 entity.eachChild([&](Entity child) { writeChild(writeChild, child, index); });
             };
 
             scene.eachRoot([&](Entity entity) { write(write, entity, std::nullopt); });
 
-            const nlohmann::json json = {{"formatVersion", k_formatVersion}, {"entities", std::move(entities)}};
+            nlohmann::json json = {{"formatVersion", k_formatVersion}, {"entities", std::move(entities)}};
+
+            if(activeCameraIndex)
+                json["activeCamera"] = *activeCameraIndex;
+
             return json.dump(4);
         }
     } //namespace

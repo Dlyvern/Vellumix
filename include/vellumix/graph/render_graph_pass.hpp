@@ -21,6 +21,7 @@ namespace vlx::graph
         gpu::Format format{gpu::Format::Undefined};
         gpu::Extent2D extent;
         TargetHandle sizeOf;
+        bool storage{false};
     };
 
     struct RenderGraphPass

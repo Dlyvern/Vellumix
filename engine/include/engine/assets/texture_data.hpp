@@ -29,7 +29,12 @@ namespace vlx::engine::assets
         std::vector<std::byte> bytes;
     };
 
+    bool isImage(const std::filesystem::path& path);
+
     bool loadTexture(const std::filesystem::path& path, TextureData& out);
+    bool loadSmallTexture(const std::filesystem::path& path, uint32_t largestSide, TextureData& out);
+
+    uint64_t removeLargeLevels(TextureData& texture, uint32_t largestSide);
 } //namespace vlx::engine::assets
 
 #endif //VLX_ENGINE_ASSETS_TEXTURE_DATA_HPP

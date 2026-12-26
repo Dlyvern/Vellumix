@@ -36,6 +36,9 @@ namespace vlx::engine
 
         void addPasses(graph::RenderGraph& graph, graph::TargetHandle color);
 
+        void setColor(graph::TargetHandle color);
+        graph::TargetHandle getColor() const;
+
         void setVisible(bool visible);
         bool isVisible() const;
 

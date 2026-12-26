@@ -18,6 +18,7 @@
 
 namespace vlx::engine
 {
+    class RenderScene;
     class Scene;
 
     // Cheap handle to an entity, copy it freely. The data lives in the Scene
@@ -32,6 +33,7 @@ namespace vlx::engine
         Scene* getScene() const;
 
         components::Transform& transform();
+        const components::Transform& getTransform() const;
 
         math::Mat4 getWorldMatrix() const;
         math::Vec3 getWorldPosition() const;
@@ -79,6 +81,9 @@ namespace vlx::engine
 
         template<typename Fn> void eachRoot(Fn&& fn);
 
+        void setActiveCamera(Entity camera);
+        Entity getActiveCamera();
+
         const std::string& getName() const;
         uint32_t getEntityCount() const;
         uint64_t getRevision() const;
@@ -86,13 +91,23 @@ namespace vlx::engine
     private:
         // Per-entity access goes through Entity only
         friend class Entity;
+        friend class RenderScene;
 
         struct Node
         {
             components::Transform transform;
             EntityId parent;
             std::vector<EntityId> children;
+            uint64_t touchRound{0};
         };
+
+        struct TouchedEntity
+        {
+            EntityId entity;
+            components::Transform before;
+        };
+
+        bool takeMovedEntities(std::vector<EntityId>& moved);
 
         void destroyEntity(EntityId entity);
         void removeEntity(EntityId entity);
@@ -115,7 +130,11 @@ namespace vlx::engine
         std::string m_name;
         core::Pool<Node, EntityId> m_entities; // every entity has a Transform
         std::vector<EntityId> m_roots;
+        EntityId m_activeCamera;
         uint64_t m_revision{1};
+        std::vector<TouchedEntity> m_touched;
+        uint64_t m_touchRound{1};
+        bool m_recordsTouches{false};
         std::unordered_map<std::type_index, std::unique_ptr<detail::IComponentStorage>> m_storages;
     };
 

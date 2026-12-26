@@ -11,13 +11,13 @@ namespace vlx::editor
     {
         using platform::Key;
 
-        ui::Action& newScene = addAction(root, "New Scene", {}, &SceneDocument::requestNew);
+        m_new = &addAction(root, "New Scene", {}, &SceneDocument::requestNew);
         m_save = &addAction(root, "Save Scene", {Key::S, {.control = true}}, &SceneDocument::requestSave);
         m_saveAs = &addAction(root, "Save Scene As...", {Key::S, {.control = true, .shift = true}}, &SceneDocument::requestSaveAs);
         m_setDefault = &addAction(root, "Set as Default Scene", {}, &SceneDocument::setDefaultScene);
 
         menu.onOpening = [this] { updateActions(); };
-        menu.addItem(newScene);
+        menu.addItem(*m_new);
 
         ui::Menu& scenes = menu.addMenu("Open Scene");
         scenes.onOpening = [this, &scenes] { listScenes(scenes); };
@@ -26,10 +26,6 @@ namespace vlx::editor
         menu.addItem(*m_save);
         menu.addItem(*m_saveAs);
         menu.addItem(*m_setDefault);
-        menu.addSeparator();
-
-        ui::Menu& models = menu.addMenu("Load Model");
-        models.onOpening = [this, &models] { listModels(models); };
     }
 
     ui::Action& FileMenu::addAction(ui::Root& root, std::string text, ui::Shortcut shortcut, void (SceneDocument::*command)())
@@ -50,6 +46,7 @@ namespace vlx::editor
     {
         const bool isDefault = m_document.isDefaultScene();
 
+        m_new->setEnabled(!m_document.isLocked());
         m_save->setEnabled(m_document.canSave());
         m_saveAs->setEnabled(m_document.canSave());
         m_setDefault->setEnabled(m_document.canSave() && !m_document.getPath().empty() && !isDefault);
@@ -59,6 +56,9 @@ namespace vlx::editor
     void FileMenu::listScenes(ui::Menu& menu)
     {
         menu.clear();
+
+        if(addLockedNote(menu))
+            return;
 
         const std::vector<SceneDocument::File> scenes = m_document.findScenes();
 
@@ -73,23 +73,12 @@ namespace vlx::editor
         }
     }
 
-    void FileMenu::listModels(ui::Menu& menu)
+    bool FileMenu::addLockedNote(ui::Menu& menu) const
     {
-        menu.clear();
+        if(m_document.isLocked())
+            addNote(menu, "Stop playing first");
 
-        const std::vector<SceneDocument::File> models = m_document.findModels();
-
-        if(models.empty())
-            addNote(menu, "No models in the assets folder");
-
-        for(const SceneDocument::File& model : models)
-        {
-            menu.addItem(model.label).onClicked = [this, path = model.path]
-            {
-                if(onModelChosen)
-                    onModelChosen(path);
-            };
-        }
+        return m_document.isLocked();
     }
 
     void FileMenu::addNote(ui::Menu& menu, std::string text) const

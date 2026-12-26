@@ -9,18 +9,27 @@ cmake_path(ABSOLUTE_PATH VLX_SHADER_INCLUDE_DIR NORMALIZE)
 
 # vlx_compile_shaders(<target> shaders/a.vert shaders/a.frag ...)
 # Compiles GLSL to <build dir>/shaders/<name>.spv and defines VLX_SHADER_DIR for <target>.
+# INCLUDES <dir> ... at the end adds folders in which #include looks for files.
 function(vlx_compile_shaders target)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "INCLUDES")
+
     set(output_dir ${CMAKE_CURRENT_BINARY_DIR}/shaders)
     file(MAKE_DIRECTORY ${output_dir})
 
-    foreach(shader IN LISTS ARGN)
+    set(include_options -I ${VLX_SHADER_INCLUDE_DIR})
+
+    foreach(include_dir IN LISTS arg_INCLUDES)
+        list(APPEND include_options -I ${include_dir})
+    endforeach()
+
+    foreach(shader IN LISTS arg_UNPARSED_ARGUMENTS)
         get_filename_component(name ${shader} NAME)
         set(source ${CMAKE_CURRENT_SOURCE_DIR}/${shader})
         set(output ${output_dir}/${name}.spv)
 
         add_custom_command(
             OUTPUT  ${output}
-            COMMAND ${GLSLC} --target-env=vulkan1.3 $<$<CONFIG:Debug>:-g> -I ${VLX_SHADER_INCLUDE_DIR} -MD -MF ${output}.d -o ${output} ${source}
+            COMMAND ${GLSLC} --target-env=vulkan1.3 $<$<CONFIG:Debug>:-g> ${include_options} -MD -MF ${output}.d -o ${output} ${source}
             DEPENDS ${source}
             DEPFILE ${output}.d
             COMMENT "Compiling shader ${name}"

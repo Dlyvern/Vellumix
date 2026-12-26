@@ -161,6 +161,8 @@ namespace vlx::platform
 
         const std::u32string& getTypedText() const;
 
+        Input withoutMouse() const;
+
         bool isGamepadConnected(uint32_t gamepad) const;
         const std::string& getGamepadName(uint32_t gamepad) const;
 

@@ -40,6 +40,18 @@ namespace vlx::engine
         return changed;
     }
 
+    void SceneTable::markChanged(size_t firstByte, size_t byteCount)
+    {
+        const size_t firstBlock = firstByte / k_blockBytes;
+        const size_t blockEnd = getBlockCount(firstByte + byteCount);
+
+        for(Copy& copy : m_copies)
+        {
+            for(size_t block = firstBlock; block < blockEnd; ++block)
+                copy.outdated[block] = 1;
+        }
+    }
+
     void SceneTable::markAll()
     {
         for(Copy& copy : m_copies)

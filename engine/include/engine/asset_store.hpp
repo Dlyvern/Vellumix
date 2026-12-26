@@ -2,7 +2,9 @@
 #define VLX_ENGINE_ASSET_STORE_HPP
 
 #include "engine/assets/asset_id.hpp"
+#include "engine/assets/asset_meta.hpp"
 #include "engine/assets/material_data.hpp"
+#include "engine/detail_level.hpp"
 #include "engine/geometry_buffer.hpp"
 
 #include "vellumix/core/handle.hpp"
@@ -46,12 +48,14 @@ namespace vlx::engine
         uint32_t firstIndex{0};
         uint32_t indexCount{0};
         float error{0.0f};
+        assets::GroupRange groups;
     };
 
     struct MeshSection
     {
         uint32_t firstIndex{0};
         uint32_t indexCount{0};
+        assets::GroupRange groups;
         MaterialId material;
         std::vector<SectionLevel> levels;
     };
@@ -73,6 +77,7 @@ namespace vlx::engine
         uint32_t firstVertex{0};
         std::vector<MeshSection> sections;
         math::AABB bounds;
+        DetailLevel detail{DetailLevel::Normal};
     };
 
     class AssetStore
@@ -82,9 +87,39 @@ namespace vlx::engine
         AssetStore(const AssetStore&) = delete;
         AssetStore& operator=(const AssetStore&) = delete;
 
-        MeshId add(Mesh mesh) { return m_meshes.add(std::move(mesh)); }
-        MaterialId add(Material material) { return m_materials.add(std::move(material)); }
-        TextureId add(std::unique_ptr<gpu::Texture> texture) { return m_textures.add(std::move(texture)); }
+        MeshId add(Mesh mesh)
+        {
+            ++m_revision;
+            return m_meshes.add(std::move(mesh));
+        }
+
+        MaterialId add(Material material)
+        {
+            ++m_revision;
+            return m_materials.add(std::move(material));
+        }
+
+        TextureId add(std::unique_ptr<gpu::Texture> texture)
+        {
+            ++m_revision;
+            return m_textures.add(std::move(texture));
+        }
+
+        void replace(MaterialId id, Material material)
+        {
+            ++m_revision;
+
+            if(Material* existing = m_materials.get(id))
+                *existing = std::move(material);
+        }
+
+        void setDetail(MeshId id, DetailLevel detail)
+        {
+            ++m_revision;
+
+            if(Mesh* mesh = m_meshes.get(id))
+                mesh->detail = detail;
+        }
 
         const Mesh* get(MeshId id) const { return m_meshes.get(id); }
         const Material* get(MaterialId id) const { return m_materials.get(id); }
@@ -95,12 +130,27 @@ namespace vlx::engine
             return texture ? texture->get() : nullptr;
         }
 
-        void remove(MeshId id) { m_meshes.remove(id); }
-        void remove(MaterialId id) { m_materials.remove(id); }
-        void remove(TextureId id) { m_textures.remove(id); }
+        void remove(MeshId id)
+        {
+            ++m_revision;
+            m_meshes.remove(id);
+        }
+
+        void remove(MaterialId id)
+        {
+            ++m_revision;
+            m_materials.remove(id);
+        }
+
+        void remove(TextureId id)
+        {
+            ++m_revision;
+            m_textures.remove(id);
+        }
 
         void clear()
         {
+            ++m_revision;
             m_meshes.clear();
             m_materials.clear();
             m_textures.clear();
@@ -115,11 +165,13 @@ namespace vlx::engine
         uint32_t getMeshCount() const { return m_meshes.getCount(); }
         uint32_t getMaterialCount() const { return m_materials.getCount(); }
         uint32_t getTextureCount() const { return m_textures.getCount(); }
+        uint64_t getRevision() const { return m_revision; }
 
     private:
         core::Pool<Mesh, MeshId> m_meshes;
         core::Pool<Material, MaterialId> m_materials;
         core::Pool<std::unique_ptr<gpu::Texture>, TextureId> m_textures;
+        uint64_t m_revision{1};
     };
 } //namespace vlx::engine
 

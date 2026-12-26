@@ -134,6 +134,13 @@ namespace vlx::editor
         m_grid->setTileSize(k_tileSize);
         m_grid->onSelected = [this](const ui::GridItem*) { showFooter(); };
         m_grid->onActivated = [this](const ui::GridItem& item) { activate(AssetFolders::Item(m_items[item.getId()])); };
+        m_grid->onMenuRequested = [this](const ui::GridItem* item, math::Vec2 position)
+        {
+            if(item)
+                openMenu(AssetFolders::Item(m_items[item->getId()]), position);
+        };
+
+        m_menu = &m_grid->add<ui::Menu>();
 
         m_empty = &parent.add<ui::Widget>();
         m_empty->setLayout({ui::Direction::Column, 0.0f, math::Vec2(k_emptyPadding), ui::Align::Center});
@@ -356,6 +363,33 @@ namespace vlx::editor
             goTo(item.key);
         else if(item.type == AssetFolders::ItemType::Scene)
             m_document.requestOpen(item.path);
+        else if(onModelChosen && !m_document.isLocked())
+            onModelChosen(item.path);
+    }
+
+    void ContentBrowserView::openMenu(const AssetFolders::Item& item, math::Vec2 position)
+    {
+        const bool isModel = item.type == AssetFolders::ItemType::Model;
+        const bool isAvailable = item.type == AssetFolders::ItemType::Folder || !m_document.isLocked();
+
+        m_menu->clear();
+
+        ui::MenuItem& open = m_menu->addItem(isModel ? "Add to Scene" : "Open");
+        open.setEnabled(isAvailable);
+        open.onClicked = [this, item] { activate(item); };
+
+        if(isModel)
+        {
+            ui::MenuItem& settings = m_menu->addItem("Import Settings...");
+            settings.setEnabled(isAvailable);
+            settings.onClicked = [this, path = item.path]
+            {
+                if(onImportSettingsRequested)
+                    onImportSettingsRequested(path);
+            };
+        }
+
+        m_menu->openAt(position);
     }
 
     std::string ContentBrowserView::getEmptyText() const

@@ -17,6 +17,22 @@ namespace vlx::engine::script
         return it->second();
     }
 
+    bool ScriptRegistry::has(std::string_view name) const
+    {
+        return m_factories.contains(name);
+    }
+
+    std::vector<std::string> ScriptRegistry::getNames() const
+    {
+        std::vector<std::string> names;
+        names.reserve(m_factories.size());
+
+        for(const auto& [name, factory] : m_factories)
+            names.push_back(name);
+
+        return names;
+    }
+
     void ScriptRegistry::addFactory(std::string name, Factory factory)
     {
         const auto [it, inserted] = m_factories.try_emplace(std::move(name), std::move(factory));

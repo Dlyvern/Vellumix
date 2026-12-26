@@ -8,6 +8,8 @@
 
 #include "engine/camera.hpp"
 #include "vellumix/graph/render_graph.hpp"
+#include "vellumix/ui/color.hpp"
+#include "vellumix/ui/key_event.hpp"
 #include "vellumix/ui/widget.hpp"
 
 #include <cstdint>
@@ -24,6 +26,9 @@ namespace vlx::editor
         void setTarget(graph::TargetHandle target);
         void setFixedSize(std::optional<gpu::Extent2D> size);
         void setCamera(const engine::Camera* camera);
+        void setFrameColor(std::optional<ui::Color> color);
+        void setGameInput(bool gameInput);
+        void setEditable(bool editable);
 
         void update();
 
@@ -31,6 +36,7 @@ namespace vlx::editor
         Gizmo& getGizmo();
 
         std::function<void(uint32_t x, uint32_t y, bool focuses)> onPicked;
+        std::function<bool(const ui::KeyEvent& event)> isEditorKey;
 
     protected:
         void onLayout() override;
@@ -45,6 +51,7 @@ namespace vlx::editor
         void onMousePress(math::Vec2 position) override;
         void onMouseRelease(bool inside) override;
         void onDoubleClick(math::Vec2 position) override;
+        bool onKeyPress(const ui::KeyEvent& event) override;
 
     private:
         struct Picture
@@ -59,8 +66,11 @@ namespace vlx::editor
         graph::RenderGraph& m_renderGraph;
         graph::TargetHandle m_target;
         std::optional<gpu::Extent2D> m_fixedSize;
+        std::optional<ui::Color> m_frameColor;
         float m_scale{1.0f};
         Gizmo m_gizmo;
+        bool m_gameInput{false};
+        bool m_editable{true};
 
         math::Vec2 m_mouse{0.0f};
         math::Vec2 m_pressPosition{0.0f};

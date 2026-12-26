@@ -69,6 +69,18 @@ namespace vlx::platform
         return m_typedText;
     }
 
+    Input Input::withoutMouse() const
+    {
+        Input copy = *this;
+        copy.m_mouseInside = false;
+        copy.m_scrollDelta = 0.0f;
+
+        for(ButtonState& state : copy.m_mouseButtons)
+            state.pressed = false;
+
+        return copy;
+    }
+
     bool Input::isGamepadConnected(uint32_t gamepad) const
     {
         return gamepad < k_maxGamepads && m_gamepads[gamepad].connected;
