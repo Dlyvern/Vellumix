@@ -10,6 +10,9 @@ namespace vlx::ui
         Color text{Color::fromHex(0xdadde2)};
         Color textDim{Color::fromHex(0x8d959f)};
         Color accent{Color::fromHex(0xdcc89e)};
+        Color accentHovered{Color::fromHex(0xe8d8b6)};
+        Color accentPressed{Color::fromHex(0xc2af87)};
+        Color accentText{Color::fromHex(0x1a1814)};
         Color warning{Color::fromHex(0xe0a458)};
         Color danger{Color::fromHex(0xc4483c)};
 

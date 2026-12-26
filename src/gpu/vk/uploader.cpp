@@ -51,20 +51,20 @@ namespace vlx::gpu::vk
             vkDestroySemaphore(m_context.getDevice(), m_timeline, nullptr);
     }
 
-    UploadTicket Uploader::uploadTexture(const TextureUpload& upload)
+    bool Uploader::uploadTexture(const TextureUpload& upload)
     {
         const FormatBlock block = getFormatBlock(upload.format);
 
         if(block.bytes == 0)
         {
             VLX_ERROR("Can not upload a texture with an unknown format");
-            return 0;
+            return false;
         }
 
         Batch* batch = prepare(0);
 
         if(!batch)
-            return 0;
+            return false;
 
         VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
         barrier.srcStageMask = upload.layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -97,7 +97,7 @@ namespace vlx::gpu::vk
                 if(!batch)
                 {
                     waitForAll();
-                    return 0;
+                    return false;
                 }
 
                 const uint64_t fittingRows = (k_batchSize - batch->used) / rowSize;
@@ -127,10 +127,10 @@ namespace vlx::gpu::vk
 
         recordBarrier(batch->commands, barrier);
 
-        return m_submitted + 1;
+        return true;
     }
 
-    UploadTicket Uploader::uploadBuffer(VkBuffer buffer, uint64_t offset, const void* data, uint64_t size)
+    bool Uploader::uploadBuffer(VkBuffer buffer, uint64_t offset, const void* data, uint64_t size)
     {
         const auto* source = static_cast<const std::byte*>(data);
         uint64_t copied = 0;
@@ -142,7 +142,7 @@ namespace vlx::gpu::vk
             if(!batch)
             {
                 waitForAll();
-                return 0;
+                return false;
             }
 
             const uint64_t count = std::min(size - copied, k_batchSize - batch->used);
@@ -155,7 +155,7 @@ namespace vlx::gpu::vk
             copied += count;
         }
 
-        return m_submitted + 1;
+        return true;
     }
 
     bool Uploader::flush()

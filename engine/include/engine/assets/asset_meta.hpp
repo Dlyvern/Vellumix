@@ -30,6 +30,7 @@ namespace vlx::engine::assets
     };
 
     std::filesystem::path getMetaPath(const std::filesystem::path& asset);
+    std::string getImportSettings(const AssetMeta& meta);
 
     bool loadAssetMeta(const std::filesystem::path& path, AssetMeta& out);
     bool saveAssetMeta(const std::filesystem::path& path, const AssetMeta& meta);

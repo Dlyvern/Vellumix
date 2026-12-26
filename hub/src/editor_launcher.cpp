@@ -15,8 +15,9 @@ namespace vlx::folio
         desc.workingDirectory = VLX_FOLIO_WORKING_DIR;
         desc.logFile = VLX_FOLIO_EDITOR_LOG;
 
+        m_project = project;
         m_editor = platform::ChildProcess::start(desc);
-        m_state = m_editor ? State::Running : State::Failed;
+        m_state = m_editor ? State::Running : State::NotStarted;
     }
 
     void EditorLauncher::update()
@@ -28,8 +29,19 @@ namespace vlx::folio
         m_editor.reset();
     }
 
+    void EditorLauncher::forgetFailure()
+    {
+        if(m_state != State::Running)
+            m_state = State::Idle;
+    }
+
     EditorLauncher::State EditorLauncher::getState() const
     {
         return m_state;
+    }
+
+    const project::Project& EditorLauncher::getProject() const
+    {
+        return m_project;
     }
 } //namespace vlx::folio

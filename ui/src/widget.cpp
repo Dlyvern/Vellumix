@@ -131,6 +131,11 @@ namespace vlx::ui
         m_cursor = cursor;
     }
 
+    void Widget::setIgnoresMouse(bool ignoresMouse)
+    {
+        m_ignoresMouse = ignoresMouse;
+    }
+
     void Widget::setLayout(const Layout& layout)
     {
         m_layout = layout;

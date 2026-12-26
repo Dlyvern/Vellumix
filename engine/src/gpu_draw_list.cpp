@@ -52,7 +52,7 @@ namespace vlx::engine
     {
         ViewGpuData& view = m_views.emplace_back();
         view.counter = counter;
-        view.lightBlockersOnly = filter == DrawFilter::LightBlockers ? 1 : 0;
+        view.filter = filter;
         view.detail = detail;
 
         for(const math::Frustum& frustum : frustums)
@@ -70,7 +70,7 @@ namespace vlx::engine
     bool GpuDrawList::cull(gpu::CommandList& commands, const RenderScene& scene)
     {
         static_assert(offsetof(ViewGpuData, counter) == 192 && offsetof(ViewGpuData, detail) == 208 && sizeof(DetailLimit) == 20 && sizeof(ViewGpuData) == 240, "ViewGpuData must match the View struct in cull_data.glsl");
-        static_assert(offsetof(CullGpuData, counts) == 72 && offsetof(CullGpuData, batchCount) == 88, "CullGpuData must match the Cull block in cull_data.glsl");
+        static_assert(offsetof(CullGpuData, counts) == 72 && offsetof(CullGpuData, batchCount) == 88 && offsetof(CullGpuData, previousObjects) == 96, "CullGpuData must match the Cull block in cull_data.glsl");
 
         const uint32_t viewCount = static_cast<uint32_t>(m_views.size());
         const uint32_t itemCount = scene.getItemCount();
@@ -107,6 +107,8 @@ namespace vlx::engine
         data.itemCount = itemCount;
         data.groupCount = groupCount;
         data.batchCount = static_cast<uint32_t>(scene.getBatches().size());
+        data.trackedObjectCount = scene.getTrackedObjectCount();
+        data.previousObjects = scene.getPreviousObjectsAddress();
 
         std::memcpy(viewMemory.data, m_views.data(), viewMemory.size);
         std::memcpy(cullMemory.data, &data, sizeof(data));

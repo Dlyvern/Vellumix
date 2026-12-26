@@ -21,6 +21,7 @@ namespace vlx::engine::assets
         size_t getCount() const;
         uint64_t getRevision() const;
         const std::filesystem::path& getRoot() const;
+        std::filesystem::path getCacheDirectory() const;
 
         template<typename Fn>
         void eachAsset(Fn&& fn) const

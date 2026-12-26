@@ -39,6 +39,15 @@ namespace vlx::ui
         requestLayout();
     }
 
+    void Button::setStyle(ButtonStyle style)
+    {
+        if(style == m_style)
+            return;
+
+        m_style = style;
+        requestRedraw();
+    }
+
     const std::string& Button::getText() const
     {
         return m_text;
@@ -47,6 +56,11 @@ namespace vlx::ui
     IconFunction Button::getIcon() const
     {
         return m_icon;
+    }
+
+    ButtonStyle Button::getStyle() const
+    {
+        return m_style;
     }
 
     math::Vec2 Button::measure() const
@@ -63,17 +77,24 @@ namespace vlx::ui
     void Button::onDraw(Canvas& canvas)
     {
         const Theme& theme = getTheme();
-        Color background = theme.frame;
+        const bool enabled = isEnabled();
+        const bool accent = enabled && m_style == ButtonStyle::Accent;
+        Color background = accent ? theme.accent : theme.frame;
 
         if(m_pressed)
-            background = theme.framePressed;
+            background = accent ? theme.accentPressed : theme.framePressed;
         else if(m_hovered)
-            background = theme.frameHovered;
+            background = accent ? theme.accentHovered : theme.frameHovered;
 
         canvas.drawRect({}, getSize(), background, theme.radius);
-        canvas.drawBorder({}, getSize(), theme.border, 1.0f, theme.radius);
 
-        const Color color = isEnabled() ? theme.text : theme.textDim;
+        if(!accent)
+            canvas.drawBorder({}, getSize(), theme.border, 1.0f, theme.radius);
+
+        Color color = enabled ? theme.text : theme.textDim;
+
+        if(accent)
+            color = theme.accentText;
 
         if(m_icon && m_text.empty())
         {

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <iterator>
 #include <stdexcept>
 #include <vector>
 
@@ -22,6 +23,15 @@ namespace vlx::gpu
         VkFence fence{VK_NULL_HANDLE};
         BufferHandle frameMemory;
         std::unique_ptr<CommandList> commands;
+        std::vector<vk::Deletion> deletions;
+
+        void runDeletions()
+        {
+            for(const vk::Deletion& deletion : deletions)
+                deletion();
+
+            deletions.clear();
+        }
     };
 
     struct CommandQueue::Impl
@@ -29,6 +39,7 @@ namespace vlx::gpu
         vk::Context* context{nullptr};
         vk::BufferPool* bufferPool{nullptr};
         vk::Uploader* uploader{nullptr};
+        vk::DeletionQueue* deletions{nullptr};
         std::array<FrameSlot, k_framesInFlight> slots;
         uint32_t current{0};
         static constexpr uint64_t k_frameMemorySize = 8 * 1024 * 1024;
@@ -108,6 +119,8 @@ namespace vlx::gpu
 
             for(int index = 0; index < slots.size(); ++index)
             {
+                slots[index].runDeletions();
+
                 if(slots[index].pool)
                     vkDestroyCommandPool(context->getDevice(), slots[index].pool, nullptr);
 
@@ -129,6 +142,7 @@ namespace vlx::gpu
         impl->context = device.impl().context.get();
         impl->bufferPool = device.impl().bufferPool.get();
         impl->uploader = device.impl().uploader.get();
+        impl->deletions = device.impl().deletions.get();
 
         try
         {
@@ -232,6 +246,8 @@ namespace vlx::gpu
         {
             VLX_ERROR("Failed to wait on fences: {}", vk::vkResultToString(result));
         }
+        else
+            m_impl->slots[m_impl->current].runDeletions();
 
         m_impl->fenceWaitMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - waitStart).count();
 
@@ -374,6 +390,9 @@ namespace vlx::gpu
 
             return false;
         }
+
+        std::vector<vk::Deletion>& waiting = m_impl->slots[m_impl->current].deletions;
+        std::ranges::move(m_impl->deletions->take(), std::back_inserter(waiting));
 
         const CommandList::Impl& recorded = commands.impl();
         m_impl->frameMemoryPeak = std::max(m_impl->frameMemoryPeak, recorded.frameMemoryOffset);

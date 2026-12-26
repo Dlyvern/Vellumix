@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace vlx::graph
@@ -35,7 +36,8 @@ namespace vlx::engine
         Occlusion,
         Cascades,
         LightCount,
-        Emissive
+        Emissive,
+        Motion
     };
 
     constexpr bool showsLighting(DebugView view)
@@ -47,6 +49,7 @@ namespace vlx::engine
     class DrawCounters;
     class GpuDrawList;
     class LightClusters;
+    class ObjectMotion;
     class ProbeRenderer;
     class RenderScene;
     class ShadowRenderer;
@@ -64,10 +67,20 @@ namespace vlx::engine
         SceneRenderer& operator=(const SceneRenderer&) = delete;
 
         void addPasses(graph::RenderGraph& graph, graph::TargetHandle output);
+        void addObjectMotionPass(graph::RenderGraph& graph, graph::TargetHandle motion);
 
         void setScene(Scene* scene);
         void setCamera(const Camera* camera);
         void setSky(SkyRenderer* sky);
+
+        void setJitter(const math::Vec2& pixels);
+        const math::Vec2& getJitter() const;
+
+        void setTextureBias(float bias);
+        float getTextureBias() const;
+
+        void setObjectMotion(bool enabled);
+        bool isObjectMotion() const;
 
         graph::TargetHandle getDepthTarget() const;
 
@@ -144,11 +157,13 @@ namespace vlx::engine
 
         void gather(gpu::CommandList& commands);
         void readDrawCounters();
+        math::Mat4 getJitteredViewProjection(const Camera& camera) const;
         void cull(gpu::CommandList& commands, const Camera& camera);
         bool usesAmbientOcclusion() const;
         void renderDepth(gpu::CommandList& commands, const Camera& camera);
         void renderAmbientOcclusion(gpu::CommandList& commands);
         void render(gpu::CommandList& commands, const Camera& camera);
+        void renderObjectMotion(gpu::CommandList& commands, graph::TargetHandle motion);
         void chooseLights(const Camera& camera);
         void fillLightData();
         LightAddresses writeLights(gpu::CommandList& commands, const Camera& camera);
@@ -170,6 +185,9 @@ namespace vlx::engine
         std::unique_ptr<GpuDrawList> m_tileDrawList;
         std::unique_ptr<DrawCounters> m_drawCounters;
         uint32_t m_cameraView{0};
+        std::unique_ptr<ObjectMotion> m_objectMotion;
+        std::optional<uint32_t> m_movedView;
+        bool m_objectMotionEnabled{false};
         std::unique_ptr<ScenePipelines> m_pipelines;
         std::unique_ptr<LightClusters> m_lightClusters;
         std::vector<RenderLight> m_lights;
@@ -181,6 +199,8 @@ namespace vlx::engine
         bool m_gathered{false};
         bool m_occlusionReady{false};
         bool m_lightClustering{true};
+        math::Vec2 m_jitter{0.0f};
+        float m_textureBias{0.0f};
         Stats m_stats;
         math::Vec3 m_ambientIlluminance{0.0f};
         float m_emissiveStrength{1.0f};

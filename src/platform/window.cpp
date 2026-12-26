@@ -344,6 +344,11 @@ namespace vlx::platform
         glfwSetWindowTitle(m_impl->window, title.c_str());
     }
 
+    void Window::minimize()
+    {
+        glfwIconifyWindow(m_impl->window);
+    }
+
     void Window::restore()
     {
         glfwRestoreWindow(m_impl->window);

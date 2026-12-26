@@ -25,3 +25,6 @@
 [submodule "vendor/meshoptimizer"]
 	path = vendor/meshoptimizer
 	url = https://github.com/zeux/meshoptimizer.git
+[submodule "vendor/basis_universal"]
+	path = vendor/basis_universal
+	url = https://github.com/BinomialLLC/basis_universal.git

@@ -93,12 +93,14 @@ namespace vlx::editor
         switchScene(scene);
         m_history.clear();
         m_document.setScene(scene);
+        m_models.setOpenScenes({scene});
     }
 
     void Editor::setProject(project::Project* project)
     {
         m_document.setProject(project);
         m_ui->setProject(project);
+        m_models.removeOutdatedImports();
     }
 
     bool Editor::importModel(const std::filesystem::path& path)
@@ -179,6 +181,7 @@ namespace vlx::editor
 
         m_selection.clear();
         m_history.clear();
+        m_models.freeUnused();
     }
 
     void Editor::updateTitle()

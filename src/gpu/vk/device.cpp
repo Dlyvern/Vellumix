@@ -16,14 +16,21 @@ namespace vlx::gpu
 
     Device::Impl::~Impl()
     {
-        if(context)
-            vkDeviceWaitIdle(context->getDevice());
+        vkDeviceWaitIdle(context->getDevice());
+        deletions->run();
     }
 
     void Device::waitIdle()
     {
+        m_impl->uploader->waitForAll();
+
         if(VkResult result = vkDeviceWaitIdle(m_impl->context->getDevice()); result != VK_SUCCESS)
+        {
             VLX_ERROR("Failed to wait for device idle: {}", vk::vkResultToString(result));
+            return;
+        }
+
+        m_impl->deletions->run();
     }
 
     MemoryStats Device::getMemoryStats() const
@@ -46,6 +53,7 @@ namespace vlx::gpu
             MemoryHeapStats heap;
             heap.budget = budgets[i].budget;
             heap.usage = budgets[i].usage;
+            heap.spare = budgets[i].statistics.blockBytes - budgets[i].statistics.allocationBytes;
             heap.size = properties->memoryHeaps[i].size;
             heap.deviceLocal = (properties->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
             stats.heaps.push_back(heap);
@@ -81,17 +89,19 @@ namespace vlx::gpu
         if(!bindlessSet)
             return nullptr;
 
-        auto texturePool = std::make_unique<vk::TexturePool>(*context, *bindlessSet, *uploader);
+        auto deletions = std::make_unique<vk::DeletionQueue>();
+        auto texturePool = std::make_unique<vk::TexturePool>(*context, *bindlessSet, *uploader, *deletions);
 
         if(!texturePool->createDefaultTexture())
             return nullptr;
 
-        auto pipelinePool = std::make_unique<vk::PipelinePool>(*context, *bindlessSet);
-        auto bufferPool = std::make_unique<vk::BufferPool>(*context, *uploader);
+        auto pipelinePool = std::make_unique<vk::PipelinePool>(*context, *bindlessSet, *deletions);
+        auto bufferPool = std::make_unique<vk::BufferPool>(*context, *uploader, *deletions);
 
         auto impl = std::make_unique<Impl>();
         impl->context = std::move(context);
         impl->uploader = std::move(uploader);
+        impl->deletions = std::move(deletions);
         impl->bindlessSet = std::move(bindlessSet);
         impl->texturePool = std::move(texturePool);
         impl->pipelinePool = std::move(pipelinePool);

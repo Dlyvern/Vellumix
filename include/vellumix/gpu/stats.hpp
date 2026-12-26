@@ -37,6 +37,7 @@ namespace vlx::gpu
     {
         uint64_t budget{0};
         uint64_t usage{0};
+        uint64_t spare{0};
         uint64_t size{0};
         bool deviceLocal{false};
     };

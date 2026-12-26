@@ -19,6 +19,7 @@ namespace vlx::ui
 
         const Bitmap* getBitmap() const;
         const std::string& getPlaceholder() const;
+        std::string getPlaceholderLetter() const;
         float getRadius() const;
 
     protected:

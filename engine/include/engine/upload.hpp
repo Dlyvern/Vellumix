@@ -16,7 +16,7 @@ namespace vlx::engine
 {
     std::unique_ptr<gpu::Texture> uploadTexture(gpu::Device& device, const assets::TextureData& data, bool srgb);
 
-    bool uploadMesh(const std::shared_ptr<GeometryBuffer>& geometry, const assets::MeshData& data, std::span<const MaterialId> materials, Mesh& out);
+    bool uploadMesh(const std::shared_ptr<GeometryBuffer>& geometry, GeometryRange range, const assets::MeshData& data, std::span<const MaterialId> materials, Mesh& out);
 } //namespace vlx::engine
 
 #endif //VLX_ENGINE_UPLOAD_HPP

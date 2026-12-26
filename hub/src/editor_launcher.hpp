@@ -15,16 +15,20 @@ namespace vlx::folio
         {
             Idle,
             Running,
+            NotStarted,
             Failed
         };
 
         void open(const project::Project& project);
         void update();
+        void forgetFailure();
 
         State getState() const;
+        const project::Project& getProject() const;
 
     private:
         std::unique_ptr<platform::ChildProcess> m_editor;
+        project::Project m_project;
         State m_state{State::Idle};
     };
 } //namespace vlx::folio

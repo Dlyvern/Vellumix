@@ -9,6 +9,9 @@ const uint k_maxPlanes = 12u;
 const uint k_startsObject = 1u;
 const uint k_transparent = 2u;
 
+const uint k_onlyLightBlockers = 1u;
+const uint k_onlyMovedObjects = 2u;
+
 struct Bounds
 {
     float minimum[3];
@@ -70,7 +73,7 @@ struct View
     vec4 planes[k_maxPlanes];
     Counter counter;
     uint planeCount;
-    uint lightBlockersOnly;
+    uint drawFilter;
     vec3 viewer;
     float errorPerMetre;
     float error;
@@ -141,6 +144,8 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Cu
     uint itemCount;
     uint groupCount;
     uint batchCount;
+    uint trackedObjectCount;
+    Objects previousObjects;
 };
 
 layout(push_constant) uniform PushConstants

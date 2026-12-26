@@ -4,6 +4,7 @@
 #include "vellumix/core/pool.hpp"
 #include "context.hpp"
 #include "bindless_set.hpp"
+#include "deletion_queue.hpp"
 
 #include "vellumix/gpu/pipeline.hpp"
 
@@ -25,7 +26,7 @@ namespace vlx::gpu::vk
     public:
         static constexpr uint32_t k_pushConstantSize = 128;
 
-        explicit PipelinePool(Context& context, BindlessSet& bindless);
+        PipelinePool(Context& context, BindlessSet& bindless, DeletionQueue& deletions);
         ~PipelinePool();
 
         using Pool::get;
@@ -41,6 +42,7 @@ namespace vlx::gpu::vk
     private:
         Context& m_context;
         BindlessSet& m_bindless;
+        DeletionQueue& m_deletions;
         std::vector<std::pair<GraphicsPipelineDesc, PipelineHandle>> m_known;
         std::vector<std::pair<ComputePipelineDesc, PipelineHandle>> m_knownCompute;
     };

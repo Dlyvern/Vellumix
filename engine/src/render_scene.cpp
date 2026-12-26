@@ -39,7 +39,7 @@ namespace vlx::engine
         }
     } //namespace
 
-    RenderScene::RenderScene(gpu::Device& device) : m_objectTable(device), m_materialTable(device), m_boundsTable(device), m_itemTable(device), m_levelTable(device), m_instanceTable(device), m_itemGroupTable(device)
+    RenderScene::RenderScene(gpu::Device& device) : m_objectTable(device, SceneTable::k_copiesWithPrevious), m_materialTable(device), m_boundsTable(device), m_itemTable(device), m_levelTable(device), m_instanceTable(device), m_itemGroupTable(device)
     {
 
     }
@@ -56,9 +56,20 @@ namespace vlx::engine
 
     void RenderScene::findOutdatedData()
     {
-        m_objectTable.markChanges(std::as_bytes(std::span(m_previousObjectData)), std::as_bytes(std::span(m_objectData)));
+        const bool objectsChanged = m_objectTable.markChanges(std::as_bytes(std::span(m_previousObjectData)), std::as_bytes(std::span(m_objectData)));
+
         m_materialTable.markChanges(std::as_bytes(std::span(m_previousMaterials)), std::as_bytes(std::span(m_materials)));
         m_boundsTable.markChanges(std::as_bytes(std::span(m_previousBounds)), std::as_bytes(std::span(m_bounds)));
+
+        m_trackedObjects = objectsChanged ? countTrackedObjects() : 0;
+    }
+
+    uint32_t RenderScene::countTrackedObjects() const
+    {
+        const auto isSameObject = [](const RenderObject& current, const RenderObject& previous) { return current.entity == previous.entity && current.mesh == previous.mesh; };
+        const auto end = std::mismatch(m_objects.begin(), m_objects.end(), m_previousObjects.begin(), m_previousObjects.end(), isSameObject).first;
+
+        return static_cast<uint32_t>(end - m_objects.begin());
     }
 
     bool RenderScene::upload(gpu::CommandList& commands)
@@ -67,6 +78,7 @@ namespace vlx::engine
             return true;
 
         m_objectsAddress = m_objectTable.upload(commands, std::as_bytes(std::span(m_objectData)));
+        m_previousObjectsAddress = m_objectTable.getPreviousAddress();
         m_materialsAddress = m_materialTable.upload(commands, std::as_bytes(std::span(m_materials)));
 
         return m_objectsAddress != 0 && m_materialsAddress != 0 && uploadItems(commands);
@@ -277,9 +289,24 @@ namespace vlx::engine
         return m_lightProbes;
     }
 
+    bool RenderScene::hasMovedObjects() const
+    {
+        return m_trackedObjects > 0 && m_previousObjectsAddress != 0;
+    }
+
+    uint32_t RenderScene::getTrackedObjectCount() const
+    {
+        return m_trackedObjects;
+    }
+
     uint64_t RenderScene::getObjectsAddress() const
     {
         return m_objectsAddress;
+    }
+
+    uint64_t RenderScene::getPreviousObjectsAddress() const
+    {
+        return m_previousObjectsAddress;
     }
 
     uint64_t RenderScene::getMaterialsAddress() const
@@ -386,6 +413,7 @@ namespace vlx::engine
             m_bounds.push_back(math::transform(mesh->bounds, model));
 
             RenderObject& object = m_objects.emplace_back();
+            object.entity = entity.getId();
             object.mesh = staticMesh.mesh;
             object.firstItem = static_cast<uint32_t>(m_items.size());
 
@@ -399,7 +427,7 @@ namespace vlx::engine
 
                 const uint64_t key = makeSortKey(isMasked, isMirrored, isTransparent, staticMesh.mesh.index, materialIndex);
 
-                m_items.push_back({key, mesh->geometry.get(), section.levels.data(), static_cast<uint32_t>(section.levels.size()), mesh->firstVertex, section.firstIndex, section.indexCount, materialIndex, objectIndex});
+                m_items.push_back({key, mesh->geometry.get(), section.levels.data(), static_cast<uint32_t>(section.levels.size()), mesh->firstVertex, section.firstIndex, section.indexCount, materialIndex, objectIndex, staticMesh.mesh.generation});
             }
 
             object.itemCount = static_cast<uint32_t>(m_items.size()) - object.firstItem;

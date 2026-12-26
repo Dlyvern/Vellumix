@@ -28,10 +28,28 @@ namespace vlx::ui
         constexpr std::array k_ranges{Range{0x20, 95}, Range{0xA0, 224}, Range{0x400, 256}, Range{0x2010, 23}};
         constexpr uint32_t k_minAtlasSide = 256;
         constexpr uint32_t k_maxAtlasSide = 4096;
-        constexpr char32_t k_fallbackCharacter = U'?';
+        constexpr int k_fallbackCharacter = '?';
+
+        std::vector<int> collectCharacters(std::string_view wanted)
+        {
+            const bool all = wanted.empty();
+            std::vector<int> chosen{k_fallbackCharacter};
+
+            while(!wanted.empty())
+                chosen.push_back(static_cast<int>(takeCharacter(wanted)));
+
+            std::vector<int> characters;
+
+            for(const Range& range : k_ranges)
+                for(int character = range.first; character < range.first + range.count; ++character)
+                    if(all || std::ranges::find(chosen, character) != chosen.end())
+                        characters.push_back(character);
+
+            return characters;
+        }
     } //namespace
 
-    std::unique_ptr<Font> Font::load(const std::filesystem::path& path, float size, float scale)
+    std::unique_ptr<Font> Font::load(const std::filesystem::path& path, float size, float scale, std::string_view characters)
     {
         if(size <= 0.0f || scale <= 0.0f)
         {
@@ -56,17 +74,14 @@ namespace vlx::ui
 
         const float pixelSize = size * scale;
 
-        std::array<std::vector<stbtt_packedchar>, k_ranges.size()> packed;
-        std::array<stbtt_pack_range, k_ranges.size()> ranges{};
+        std::vector<int> packedCharacters = collectCharacters(characters);
+        std::vector<stbtt_packedchar> packed(packedCharacters.size());
 
-        for(size_t i = 0; i < k_ranges.size(); ++i)
-        {
-            packed[i].resize(k_ranges[i].count);
-            ranges[i].font_size = STBTT_POINT_SIZE(pixelSize);
-            ranges[i].first_unicode_codepoint_in_range = k_ranges[i].first;
-            ranges[i].num_chars = k_ranges[i].count;
-            ranges[i].chardata_for_range = packed[i].data();
-        }
+        stbtt_pack_range packRange{};
+        packRange.font_size = STBTT_POINT_SIZE(pixelSize);
+        packRange.array_of_unicode_codepoints = packedCharacters.data();
+        packRange.num_chars = static_cast<int>(packedCharacters.size());
+        packRange.chardata_for_range = packed.data();
 
         bool fits = false;
 
@@ -81,7 +96,7 @@ namespace vlx::ui
             if(!stbtt_PackBegin(&context, font->m_atlas.data(), static_cast<int>(side), static_cast<int>(side), 0, 1, nullptr))
                 break;
 
-            fits = stbtt_PackFontRanges(&context, file.data(), 0, ranges.data(), static_cast<int>(ranges.size())) != 0;
+            fits = stbtt_PackFontRanges(&context, file.data(), 0, &packRange, 1) != 0;
             stbtt_PackEnd(&context);
         }
 
@@ -106,12 +121,21 @@ namespace vlx::ui
 
         Glyph fallback;
 
-        if(stbtt_FindGlyphIndex(&info, k_fallbackCharacter))
-            fallback = makeGlyph(packed[0][k_fallbackCharacter - k_ranges[0].first]);
+        const auto findGlyph = [&](int character)
+        {
+            const auto found = std::ranges::lower_bound(packedCharacters, character);
 
-        for(size_t i = 0; i < k_ranges.size(); ++i)
-            for(int j = 0; j < k_ranges[i].count; ++j)
-                font->m_glyphs.push_back(stbtt_FindGlyphIndex(&info, k_ranges[i].first + j) ? makeGlyph(packed[i][j]) : fallback);
+            if(found == packedCharacters.end() || *found != character || !stbtt_FindGlyphIndex(&info, character))
+                return fallback;
+
+            return makeGlyph(packed[static_cast<size_t>(found - packedCharacters.begin())]);
+        };
+
+        fallback = findGlyph(k_fallbackCharacter);
+
+        for(const Range& range : k_ranges)
+            for(int i = 0; i < range.count; ++i)
+                font->m_glyphs.push_back(findGlyph(range.first + i));
 
         font->m_glyphs.push_back(fallback);
 

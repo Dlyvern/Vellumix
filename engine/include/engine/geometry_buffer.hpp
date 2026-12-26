@@ -6,6 +6,7 @@
 #include "vellumix/gpu/buffer.hpp"
 #include "vellumix/gpu/command_list.hpp"
 #include "vellumix/gpu/device.hpp"
+#include "vellumix/gpu/range_allocator.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,32 +18,35 @@ namespace vlx::engine
 {
     struct GeometryRange
     {
-        uint32_t firstVertex{0};
-        uint32_t firstIndex{0};
+        gpu::Range vertices;
+        gpu::Range indices;
+
+        uint32_t getFirstVertex() const { return static_cast<uint32_t>(vertices.getOffset()); }
+        uint32_t getFirstIndex() const { return static_cast<uint32_t>(indices.getOffset()); }
     };
 
     class GeometryBuffer
     {
     public:
         static std::shared_ptr<GeometryBuffer> create(gpu::Device& device, size_t vertexCount, size_t indexCount);
+        static uint64_t getMemorySize(size_t vertexCount, size_t indexCount);
 
         GeometryBuffer(const GeometryBuffer&) = delete;
         GeometryBuffer& operator=(const GeometryBuffer&) = delete;
 
-        bool fits(size_t vertexCount, size_t indexCount) const;
-        std::optional<GeometryRange> add(std::span<const assets::MeshVertex> vertices, std::span<const uint32_t> indices);
+        bool hasRoom(size_t vertexCount, size_t indexCount) const;
+        std::optional<GeometryRange> allocate(size_t vertexCount, size_t indexCount);
+        bool write(const GeometryRange& range, std::span<const assets::MeshVertex> vertices, std::span<const uint32_t> indices);
 
         void bind(gpu::CommandList& commands) const;
 
     private:
-        GeometryBuffer(std::unique_ptr<gpu::Buffer> vertices, std::unique_ptr<gpu::Buffer> indices, size_t vertexCount, size_t indexCount);
+        GeometryBuffer() = default;
 
         std::unique_ptr<gpu::Buffer> m_vertices;
         std::unique_ptr<gpu::Buffer> m_indices;
-        size_t m_vertexCount{0};
-        size_t m_indexCount{0};
-        size_t m_usedVertices{0};
-        size_t m_usedIndices{0};
+        std::unique_ptr<gpu::RangeAllocator> m_vertexRanges;
+        std::unique_ptr<gpu::RangeAllocator> m_indexRanges;
     };
 } //namespace vlx::engine
 

@@ -10,6 +10,7 @@
 #include "texture_pool.hpp"
 #include "buffer_pool.hpp"
 #include "bindless_set.hpp"
+#include "deletion_queue.hpp"
 #include "uploader.hpp"
 
 namespace vlx::gpu
@@ -20,6 +21,7 @@ namespace vlx::gpu
 
         std::unique_ptr<vk::Context> context{nullptr};
         std::unique_ptr<vk::Uploader> uploader{nullptr};
+        std::unique_ptr<vk::DeletionQueue> deletions{nullptr};
         std::unique_ptr<vk::BindlessSet> bindlessSet{nullptr};
         std::unique_ptr<vk::TexturePool> texturePool{nullptr};
         std::unique_ptr<vk::PipelinePool> pipelinePool{nullptr};

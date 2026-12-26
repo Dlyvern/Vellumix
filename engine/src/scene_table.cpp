@@ -5,7 +5,7 @@
 
 namespace vlx::engine
 {
-    SceneTable::SceneTable(gpu::Device& device) : m_device(device)
+    SceneTable::SceneTable(gpu::Device& device, size_t copyCount) : m_device(device), m_copies(copyCount)
     {
 
     }
@@ -15,9 +15,10 @@ namespace vlx::engine
         return (bytes + k_blockBytes - 1) / k_blockBytes;
     }
 
-    void SceneTable::markChanges(std::span<const std::byte> previous, std::span<const std::byte> current)
+    bool SceneTable::markChanges(std::span<const std::byte> previous, std::span<const std::byte> current)
     {
         const size_t blockCount = getBlockCount(current.size());
+        bool changed = false;
 
         for(Copy& copy : m_copies)
             copy.outdated.resize(blockCount, 1);
@@ -32,7 +33,11 @@ namespace vlx::engine
 
             for(Copy& copy : m_copies)
                 copy.outdated[block] = 1;
+
+            changed = true;
         }
+
+        return changed;
     }
 
     void SceneTable::markAll()
@@ -87,5 +92,14 @@ namespace vlx::engine
 
         commands.transition(*copy.buffer, gpu::BufferState::Read);
         return copy.buffer->getDeviceAddress();
+    }
+
+    uint64_t SceneTable::getPreviousAddress() const
+    {
+        if(m_frame < 2)
+            return 0;
+
+        const Copy& copy = m_copies[(m_frame - 2) % m_copies.size()];
+        return copy.buffer ? copy.buffer->getDeviceAddress() : 0;
     }
 } //namespace vlx::engine

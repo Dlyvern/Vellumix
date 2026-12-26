@@ -3,6 +3,7 @@
 
 #include "vellumix/core/pool.hpp"
 #include "context.hpp"
+#include "deletion_queue.hpp"
 #include "uploader.hpp"
 
 #include "vellumix/gpu/buffer.hpp"
@@ -21,14 +22,13 @@ namespace vlx::gpu::vk
         VkDeviceAddress address{0};
         uint64_t size{0};
         void* mapped{nullptr};
-        UploadTicket upload{0};
         std::optional<BufferState> state;
     };
 
     class BufferPool : private core::Pool<BufferSlot, BufferHandle>
     {
     public:
-        explicit BufferPool(Context& context, Uploader& uploader);
+        BufferPool(Context& context, Uploader& uploader, DeletionQueue& deletions);
         ~BufferPool();
 
         using Pool::get;
@@ -45,6 +45,7 @@ namespace vlx::gpu::vk
 
         Context& m_context;
         Uploader& m_uploader;
+        DeletionQueue& m_deletions;
     };
 
 } //namespace vlx::gpu::vk

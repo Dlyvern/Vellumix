@@ -7,6 +7,7 @@
 #include "draw_list.hpp"
 #include "gpu_draw_list.hpp"
 #include "light_clusters.hpp"
+#include "object_motion.hpp"
 #include "probe_renderer.hpp"
 #include "render_scene.hpp"
 #include "shadow_renderer.hpp"
@@ -28,7 +29,6 @@ namespace vlx::engine
     namespace
     {
         constexpr uint32_t k_noTexture = 0xFFFFFFFFu;
-        constexpr uint32_t k_alphaMaskConstant = 0;
         constexpr size_t k_maxProbeLights = 256;
         constexpr float k_prepassDepthBias = 2.0f;
 
@@ -58,9 +58,10 @@ namespace vlx::engine
             uint64_t probeLights{0};
             uint32_t probeLightCount{0};
             uint32_t occlusionTexture{k_noTexture};
+            float textureBias{0.0f};
         };
 
-        static_assert(offsetof(SceneGpuData, clusterTileScale) == 80 && offsetof(SceneGpuData, shadows) == 88 && offsetof(SceneGpuData, lights) == 96 && offsetof(SceneGpuData, cloudShadowOrigin) == 120 && offsetof(SceneGpuData, skyScale) == 128 && offsetof(SceneGpuData, cloudShadowTexture) == 148 && offsetof(SceneGpuData, probes) == 152 && offsetof(SceneGpuData, probeLightCount) == 168 && offsetof(SceneGpuData, occlusionTexture) == 172, "SceneGpuData must match the shader SceneData block");
+        static_assert(offsetof(SceneGpuData, clusterTileScale) == 80 && offsetof(SceneGpuData, shadows) == 88 && offsetof(SceneGpuData, lights) == 96 && offsetof(SceneGpuData, cloudShadowOrigin) == 120 && offsetof(SceneGpuData, skyScale) == 128 && offsetof(SceneGpuData, cloudShadowTexture) == 148 && offsetof(SceneGpuData, probes) == 152 && offsetof(SceneGpuData, probeLightCount) == 168 && offsetof(SceneGpuData, occlusionTexture) == 172 && offsetof(SceneGpuData, textureBias) == 176, "SceneGpuData must match the shader SceneData block");
 
         bool isVisible(const math::Frustum& frustum, const LightBounds& bounds)
         {
@@ -88,6 +89,7 @@ namespace vlx::engine
         renderer->m_drawList = GpuDrawList::create(device);
         renderer->m_tileDrawList = GpuDrawList::create(device, k_tileDrawListBytes);
         renderer->m_drawCounters = DrawCounters::create(device);
+        renderer->m_objectMotion = ObjectMotion::create(depthFormat);
 
         ScenePipelines& pipelines = *renderer->m_pipelines;
         pipelines.lit.opaque = makeMeshPipeline();
@@ -107,7 +109,7 @@ namespace vlx::engine
         pipelines.depth.masked.cullMode = gpu::CullMode::None;
         pipelines.depth.masked.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/shadow_masked.frag.spv");
 
-        if(!renderer->m_shadows || !renderer->m_probes || !renderer->m_ambientOcclusion || !renderer->m_drawList || !renderer->m_tileDrawList || !renderer->m_drawCounters)
+        if(!renderer->m_shadows || !renderer->m_probes || !renderer->m_ambientOcclusion || !renderer->m_drawList || !renderer->m_tileDrawList || !renderer->m_drawCounters || !renderer->m_objectMotion)
             return nullptr;
 
         if(pipelines.lit.opaque.vertexShader.empty() || pipelines.lit.opaque.fragmentShader.empty() || pipelines.depth.masked.fragmentShader.empty())
@@ -230,6 +232,14 @@ namespace vlx::engine
         graph.addPass(std::move(scenePass));
     }
 
+    void SceneRenderer::addObjectMotionPass(graph::RenderGraph& graph, graph::TargetHandle motion)
+    {
+        auto pass = std::make_unique<graph::RenderGraphPass>();
+        pass->name = "Object motion";
+        pass->execute = [this, motion](gpu::CommandList& commands) { renderObjectMotion(commands, motion); };
+        graph.addPass(std::move(pass));
+    }
+
     void SceneRenderer::setScene(Scene* scene)
     {
         m_scene = scene;
@@ -245,6 +255,36 @@ namespace vlx::engine
         m_sky = sky;
     }
 
+    void SceneRenderer::setJitter(const math::Vec2& pixels)
+    {
+        m_jitter = pixels;
+    }
+
+    const math::Vec2& SceneRenderer::getJitter() const
+    {
+        return m_jitter;
+    }
+
+    void SceneRenderer::setTextureBias(float bias)
+    {
+        m_textureBias = bias;
+    }
+
+    float SceneRenderer::getTextureBias() const
+    {
+        return m_textureBias;
+    }
+
+    void SceneRenderer::setObjectMotion(bool enabled)
+    {
+        m_objectMotionEnabled = enabled;
+    }
+
+    bool SceneRenderer::isObjectMotion() const
+    {
+        return m_objectMotionEnabled;
+    }
+
     graph::TargetHandle SceneRenderer::getDepthTarget() const
     {
         return m_depth;
@@ -254,6 +294,7 @@ namespace vlx::engine
     {
         m_gathered = false;
         m_occlusionReady = false;
+        m_movedView.reset();
         m_stats = {};
 
         if(m_sky)
@@ -301,6 +342,14 @@ namespace vlx::engine
         m_stats.probeTriangles = m_drawCounters->getCounts(DrawGroup::Probes).triangles;
     }
 
+    math::Mat4 SceneRenderer::getJitteredViewProjection(const Camera& camera) const
+    {
+        const gpu::Extent2D extent = m_graph->getExtent(m_output);
+        const math::Vec3 shift{2.0f * m_jitter.x / static_cast<float>(std::max(extent.width, 1u)), 2.0f * m_jitter.y / static_cast<float>(std::max(extent.height, 1u)), 0.0f};
+
+        return math::translate(math::identity(), shift) * camera.getProjectionMatrix() * camera.getViewMatrix();
+    }
+
     void SceneRenderer::cull(gpu::CommandList& commands, const Camera& camera)
     {
         const float height = static_cast<float>(std::max(m_graph->getExtent(m_output).height, 1u));
@@ -313,8 +362,14 @@ namespace vlx::engine
         else
             detail.errorPerMetre = 2.0f * std::tan(math::radians(camera.getFOV()) * 0.5f) / height;
 
+        const math::Frustum frustum = math::makeFrustum(camera.getProjectionMatrix() * camera.getViewMatrix());
+
         m_drawList->clear();
-        m_cameraView = m_drawList->addView(math::makeFrustum(camera.getProjectionMatrix() * camera.getViewMatrix()), detail, DrawFilter::Everything, m_drawCounters->getAddress(DrawGroup::Camera));
+        m_cameraView = m_drawList->addView(frustum, detail, DrawFilter::Everything, m_drawCounters->getAddress(DrawGroup::Camera));
+
+        if(m_objectMotionEnabled && m_renderScene->hasMovedObjects())
+            m_movedView = m_drawList->addView(frustum, detail, DrawFilter::MovedObjects, m_drawCounters->getAddress(DrawGroup::MovedObjects));
+
         m_shadows->addSunViews(*m_drawList, *m_drawCounters);
         m_drawList->cull(commands, *m_renderScene);
     }
@@ -329,7 +384,7 @@ namespace vlx::engine
 
     void SceneRenderer::renderDepth(gpu::CommandList& commands, const Camera& camera)
     {
-        m_drawList->record(commands, *m_renderScene, m_cameraView, camera.getProjectionMatrix() * camera.getViewMatrix(), m_pipelines->depth);
+        m_drawList->record(commands, *m_renderScene, m_cameraView, getJitteredViewProjection(camera), m_pipelines->depth);
     }
 
     void SceneRenderer::renderAmbientOcclusion(gpu::CommandList& commands)
@@ -350,9 +405,7 @@ namespace vlx::engine
         if(sceneData == 0)
             return;
 
-        const math::Mat4 viewProjection = camera.getProjectionMatrix() * camera.getViewMatrix();
-
-        m_drawList->record(commands, *m_renderScene, m_cameraView, viewProjection, m_pipelines->lit, sceneData);
+        m_drawList->record(commands, *m_renderScene, m_cameraView, getJitteredViewProjection(camera), m_pipelines->lit, sceneData);
 
         if(showsLighting(m_debugView))
             m_probes->drawProbes(commands, camera, m_probeData);
@@ -370,6 +423,26 @@ namespace vlx::engine
         m_stats.redrawnShadowTiles = shadows.redrawnTiles;
         m_stats.shadowedLights = shadows.shadowedLights;
         m_stats.shadowCastingLights = shadows.shadowCastingLights;
+    }
+
+    void SceneRenderer::renderObjectMotion(gpu::CommandList& commands, graph::TargetHandle motion)
+    {
+        if(!m_camera)
+            return;
+
+        m_objectMotion->setViewProjection(m_camera->getProjectionMatrix() * m_camera->getViewMatrix());
+
+        if(!m_gathered || !m_movedView)
+            return;
+
+        const gpu::TextureHandle target = m_graph->getTexture(motion);
+        const gpu::DepthAttachment depth{m_graph->getTexture(m_depth), true, true};
+
+        if(!target.valid() || !depth.texture.valid() || !commands.beginRendering(target, std::nullopt, depth))
+            return;
+
+        m_objectMotion->draw(commands, *m_renderScene, *m_drawList, *m_movedView, getJitteredViewProjection(*m_camera));
+        commands.endRendering();
     }
 
     void SceneRenderer::setAmbientIlluminance(const math::Vec3& illuminance)
@@ -573,6 +646,7 @@ namespace vlx::engine
         data.cameraForward = camera.getForward();
         data.shadows = m_shadowData;
         data.probes = m_probeData;
+        data.textureBias = m_textureBias;
 
         if(m_occlusionReady)
             data.occlusionTexture = m_graph->getTextureIndex(m_ambientOcclusion->getResult());

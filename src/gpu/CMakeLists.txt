@@ -13,6 +13,8 @@ add_library(vellumix_gpu STATIC
     vk/texture.cpp
     vk/bindless_set.cpp
     vk/uploader.cpp
+    vk/deletion_queue.cpp
+    vk/range_allocator.cpp
 )
 add_library(vellumix::gpu ALIAS vellumix_gpu)
 

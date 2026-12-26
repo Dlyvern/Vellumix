@@ -19,10 +19,11 @@
 
 namespace vlx::engine
 {
-    enum class DrawFilter
+    enum class DrawFilter : uint32_t
     {
         Everything,
-        LightBlockers
+        LightBlockers,
+        MovedObjects
     };
 
     struct DetailLimit
@@ -58,7 +59,7 @@ namespace vlx::engine
             std::array<math::Vec4, 12> planes{};
             uint64_t counter{0};
             uint32_t planeCount{0};
-            uint32_t lightBlockersOnly{0};
+            DrawFilter filter{DrawFilter::Everything};
             DetailLimit detail;
             std::array<float, 3> padding{};
         };
@@ -78,6 +79,8 @@ namespace vlx::engine
             uint32_t itemCount{0};
             uint32_t groupCount{0};
             uint32_t batchCount{0};
+            uint32_t trackedObjectCount{0};
+            uint64_t previousObjects{0};
         };
 
         GpuDrawList(gpu::Device& device, uint64_t memoryBudget);

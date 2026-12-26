@@ -32,8 +32,6 @@ namespace vlx::engine
     {
         constexpr int k_formatVersion = 1;
 
-        using LoadedModels = std::unordered_map<assets::AssetId, const Model*>;
-
         constexpr std::array<std::pair<Primitive, std::string_view>, 2> k_primitiveNames{{
             {Primitive::Cube, "cube"},
             {Primitive::Sphere, "sphere"}
@@ -232,7 +230,7 @@ namespace vlx::engine
             entity.add<T>(std::move(component));
         }
 
-        void loadStaticMesh(const nlohmann::json& json, Entity entity, ModelLoader& models, LoadedModels& loaded)
+        void loadStaticMesh(const nlohmann::json& json, Entity entity, ModelLoader& models)
         {
             const auto found = json.find("staticMesh");
 
@@ -246,24 +244,10 @@ namespace vlx::engine
                 return;
             }
 
-            components::MissingMesh reference;
-            fromJson(*found, reference);
-
-            const auto [entry, isNew] = loaded.try_emplace(reference.asset, nullptr);
-
-            if(isNew)
-                entry->second = models.load(reference.asset);
-
-            const Model* model = entry->second;
-            const MeshId mesh = model ? models.findMesh(*model, reference.mesh) : MeshId{};
-
-            if(mesh.valid())
-                entity.add<components::StaticMesh>(components::StaticMesh{mesh});
-            else
-                entity.add<components::MissingMesh>(std::move(reference));
+            loadComponent<components::MissingMesh>(json, "staticMesh", entity);
         }
 
-        void loadEntities(const nlohmann::json& json, Scene& scene, ModelLoader& models, LoadedModels& loaded)
+        void loadEntities(const nlohmann::json& json, Scene& scene, ModelLoader& models)
         {
             std::vector<Entity> entities;
 
@@ -280,12 +264,38 @@ namespace vlx::engine
                 if(const auto name = entityJson.find("name"); name != entityJson.end())
                     entity.add<components::Name>(components::Name{name->get<std::string>()});
 
-                loadStaticMesh(entityJson, entity, models, loaded);
+                loadStaticMesh(entityJson, entity, models);
                 loadComponent<components::DirectionalLight>(entityJson, "directionalLight", entity);
                 loadComponent<components::PointLight>(entityJson, "pointLight", entity);
                 loadComponent<components::SpotLight>(entityJson, "spotLight", entity);
                 loadComponent<components::Sky>(entityJson, "sky", entity);
                 loadComponent<components::LightProbes>(entityJson, "lightProbes", entity);
+            }
+        }
+
+        void loadMissingMeshes(Scene& scene, ModelLoader& models)
+        {
+            std::vector<Entity> entities;
+            scene.each<components::MissingMesh>([&entities](Entity entity, components::MissingMesh&) { entities.push_back(entity); });
+
+            std::unordered_map<assets::AssetId, const Model*> loaded;
+
+            for(Entity entity : entities)
+            {
+                const components::MissingMesh& missing = *entity.get<components::MissingMesh>();
+                const auto [entry, isNew] = loaded.try_emplace(missing.asset, nullptr);
+
+                if(isNew)
+                    entry->second = models.load(missing.asset);
+
+                const Model* model = entry->second;
+                const MeshId mesh = model ? models.findMesh(*model, missing.mesh) : MeshId{};
+
+                if(!mesh.valid())
+                    continue;
+
+                entity.remove<components::MissingMesh>();
+                entity.add<components::StaticMesh>(components::StaticMesh{mesh});
             }
         }
 
@@ -419,12 +429,12 @@ namespace vlx::engine
                 return false;
             }
 
-            LoadedModels loaded;
             Scene check("Check");
-            loadEntities(json, check, models, loaded);
+            loadEntities(json, check, models);
 
             scene.clear();
-            loadEntities(json, scene, models, loaded);
+            loadEntities(json, scene, models);
+            loadMissingMeshes(scene, models);
 
             std::unordered_set<assets::AssetId> missingAssets;
 

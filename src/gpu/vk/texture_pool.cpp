@@ -8,10 +8,11 @@
 
 #include <algorithm>
 #include <bit>
+#include <optional>
 
 namespace vlx::gpu::vk
 {
-    TexturePool::TexturePool(Context& context, BindlessSet& bindless, Uploader& uploader) : m_context(context), m_bindless(bindless), m_uploader(uploader)
+    TexturePool::TexturePool(Context& context, BindlessSet& bindless, Uploader& uploader, DeletionQueue& deletions) : m_context(context), m_bindless(bindless), m_uploader(uploader), m_deletions(deletions)
     {
 
     }
@@ -187,28 +188,29 @@ namespace vlx::gpu::vk
 
     void TexturePool::destroy(TextureHandle handle)
     {
-        auto resource = get(handle);
+        const std::optional<TextureSlot> slot = detach(handle);
 
-        if(!resource)
+        if(!slot)
             return;
 
-        m_uploader.wait(resource->upload);
-
-        if(resource->sampled && handle.index != m_defaultTexture.index)
+        if(!slot->allocation)
         {
-            if(auto defaultTexture = get(m_defaultTexture))
-                m_bindless.setTexture(handle.index, defaultTexture->view);
+            vkDestroyImageView(m_context.getDevice(), slot->view, nullptr);
+            reuse(handle.index);
+            return;
         }
 
-        // TODO Ensure the GPU has finished executing all commands that
-        // reference the image. make delete queue
-        if(resource->view)
-            vkDestroyImageView(m_context.getDevice(), resource->view, nullptr);
+        m_deletions.add([this, slot = *slot, index = handle.index]
+        {
+            const TextureSlot* defaultTexture = get(m_defaultTexture);
 
-        if(resource->allocation && resource->image)
-            vmaDestroyImage(m_context.getAllocator(), resource->image, resource->allocation);
+            if(slot.sampled && defaultTexture)
+                m_bindless.setTexture(index, defaultTexture->view);
 
-        remove(handle);
+            vkDestroyImageView(m_context.getDevice(), slot.view, nullptr);
+            vmaDestroyImage(m_context.getAllocator(), slot.image, slot.allocation);
+            reuse(index);
+        });
     }
 
     bool TexturePool::update(TextureHandle handle, const void* data, uint64_t dataSize)
@@ -265,12 +267,9 @@ namespace vlx::gpu::vk
         textureUpload.layout = slot.layout;
         textureUpload.data = info.data;
 
-        const UploadTicket ticket = m_uploader.uploadTexture(textureUpload);
-
-        if(ticket == 0)
+        if(!m_uploader.uploadTexture(textureUpload))
             return false;
 
-        slot.upload = ticket;
         slot.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         return true;
     }

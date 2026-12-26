@@ -1,6 +1,7 @@
 #include "editor_launcher.hpp"
 #include "project_list.hpp"
 #include "projects_page.hpp"
+#include "settings.hpp"
 
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/swapchain.hpp"
@@ -21,6 +22,7 @@
 #include <memory>
 #include <utility>
 
+using vlx::folio::AfterOpen;
 using vlx::folio::EditorLauncher;
 
 namespace
@@ -33,17 +35,20 @@ namespace
     constexpr double k_retrySeconds = 0.05;
     constexpr double k_editorCheckSeconds = 1.0;
 
-    std::filesystem::path getProjectListPath()
+    std::filesystem::path getConfigPath(const char* fileName)
     {
         const std::filesystem::path directory = vlx::platform::getUserConfigDirectory();
-        return directory.empty() ? directory : directory / "Vellumix" / "Folio" / "projects.json";
+        return directory.empty() ? directory : directory / "Vellumix" / "Folio" / fileName;
     }
 } //namespace
 
 int main(int argc, char** argv)
 {
-    vlx::folio::ProjectList projects(getProjectListPath());
+    vlx::folio::ProjectList projects(getConfigPath("projects.json"));
     projects.load();
+
+    vlx::folio::SettingsFile settings(getConfigPath("settings.json"));
+    settings.load();
 
     vlx::project::Project startProject;
     const bool startProjectFailed = argc > 1 && !vlx::project::loadProject(argv[1], startProject);
@@ -117,8 +122,14 @@ int main(int argc, char** argv)
 
     EditorLauncher launcher;
 
-    auto& page = root.add<vlx::folio::ProjectsPage>(projects, launcher, *titleFont);
+    bool opened = false;
+
+    auto& page = root.add<vlx::folio::ProjectsPage>(projects, launcher, settings, *titleFont);
     page.setStretch(1.0f);
+    page.onOpened = [&opened]
+    {
+        opened = true;
+    };
 
     if(startProjectFailed)
         page.setMessage("Could not read the project file Folio was started with");
@@ -141,11 +152,27 @@ int main(int argc, char** argv)
 
     uint32_t drawnWidth{0};
     uint32_t drawnHeight{0};
+    bool wasFocused = true;
 
     while(!window->shouldClose())
     {
+        const AfterOpen afterOpen = settings.getSettings().afterOpen;
+
+        if(std::exchange(opened, false))
+        {
+            if(afterOpen == AfterOpen::Close)
+                break;
+
+            if(afterOpen == AfterOpen::Minimize)
+                window->minimize();
+        }
+
+        const bool wasRunning = launcher.getState() == EditorLauncher::State::Running;
         launcher.update();
         page.update();
+
+        if(wasRunning && launcher.getState() == EditorLauncher::State::Failed && afterOpen == AfterOpen::Minimize)
+            window->restore();
 
         const bool editorRunning = launcher.getState() == EditorLauncher::State::Running;
 
@@ -189,8 +216,15 @@ int main(int argc, char** argv)
             root.handleInput(window->getInput(), windowScale);
         }
 
-        if(!window->isFocused() || window->wasTitleBarPressed())
+        const bool focused = window->isFocused();
+
+        if(!focused || window->wasTitleBarPressed())
             root.closePopups();
+
+        if(focused && !wasFocused)
+            page.checkFiles();
+
+        wasFocused = focused;
 
         window->setCursorShape(root.getCurrentCursor());
     }

@@ -8,7 +8,8 @@ namespace vlx::engine
     enum class AntiAliasing : uint32_t
     {
         Off = 0,
-        Fxaa = 1
+        Fxaa = 1,
+        Taa = 2
     };
 } //namespace vlx::engine
 

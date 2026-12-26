@@ -69,6 +69,7 @@ namespace vlx::engine
         assets::AssetId source;
         Primitive primitive{Primitive::None};
         std::shared_ptr<const GeometryBuffer> geometry;
+        GeometryRange range;
         uint32_t firstVertex{0};
         std::vector<MeshSection> sections;
         math::AABB bounds;

@@ -24,6 +24,7 @@ namespace vlx::editor
         float emissiveStrength{1.0f};
         engine::TonemapCurve tonemapCurve{engine::TonemapCurve::AgX};
         engine::AntiAliasing antiAliasing{engine::AntiAliasing::Fxaa};
+        float sharpness{0.3f};
         engine::DebugView debugView{engine::DebugView::Lit};
         bool lightClustering{true};
         engine::ShadowSettings shadows;

@@ -18,9 +18,9 @@ namespace vlx::editor::tools
 {
     namespace
     {
-        constexpr std::array<std::string_view, 9> k_views{"lit", "base_color", "normal", "roughness", "metallic", "occlusion", "cascades", "light_count", "emissive"};
+        constexpr std::array<std::string_view, 10> k_views{"lit", "base_color", "normal", "roughness", "metallic", "occlusion", "cascades", "light_count", "emissive", "motion"};
         constexpr std::array<std::string_view, 3> k_curves{"agx", "pbr_neutral", "clamp"};
-        constexpr std::array<std::string_view, 2> k_antiAliasings{"off", "fxaa"};
+        constexpr std::array<std::string_view, 3> k_antiAliasings{"off", "fxaa", "taa"};
         constexpr std::array<std::string_view, 3> k_qualities{"low", "medium", "high"};
         constexpr std::array<uint32_t, 4> k_shadowResolutions{512, 1024, 2048, 4096};
         constexpr std::array<uint32_t, 3> k_localShadowResolutions{512, 1024, 2048};
@@ -53,6 +53,7 @@ namespace vlx::editor::tools
                 {"view", k_views[static_cast<size_t>(settings.debugView)]},
                 {"tonemap", k_curves[static_cast<size_t>(settings.tonemapCurve)]},
                 {"anti_aliasing", k_antiAliasings[static_cast<size_t>(settings.antiAliasing)]},
+                {"sharpness", toNumber(settings.sharpness)},
                 {"exposure", toNumber(settings.exposure)},
                 {"auto_exposure", settings.autoExposure.enabled},
                 {"exposure_compensation", toNumber(settings.autoExposure.compensation)},
@@ -103,6 +104,7 @@ namespace vlx::editor::tools
             readEnum(arguments, "view", k_views, settings.debugView);
             readEnum(arguments, "tonemap", k_curves, settings.tonemapCurve);
             readEnum(arguments, "anti_aliasing", k_antiAliasings, settings.antiAliasing);
+            readClamped(arguments, "sharpness", 0.0f, 1.0f, settings.sharpness);
             readClamped(arguments, "exposure", -6.0f, 18.0f, settings.exposure);
 
             engine::AutoExposureSettings& autoExposure = settings.autoExposure;
@@ -188,9 +190,10 @@ namespace vlx::editor::tools
             .inputSchema = R"({
                 "type": "object",
                 "properties": {
-                    "view": {"type": "string", "enum": ["lit", "base_color", "normal", "roughness", "metallic", "occlusion", "cascades", "light_count", "emissive"], "description": "What the viewport shows. occlusion is the darker one of the material's own occlusion and ambient_occlusion"},
+                    "view": {"type": "string", "enum": ["lit", "base_color", "normal", "roughness", "metallic", "occlusion", "cascades", "light_count", "emissive", "motion"], "description": "What the viewport shows. occlusion is the darker one of the material's own occlusion and ambient_occlusion. motion is how far every pixel moved since the last frame, red sideways, green up and down, black while the camera stands still"},
                     "tonemap": {"type": "string", "enum": ["agx", "pbr_neutral", "clamp"]},
-                    "anti_aliasing": {"type": "string", "enum": ["off", "fxaa"], "description": "Smooths the stairs on edges, only in views that show lighting. Default fxaa. Turn it off to compare with pictures from before it existed"},
+                    "anti_aliasing": {"type": "string", "enum": ["off", "fxaa", "taa"], "description": "Smooths the stairs on edges, only in views that show lighting. Default fxaa. taa mixes about 20 frames, so wait 30 frames after a change before a capture. Turn it off to compare with pictures from before it existed"},
+                    "sharpness": {"type": "number", "minimum": 0, "maximum": 1, "description": "Only with anti_aliasing taa. Makes the picture crisp again after TAA, 0 is off, default 0.3"},
                     "exposure": {"type": "number", "minimum": -6, "maximum": 18, "description": "EV100. Setting it turns auto_exposure off. Sunny day about 15, sunset about 12, dusk about 8, room with a few lamps 2 to 4. Higher is darker"},
                     "auto_exposure": {"type": "boolean", "description": "The camera adapts to the brightness of the picture, default true. After a change of light or view call frames_wait with until_ready before viewport_capture. Off keeps the exposure of that moment"},
                     "exposure_compensation": {"type": "number", "minimum": -5, "maximum": 5, "description": "Auto exposure only. +1 is twice as bright"},

@@ -7,7 +7,7 @@
 
 namespace vlx::gpu::vk
 {
-    BufferPool::BufferPool(Context& context, Uploader& uploader) : m_context(context), m_uploader(uploader)
+    BufferPool::BufferPool(Context& context, Uploader& uploader, DeletionQueue& deletions) : m_context(context), m_uploader(uploader), m_deletions(deletions)
     {
         
     }
@@ -151,12 +151,9 @@ namespace vlx::gpu::vk
 
         if(!(memory & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
         {
-            const UploadTicket ticket = m_uploader.uploadBuffer(slot.buffer, offset, data, size);
-
-            if(ticket == 0)
+            if(!m_uploader.uploadBuffer(slot.buffer, offset, data, size))
                 return false;
 
-            slot.upload = ticket;
             slot.state.reset();
             return true;
         }
@@ -172,16 +169,15 @@ namespace vlx::gpu::vk
 
     void BufferPool::destroy(BufferHandle handle)
     {
-        auto slot = get(handle);
+        const BufferSlot* slot = get(handle);
 
         if(!slot)
             return;
 
-        m_uploader.wait(slot->upload);
-        vkDeviceWaitIdle(m_context.getDevice());
-
-        if(slot->buffer && slot->allocation)
-            vmaDestroyBuffer(m_context.getAllocator(), slot->buffer, slot->allocation);
+        m_deletions.add([allocator = m_context.getAllocator(), buffer = slot->buffer, allocation = slot->allocation]
+        {
+            vmaDestroyBuffer(allocator, buffer, allocation);
+        });
 
         remove(handle);
     }

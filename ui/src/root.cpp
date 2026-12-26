@@ -307,7 +307,7 @@ namespace vlx::ui
 
     Widget* Root::findAt(Widget& widget, math::Vec2 point)
     {
-        if(!widget.m_visible || !widget.m_enabled || widget.m_deleteLater)
+        if(!widget.m_visible || !widget.m_enabled || widget.m_ignoresMouse || widget.m_deleteLater)
             return nullptr;
 
         const math::Vec2 local = point - widget.m_position;

@@ -17,10 +17,12 @@
 #include "engine/auto_exposure.hpp"
 #include "engine/bloom.hpp"
 #include "engine/model_loader.hpp"
+#include "engine/motion_vectors.hpp"
 #include "engine/scene_renderer.hpp"
 #include "engine/sky_renderer.hpp"
 #include "engine/script/script_registry.hpp"
 #include "engine/script/script_runner.hpp"
+#include "engine/temporal_anti_aliasing.hpp"
 #include "engine/tonemapper.hpp"
 #include "engine/world.hpp"
 
@@ -202,6 +204,16 @@ int main(int argc, char** argv)
     if(!tonemapper)
         return 1;
 
+    auto motionVectors = vlx::engine::MotionVectors::create(swapchain->getImageFormat());
+
+    if(!motionVectors)
+        return 1;
+
+    auto temporalAntiAliasing = vlx::engine::TemporalAntiAliasing::create(vlx::gpu::Format::RGBA16Sfloat);
+
+    if(!temporalAntiAliasing)
+        return 1;
+
     vlx::engine::World world;
     auto& scene = world.createScene("Main");
 
@@ -216,6 +228,8 @@ int main(int argc, char** argv)
     skyRenderer->setScene(&scene);
     skyRenderer->setCamera(&editorCamera.getCamera());
     autoExposure->setCamera(&editorCamera.getCamera());
+    motionVectors->setCamera(&editorCamera.getCamera());
+    temporalAntiAliasing->setCamera(&editorCamera.getCamera());
     const vlx::graph::TargetHandle viewport = renderGraph->createTarget({"Viewport", swapchain->getImageFormat(), {1280, 720}});
 
     const vlx::graph::TargetHandle sceneColor = renderGraph->createTarget({"Scene color", vlx::gpu::Format::RGBA16Sfloat, {}, viewport});
@@ -223,9 +237,13 @@ int main(int argc, char** argv)
     skyRenderer->addLightingPasses(*renderGraph);
     sceneRenderer->addPasses(*renderGraph, sceneColor);
     skyRenderer->addSkyPasses(*renderGraph, sceneColor, sceneRenderer->getDepthTarget());
+    motionVectors->addPasses(*renderGraph, sceneRenderer->getDepthTarget());
+    sceneRenderer->addObjectMotionPass(*renderGraph, motionVectors->getMotionTarget());
+    temporalAntiAliasing->addPasses(*renderGraph, sceneColor, sceneRenderer->getDepthTarget(), motionVectors->getMotionTarget());
     autoExposure->addPasses(*renderGraph, sceneColor);
     bloom->addPasses(*renderGraph, sceneColor);
     tonemapper->addPasses(*renderGraph, sceneColor, viewport);
+    motionVectors->addViewPass(*renderGraph, viewport);
 
     auto selectionOutline = vlx::editor::SelectionOutline::create(assets, swapchain->getImageFormat());
 
@@ -385,7 +403,13 @@ int main(int argc, char** argv)
             editor->setExposure(autoExposure->adapt(editor->getSettings().exposure, dt));
             editorCamera.getCamera().setExposure(editor->getSettings().exposure);
             tonemapper->setCurve(editor->getSettings().tonemapCurve);
-            tonemapper->setFxaa(editor->getSettings().antiAliasing == vlx::engine::AntiAliasing::Fxaa && vlx::engine::showsLighting(editor->getSettings().debugView));
+            const vlx::engine::AntiAliasing antiAliasing = vlx::engine::showsLighting(editor->getSettings().debugView) ? editor->getSettings().antiAliasing : vlx::engine::AntiAliasing::Off;
+            tonemapper->setFxaa(antiAliasing == vlx::engine::AntiAliasing::Fxaa);
+            temporalAntiAliasing->setEnabled(antiAliasing == vlx::engine::AntiAliasing::Taa);
+            motionVectors->setEnabled(antiAliasing == vlx::engine::AntiAliasing::Taa);
+            temporalAntiAliasing->setSharpness(editor->getSettings().sharpness);
+            sceneRenderer->setJitter(temporalAntiAliasing->getJitter());
+            sceneRenderer->setTextureBias(temporalAntiAliasing->getTextureBias());
             sceneRenderer->setDebugView(editor->getSettings().debugView);
             sceneRenderer->setAmbientIlluminance(vlx::math::Vec3(editor->getSettings().ambient));
             sceneRenderer->setEmissiveStrength(editor->getSettings().emissiveStrength);
@@ -398,6 +422,8 @@ int main(int argc, char** argv)
             skyRenderer->advance(sceneDt);
             bloom->setSettings(editor->getSettings().bloom);
             bloom->setVisible(editor->getSettings().debugView == vlx::engine::DebugView::Lit);
+            motionVectors->setVisible(editor->getSettings().debugView == vlx::engine::DebugView::Motion);
+            sceneRenderer->setObjectMotion(motionVectors->isEnabled() || motionVectors->isVisible());
 
             selectionOutline->setEntity(editor->getSelected());
             renderGraph->execute(&profiler);

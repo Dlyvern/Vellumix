@@ -2,7 +2,7 @@
 
 #include "vellumix/core/log.hpp"
 
-#include <optional>
+#include <utility>
 
 namespace vlx::engine
 {
@@ -18,19 +18,20 @@ namespace vlx::engine
         return gpu::Texture::create(device, desc);
     }
 
-    bool uploadMesh(const std::shared_ptr<GeometryBuffer>& geometry, const assets::MeshData& data, std::span<const MaterialId> materials, Mesh& out)
+    bool uploadMesh(const std::shared_ptr<GeometryBuffer>& geometry, GeometryRange range, const assets::MeshData& data, std::span<const MaterialId> materials, Mesh& out)
     {
-        const std::optional<GeometryRange> range = geometry->add(data.vertices, data.indices);
-
-        if(!range)
+        if(!geometry->write(range, data.vertices, data.indices))
         {
             VLX_ERROR("Failed to upload mesh {}", data.name);
             return false;
         }
 
+        const uint32_t firstIndex = range.getFirstIndex();
+
         out.name = data.name;
         out.geometry = geometry;
-        out.firstVertex = range->firstVertex;
+        out.firstVertex = range.getFirstVertex();
+        out.range = std::move(range);
         out.sections.clear();
         out.sections.reserve(data.parts.size());
 
@@ -49,7 +50,7 @@ namespace vlx::engine
         for(const assets::MeshPart& part : data.parts)
         {
             MeshSection& section = out.sections.emplace_back();
-            section.firstIndex = range->firstIndex + part.indexOffset;
+            section.firstIndex = firstIndex + part.indexOffset;
             section.indexCount = part.indexCount;
 
             if(part.materialIndex < materials.size())
@@ -58,7 +59,7 @@ namespace vlx::engine
             section.levels.reserve(part.levels.size());
 
             for(const assets::MeshLevel& level : part.levels)
-                section.levels.push_back({range->firstIndex + level.indexOffset, level.indexCount, level.error});
+                section.levels.push_back({firstIndex + level.indexOffset, level.indexCount, level.error});
         }
 
         return true;

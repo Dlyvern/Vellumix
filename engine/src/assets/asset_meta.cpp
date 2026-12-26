@@ -26,6 +26,19 @@ namespace vlx::engine::assets
         return path;
     }
 
+    std::string getImportSettings(const AssetMeta& meta)
+    {
+        nlohmann::json json = nlohmann::json::object();
+
+        for(const auto& [name, settings] : meta.meshes)
+        {
+            if(settings.detailLevels == DetailLevels::Off)
+                json["meshes"][name]["detailLevels"] = k_off;
+        }
+
+        return json.dump();
+    }
+
     bool loadAssetMeta(const std::filesystem::path& path, AssetMeta& out)
     {
         std::ifstream stream(path);
@@ -80,13 +93,9 @@ namespace vlx::engine::assets
 
     bool saveAssetMeta(const std::filesystem::path& path, const AssetMeta& meta)
     {
-        nlohmann::json json = {{"formatVersion", k_formatVersion}, {"id", meta.id.toString()}};
-
-        for(const auto& [name, settings] : meta.meshes)
-        {
-            if(settings.detailLevels == DetailLevels::Off)
-                json["meshes"][name]["detailLevels"] = k_off;
-        }
+        nlohmann::json json = nlohmann::json::parse(getImportSettings(meta));
+        json["formatVersion"] = k_formatVersion;
+        json["id"] = meta.id.toString();
 
         std::ofstream stream(path);
         stream << json.dump(4) << '\n';

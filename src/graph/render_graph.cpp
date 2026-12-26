@@ -3,7 +3,6 @@
 
 #include "vellumix/core/log.hpp"
 
-#include <algorithm>
 #include <chrono>
 
 namespace vlx::graph
@@ -69,9 +68,6 @@ namespace vlx::graph
             core::CpuZone zone(profiler, "Fence wait");
             recording = &m_queue->begin();
         }
-
-        ++m_frame;
-        releaseRetired();
 
         gpu::CommandList& commands = *recording;
 
@@ -237,9 +233,7 @@ namespace vlx::graph
 
     void RenderGraph::recreateTarget(Target& target, gpu::Extent2D extent)
     {
-        if(target.texture)
-            m_retired.push_back({std::move(target.texture), m_frame});
-
+        target.texture.reset();
         target.extent = extent;
 
         if(extent.width == 0 || extent.height == 0)
@@ -283,14 +277,6 @@ namespace vlx::graph
 
         backbuffer->extent = extent;
         resizeFollowers(m_backbuffer, extent);
-    }
-
-    void RenderGraph::releaseRetired()
-    {
-        std::erase_if(m_retired, [this](const RetiredTexture& retired)
-        {
-            return m_frame >= retired.frame + gpu::CommandQueue::k_framesInFlight;
-        });
     }
 
     gpu::TextureHandle RenderGraph::resolve(TargetHandle target, gpu::TextureHandle backbuffer) const

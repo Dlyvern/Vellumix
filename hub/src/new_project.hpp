@@ -25,6 +25,8 @@ namespace vlx::folio
 
         NewProject(std::string_view name, std::filesystem::path folder);
 
+        static bool canUseFolder(const std::filesystem::path& folder);
+
         State getState() const;
         std::filesystem::path getFile() const;
         std::optional<project::Project> create() const;

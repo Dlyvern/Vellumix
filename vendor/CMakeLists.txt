@@ -58,6 +58,28 @@ set(MESHOPT_BUILD_SHARED_LIBS OFF CACHE BOOL "Build meshoptimizer as a static li
 set(MESHOPT_INSTALL OFF CACHE BOOL "Disable meshoptimizer install target" FORCE)
 add_subdirectory(meshoptimizer)
 
+# basis_universal
+set(BASISU_EXAMPLES OFF CACHE BOOL "Disable basis_universal examples" FORCE)
+set(BASISU_OPENCL OFF CACHE BOOL "Disable basis_universal OpenCL support" FORCE)
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
+    set(BASISU_SSE ON CACHE BOOL "Use SSE 4.1 in basis_universal" FORCE)
+endif()
+
+block()
+    if(MSVC)
+        string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+        string(REPLACE "/Ob0" "/Ob2" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+        string(REPLACE "/Od" "/O2" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    else()
+        string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O2")
+    endif()
+
+    add_subdirectory(basis_universal EXCLUDE_FROM_ALL)
+endblock()
+
+target_include_directories(basisu_encoder INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/basis_universal)
+
 # json
 set(JSON_BuildTests OFF CACHE BOOL "Disable json tests" FORCE)
 set(JSON_Install OFF CACHE BOOL "Disable json install target" FORCE)

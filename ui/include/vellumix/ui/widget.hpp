@@ -65,6 +65,7 @@ namespace vlx::ui
         void setTheme(const Theme& theme);
         void setTooltip(std::string text);
         void setCursor(platform::CursorShape cursor);
+        void setIgnoresMouse(bool ignoresMouse);
 
         void setLayout(const Layout& layout);
         void setStretch(float stretch);
@@ -154,6 +155,7 @@ namespace vlx::ui
         bool m_floating{false};
         bool m_visible{true};
         bool m_enabled{true};
+        bool m_ignoresMouse{false};
         bool m_deleteLater{false};
         bool m_needsLayout{true};
     };

@@ -64,6 +64,23 @@ namespace vlx::ui
         return m_placeholder;
     }
 
+    std::string Image::getPlaceholderLetter() const
+    {
+        std::string letter;
+
+        if(m_placeholder.empty())
+            return letter;
+
+        std::string_view rest = m_placeholder;
+        char32_t character = takeCharacter(rest);
+
+        if(character >= U'a' && character <= U'z')
+            character -= U'a' - U'A';
+
+        appendCharacter(letter, character);
+        return letter;
+    }
+
     float Image::getRadius() const
     {
         return m_radius.value_or(getTheme().radius);
@@ -86,14 +103,7 @@ namespace vlx::ui
         if(!font || m_placeholder.empty() || getSize().x <= 0.0f || getSize().y <= 0.0f)
             return;
 
-        std::string_view rest = m_placeholder;
-        std::string letter;
-        char32_t character = takeCharacter(rest);
-
-        if(character >= U'a' && character <= U'z')
-            character -= U'a' - U'A';
-
-        appendCharacter(letter, character);
+        const std::string letter = getPlaceholderLetter();
         canvas.drawText(*font, (getSize() - font->measure(letter)) * 0.5f, letter, getTheme().text);
     }
 } //namespace vlx::ui

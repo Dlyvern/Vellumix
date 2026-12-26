@@ -63,6 +63,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Sc
     LightIndices probeLights;
     uint probeLightCount;
     uint occlusionTexture;
+    float textureBias;
 };
 
 #endif

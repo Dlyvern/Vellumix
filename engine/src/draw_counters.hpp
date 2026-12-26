@@ -19,7 +19,8 @@ namespace vlx::engine
         SunShadows,
         WideSunShadows,
         LocalShadows,
-        Probes
+        Probes,
+        MovedObjects
     };
 
     class DrawCounters
@@ -43,7 +44,7 @@ namespace vlx::engine
         const Counts& getCounts(DrawGroup group) const;
 
     private:
-        static constexpr size_t k_groupCount = 5;
+        static constexpr size_t k_groupCount = 6;
 
         struct CounterGpuData
         {

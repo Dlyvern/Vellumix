@@ -13,7 +13,6 @@ namespace vlx::engine
     namespace
     {
         constexpr uint32_t k_noTexture = 0xFFFFFFFFu;
-        constexpr uint32_t k_alphaMaskConstant = 0;
 
         constexpr uint32_t k_facesX = 3;
         constexpr uint32_t k_facesY = 2;

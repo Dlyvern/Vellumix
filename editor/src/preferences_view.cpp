@@ -118,9 +118,13 @@ namespace vlx::editor
         list.addNumber("Emissive strength", {.min = 0.0f, .max = 100.0f, .speed = 0.01f, .suffix = " x", .growing = true}, makeProperty(m_settings.emissiveStrength))
             .describe("Multiplies the glow of every emissive material.\nImported materials glow at 500 cd/m2, about as bright as a monitor.");
         list.addOptions("Tonemap", {"AgX", "PBR Neutral", "Clamp"}, makeProperty(m_settings.tonemapCurve));
-        list.addOptions("Anti-aliasing", {"Off", "FXAA"}, makeProperty(m_settings.antiAliasing))
-            .describe("Smooths the stairs on edges.\nFXAA = finds edges in the finished picture and blends them. Fast, a little softer.");
-        list.addOptions("View", {"Lit", "Base color", "Normal", "Roughness", "Metallic", "Occlusion", "Cascades", "Light count", "Emissive"}, makeProperty(m_settings.debugView));
+        list.addOptions("Anti-aliasing", {"Off", "FXAA", "TAA"}, makeProperty(m_settings.antiAliasing))
+            .describe("Smooths the stairs on edges.\nFXAA = finds edges in the finished picture and blends them. Fast, a little softer.\nTAA = mixes every frame with the ones before it. Smoothest edges, less flicker.");
+        list.addNumber("Sharpness", {.min = 0.0f, .max = 1.0f, .speed = 0.005f}, makeProperty(m_settings.sharpness))
+            .describe("Makes the picture crisp again after TAA. 0 = off, 0.3 is natural, 1 is too much for most scenes.")
+            .showIf([this] { return m_settings.antiAliasing == engine::AntiAliasing::Taa; });
+        list.addOptions("View", {"Lit", "Base color", "Normal", "Roughness", "Metallic", "Occlusion", "Cascades", "Light count", "Emissive", "Motion"}, makeProperty(m_settings.debugView))
+            .describe("What the viewport shows.\nMotion = how far every pixel moved since the last frame, red sideways, green up and down.");
         list.addCheckbox("Cluster lights", makeProperty(m_settings.lightClustering))
             .describe("Off = every pixel checks every visible light. Same picture, only for comparing speed.");
     }

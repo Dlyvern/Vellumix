@@ -6,6 +6,7 @@ add_library(vellumix_engine STATIC
     src/entity.cpp
     src/geometry_buffer.cpp
     src/model_loader.cpp
+    src/motion_vectors.cpp
     src/scene.cpp
     src/scene_file.cpp
     src/world.cpp
@@ -14,6 +15,7 @@ add_library(vellumix_engine STATIC
     src/draw_list.cpp
     src/gpu_draw_list.cpp
     src/light_clusters.cpp
+    src/object_motion.cpp
     src/primitives.cpp
     src/probe_cache.cpp
     src/probe_grid.cpp
@@ -25,15 +27,20 @@ add_library(vellumix_engine STATIC
     src/scene_table.cpp
     src/shadow_renderer.cpp
     src/sky_renderer.cpp
+    src/temporal_anti_aliasing.cpp
     src/tonemapper.cpp
     src/upload.cpp
     src/assets/asset_database.cpp
     src/assets/asset_id.cpp
     src/assets/asset_meta.cpp
+    src/assets/binary_file.cpp
+    src/assets/model_cache.cpp
     src/assets/model_data.cpp
     src/assets/fbx_loader.cpp
     src/assets/mesh_optimizer.cpp
     src/assets/shared_corners.cpp
+    src/assets/texture_cache.cpp
+    src/assets/texture_compressor.cpp
     src/assets/texture_data.cpp
     src/assets/dds_loader.cpp
     src/assets/stb_image.cpp
@@ -49,7 +56,7 @@ target_include_directories(vellumix_engine
 
 target_link_libraries(vellumix_engine
     PUBLIC vellumix::core vellumix::math vellumix::gpu vellumix::graph
-    PRIVATE ufbx stb_image nlohmann_json::nlohmann_json meshoptimizer
+    PRIVATE ufbx stb_image nlohmann_json::nlohmann_json meshoptimizer basisu_encoder
 )
 
 vlx_compile_shaders(vellumix_engine
@@ -60,6 +67,12 @@ vlx_compile_shaders(vellumix_engine
     shaders/fullscreen.vert
     shaders/tonemap.frag
     shaders/fxaa.frag
+    shaders/taa.frag
+    shaders/taa_sharpen.frag
+    shaders/motion_vectors.frag
+    shaders/motion_view.frag
+    shaders/object_motion.vert
+    shaders/object_motion.frag
     shaders/exposure_meter.frag
     shaders/ambient_occlusion_depth.frag
     shaders/ambient_occlusion.frag

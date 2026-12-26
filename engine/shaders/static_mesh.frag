@@ -6,6 +6,7 @@
 
 #include "ambient_occlusion.glsl"
 #include "bindless.glsl"
+#include "cutout.glsl"
 #include "lighting.glsl"
 #include "material_data.glsl"
 #include "shadows.glsl"
@@ -39,7 +40,7 @@ const float k_debugEmissiveWhite = 1000.0;
 
 vec4 sampleMaterialTexture(uint index, vec2 uv)
 {
-    return texture(sampler2D(textures[nonuniformEXT(index)], samplers[k_samplerLinearRepeat]), uv);
+    return texture(sampler2D(textures[nonuniformEXT(index)], samplers[k_samplerLinearRepeat]), uv, pc.scene.textureBias);
 }
 
 vec3 applyNormalMap(vec3 n, vec3 sampled)
@@ -89,13 +90,13 @@ void main()
 {
     MaterialData material = pc.materials.items[inMaterialIndex];
 
-    vec4 baseColor = material.baseColorFactor;
+    if(k_alphaMask && isCutOut(material, inUv))
+        discard;
+
+    vec3 baseColor = material.baseColorFactor.rgb;
 
     if(material.baseColorTexture != k_noTexture)
-        baseColor *= sampleMaterialTexture(material.baseColorTexture, inUv);
-
-    if(k_alphaMask && baseColor.a < material.alphaCutoff)
-        discard;
+        baseColor *= sampleMaterialTexture(material.baseColorTexture, inUv).rgb;
 
     vec3 geometricNormal = normalize(inNormal);
 
@@ -124,7 +125,7 @@ void main()
     }
 
     Surface surface;
-    surface.albedo = baseColor.rgb;
+    surface.albedo = baseColor;
     surface.normal = n;
     surface.geometricNormal = geometricNormal;
     surface.position = inWorldPosition;

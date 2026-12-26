@@ -108,7 +108,7 @@ namespace vlx::folio
                 break;
 
             case State::BadName:
-                showNote("This name can not be used for a folder", ui::TextStyle::Warning);
+                showNote("This name cannot be used for a folder", ui::TextStyle::Warning);
                 break;
 
             case State::NoFolder:

@@ -56,6 +56,7 @@ namespace vlx::platform
         NativeWindowHandle nativeHandle() const;
         void hide();
         void show();
+        void minimize();
         void restore();
         bool isVisible() const;
         bool isFocused() const;

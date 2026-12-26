@@ -4,6 +4,7 @@
 #include "vellumix/core/pool.hpp"
 #include "context.hpp"
 #include "bindless_set.hpp"
+#include "deletion_queue.hpp"
 #include "uploader.hpp"
 
 #include "vellumix/gpu/texture.hpp"
@@ -23,7 +24,6 @@ namespace vlx::gpu::vk
         uint32_t mipLevels{1};
         VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
         bool sampled{false};
-        UploadTicket upload{0};
     };
 
     struct TextureInfo
@@ -39,7 +39,7 @@ namespace vlx::gpu::vk
     class TexturePool : private core::Pool<TextureSlot, TextureHandle>
     {
     public:
-        explicit TexturePool(Context& context, BindlessSet& bindless, Uploader& uploader);
+        TexturePool(Context& context, BindlessSet& bindless, Uploader& uploader, DeletionQueue& deletions);
         ~TexturePool();
 
         using Pool::get;
@@ -62,6 +62,7 @@ namespace vlx::gpu::vk
         Context& m_context;
         BindlessSet& m_bindless;
         Uploader& m_uploader;
+        DeletionQueue& m_deletions;
         TextureHandle m_defaultTexture;
     };
 

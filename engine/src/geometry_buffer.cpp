@@ -8,45 +8,46 @@ namespace vlx::engine
 {
     std::shared_ptr<GeometryBuffer> GeometryBuffer::create(gpu::Device& device, size_t vertexCount, size_t indexCount)
     {
-        auto vertices = gpu::Buffer::create(device, {gpu::BufferUsage::Vertex, nullptr, vertexCount * sizeof(assets::MeshVertex)});
-        auto indices = gpu::Buffer::create(device, {gpu::BufferUsage::Index, nullptr, indexCount * sizeof(uint32_t)});
+        auto buffer = std::shared_ptr<GeometryBuffer>(new GeometryBuffer());
+        buffer->m_vertices = gpu::Buffer::create(device, {gpu::BufferUsage::Vertex, nullptr, vertexCount * sizeof(assets::MeshVertex)});
+        buffer->m_indices = gpu::Buffer::create(device, {gpu::BufferUsage::Index, nullptr, indexCount * sizeof(uint32_t)});
+        buffer->m_vertexRanges = gpu::RangeAllocator::create(device, vertexCount);
+        buffer->m_indexRanges = gpu::RangeAllocator::create(device, indexCount);
 
-        if(!vertices || !indices)
+        if(!buffer->m_vertices || !buffer->m_indices || !buffer->m_vertexRanges || !buffer->m_indexRanges)
         {
             VLX_ERROR("Failed to create a geometry buffer for {} vertices and {} indices", vertexCount, indexCount);
             return nullptr;
         }
 
-        return std::shared_ptr<GeometryBuffer>(new GeometryBuffer(std::move(vertices), std::move(indices), vertexCount, indexCount));
+        return buffer;
     }
 
-    GeometryBuffer::GeometryBuffer(std::unique_ptr<gpu::Buffer> vertices, std::unique_ptr<gpu::Buffer> indices, size_t vertexCount, size_t indexCount) : m_vertices(std::move(vertices)),
-    m_indices(std::move(indices)), m_vertexCount(vertexCount), m_indexCount(indexCount)
+    uint64_t GeometryBuffer::getMemorySize(size_t vertexCount, size_t indexCount)
     {
-
+        return vertexCount * sizeof(assets::MeshVertex) + indexCount * sizeof(uint32_t);
     }
 
-    bool GeometryBuffer::fits(size_t vertexCount, size_t indexCount) const
+    bool GeometryBuffer::hasRoom(size_t vertexCount, size_t indexCount) const
     {
-        return vertexCount <= m_vertexCount - m_usedVertices && indexCount <= m_indexCount - m_usedIndices;
+        return vertexCount <= m_vertexRanges->getFreeSize() && indexCount <= m_indexRanges->getFreeSize();
     }
 
-    std::optional<GeometryRange> GeometryBuffer::add(std::span<const assets::MeshVertex> vertices, std::span<const uint32_t> indices)
+    std::optional<GeometryRange> GeometryBuffer::allocate(size_t vertexCount, size_t indexCount)
     {
-        if(!fits(vertices.size(), indices.size()))
+        std::optional<gpu::Range> vertices = m_vertexRanges->allocate(vertexCount);
+        std::optional<gpu::Range> indices = m_indexRanges->allocate(indexCount);
+
+        if(!vertices || !indices)
             return std::nullopt;
 
-        if(!m_vertices->write(m_usedVertices * sizeof(assets::MeshVertex), vertices.data(), vertices.size_bytes()))
-            return std::nullopt;
+        return GeometryRange{std::move(*vertices), std::move(*indices)};
+    }
 
-        if(!m_indices->write(m_usedIndices * sizeof(uint32_t), indices.data(), indices.size_bytes()))
-            return std::nullopt;
-
-        const GeometryRange range{static_cast<uint32_t>(m_usedVertices), static_cast<uint32_t>(m_usedIndices)};
-
-        m_usedVertices += vertices.size();
-        m_usedIndices += indices.size();
-        return range;
+    bool GeometryBuffer::write(const GeometryRange& range, std::span<const assets::MeshVertex> vertices, std::span<const uint32_t> indices)
+    {
+        return m_vertices->write(range.vertices.getOffset() * sizeof(assets::MeshVertex), vertices.data(), vertices.size_bytes())
+            && m_indices->write(range.indices.getOffset() * sizeof(uint32_t), indices.data(), indices.size_bytes());
     }
 
     void GeometryBuffer::bind(gpu::CommandList& commands) const

@@ -25,6 +25,11 @@ bool isVisible(uint view, Bounds bounds)
     return true;
 }
 
+bool hasMoved(uint object)
+{
+    return object < pc.cull.trackedObjectCount && pc.cull.objects.values[object].model != pc.cull.previousObjects.values[object].model;
+}
+
 void main()
 {
     uint group = gl_WorkGroupID.x;
@@ -42,10 +47,12 @@ void main()
     barrier();
 
     Item item = pc.cull.items.values[index];
+    uint object = pc.cull.instances.values[index].objectIndex;
+    uint drawFilter = pc.cull.views.values[view].drawFilter;
 
-    if(item.levelCount > 0u && isVisible(view, pc.cull.bounds.values[pc.cull.instances.values[index].objectIndex]))
+    if(item.levelCount > 0u && isVisible(view, pc.cull.bounds.values[object]) && (drawFilter != k_onlyMovedObjects || hasMoved(object)))
     {
-        bool skipped = pc.cull.views.values[view].lightBlockersOnly == 1u && (item.flags & k_transparent) != 0u;
+        bool skipped = drawFilter == k_onlyLightBlockers && (item.flags & k_transparent) != 0u;
 
         if((item.flags & k_startsObject) != 0u)
             atomicAdd(s_objects, 1u);

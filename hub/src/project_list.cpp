@@ -1,5 +1,7 @@
 #include "project_list.hpp"
 
+#include "json_file.hpp"
+
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
 #include "nlohmann/json.hpp"
@@ -199,45 +201,19 @@ namespace vlx::folio
             return false;
         }
 
-        std::filesystem::path temporary = m_file;
-        temporary += ".tmp";
+        nlohmann::ordered_json json;
+        json["formatVersion"] = k_formatVersion;
+        json["projects"] = nlohmann::ordered_json::array();
 
-        try
+        for(const ProjectEntry& entry : m_entries)
         {
-            nlohmann::ordered_json json;
-            json["formatVersion"] = k_formatVersion;
-            json["projects"] = nlohmann::ordered_json::array();
-
-            for(const ProjectEntry& entry : m_entries)
-            {
-                nlohmann::ordered_json item;
-                item["file"] = core::toUtf8(entry.file.generic_u8string());
-                item["name"] = entry.name;
-                item["lastOpened"] = entry.lastOpened;
-                json["projects"].push_back(std::move(item));
-            }
-
-            const std::string text = json.dump(4);
-
-            std::filesystem::create_directories(m_file.parent_path());
-
-            std::ofstream stream(temporary);
-            stream << text << '\n';
-            stream.close();
-
-            if(!stream)
-                throw std::runtime_error("write failed");
-
-            std::filesystem::rename(temporary, m_file);
-            return true;
+            nlohmann::ordered_json item;
+            item["file"] = core::toUtf8(entry.file.generic_u8string());
+            item["name"] = entry.name;
+            item["lastOpened"] = entry.lastOpened;
+            json["projects"].push_back(std::move(item));
         }
-        catch(const std::exception& exception)
-        {
-            std::error_code error;
-            std::filesystem::remove(temporary, error);
 
-            VLX_ERROR("Failed to save {}: {}", core::toUtf8(m_file), exception.what());
-            return false;
-        }
+        return saveJson(m_file, json);
     }
 } //namespace vlx::folio

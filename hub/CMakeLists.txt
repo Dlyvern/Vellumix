@@ -5,11 +5,17 @@ endif()
 add_executable(vellumix_folio
     src/main.cpp
     src/editor_launcher.cpp
+    src/icons.cpp
+    src/json_file.cpp
     src/new_project.cpp
     src/new_project_dialog.cpp
+    src/notice_bar.cpp
+    src/project_details.cpp
+    src/project_item.cpp
     src/project_list.cpp
-    src/project_row.cpp
     src/projects_page.cpp
+    src/settings.cpp
+    src/settings_dialog.cpp
 )
 
 target_link_libraries(vellumix_folio PRIVATE vellumix::platform vellumix::gpu vellumix::graph vellumix::project vellumix::ui nlohmann_json::nlohmann_json)

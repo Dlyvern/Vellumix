@@ -49,18 +49,11 @@ namespace vlx::graph
             bool kept{false};
         };
 
-        struct RetiredTexture
-        {
-            std::unique_ptr<gpu::Texture> texture;
-            uint64_t frame{0};
-        };
-
         RenderGraph(gpu::Device& device, std::unique_ptr<gpu::CommandQueue> queue, gpu::Swapchain& swapchain);
 
         void recreateTarget(Target& target, gpu::Extent2D extent);
         void resizeFollowers(TargetHandle source, gpu::Extent2D extent);
         void updateBackbuffer();
-        void releaseRetired();
         gpu::TextureHandle resolve(TargetHandle target, gpu::TextureHandle backbuffer) const;
 
         gpu::Device& m_device;
@@ -72,9 +65,7 @@ namespace vlx::graph
         gpu::FrameStats m_lastStats;
 
         core::Pool<Target, TargetHandle> m_targets;
-        std::vector<RetiredTexture> m_retired;
         TargetHandle m_backbuffer;
-        uint64_t m_frame{0};
     };
 } //namespace vlx::graph
 

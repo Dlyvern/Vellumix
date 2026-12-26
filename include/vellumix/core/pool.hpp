@@ -3,6 +3,7 @@
 
 #include <vector>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 namespace vlx::core
@@ -54,13 +55,26 @@ namespace vlx::core
 
         void remove(HandleT handle)
         {
-            if (!get(handle))
-                return;
+            if (detach(handle))
+                reuse(handle.index);
+        }
 
-            m_slots[handle.index].value = T{};
-            m_slots[handle.index].alive = false;
-            m_slots[handle.index].generation++;      // old handles stop matching
-            m_free.push_back(handle.index);
+        std::optional<T> detach(HandleT handle)
+        {
+            if (!get(handle))
+                return std::nullopt;
+
+            Slot& slot = m_slots[handle.index];
+            std::optional<T> value = std::exchange(slot.value, T{});
+
+            slot.alive = false;
+            slot.generation++;      // old handles stop matching
+            return value;
+        }
+
+        void reuse(uint32_t index)
+        {
+            m_free.push_back(index);
         }
 
         void clear()

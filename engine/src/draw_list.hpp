@@ -8,6 +8,8 @@
 
 namespace vlx::engine
 {
+    constexpr uint32_t k_alphaMaskConstant = 0;
+
     struct MeshPipelines
     {
         gpu::GraphicsPipelineDesc opaque;

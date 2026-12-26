@@ -1,14 +1,15 @@
 #include "projects_page.hpp"
 
-#include "project_row.hpp"
+#include "icons.hpp"
 
 #include "vellumix/core/path.hpp"
 #include "vellumix/project/project.hpp"
-#include "vellumix/ui/button.hpp"
-#include "vellumix/ui/separator.hpp"
+#include "vellumix/ui/key_event.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <format>
+#include <iterator>
 #include <string_view>
 #include <utility>
 
@@ -35,10 +36,137 @@ namespace vlx::folio
         }
     } //namespace
 
-    ProjectsPage::ProjectsPage(ProjectList& projects, EditorLauncher& launcher, const ui::Font& titleFont)
-        : m_projects(projects), m_launcher(launcher), m_titleFont(titleFont)
+    ProjectsPage::ProjectsPage(ProjectList& projects, EditorLauncher& launcher, SettingsFile& settings, const ui::Font& titleFont)
+        : m_projects(projects), m_launcher(launcher), m_settings(settings)
     {
         setLayout({.direction = ui::Direction::Column, .gap = 16.0f, .padding = {40.0f, 24.0f}});
+
+        addHeader(titleFont);
+
+        m_notice = &add<NoticeBar>();
+        m_notice->onClosed = [this]
+        {
+            closeNotice();
+        };
+        m_notice->onAccepted = [this]
+        {
+            open(m_launcher.getProject().file);
+        };
+
+        addProjects(titleFont);
+        addEmptyText(titleFont);
+        addDialogs(titleFont);
+    }
+
+    void ProjectsPage::update()
+    {
+        if(m_itemsChanged)
+            rebuildItems();
+
+        const bool isRunning = m_launcher.getState() == EditorLauncher::State::Running;
+        const project::Project* running = isRunning ? &m_launcher.getProject() : nullptr;
+
+        for(ProjectItem* item : m_items)
+            item->update(running);
+
+        if(m_selected)
+            m_details->update(m_selected->getState(), running);
+
+        updateNotice();
+
+        if(!m_search->isFocused() && !isDialogOpen())
+            requestFocus();
+    }
+
+    void ProjectsPage::checkFiles()
+    {
+        for(ProjectItem* item : m_items)
+            item->checkFile();
+
+        if(m_selected)
+            m_details->show(*m_selected);
+    }
+
+    void ProjectsPage::setMessage(std::string message)
+    {
+        m_message = std::move(message);
+    }
+
+    bool ProjectsPage::acceptsFocus() const
+    {
+        return true;
+    }
+
+    bool ProjectsPage::acceptsTabFocus() const
+    {
+        return false;
+    }
+
+    bool ProjectsPage::onKeyPress(const ui::KeyEvent& event)
+    {
+        using platform::Key;
+
+        if(event.key == Key::Up || event.key == Key::Down)
+        {
+            moveSelection(event.key == Key::Up, false);
+            return true;
+        }
+
+        if(event.repeated)
+            return false;
+
+        if(event.control)
+        {
+            if(event.key == Key::F)
+            {
+                m_search->requestFocus();
+                m_search->selectAll();
+                return true;
+            }
+
+            if(event.key == Key::N)
+            {
+                askForNew();
+                return true;
+            }
+
+            if(event.key == Key::Comma)
+            {
+                showSettings();
+                return true;
+            }
+
+            return false;
+        }
+
+        switch(event.key)
+        {
+            case Key::Home:
+            case Key::End:
+                moveSelection(event.key == Key::Home, true);
+                return true;
+
+            case Key::Enter:
+            case Key::NumpadEnter:
+                openSelected();
+                return true;
+
+            case Key::Delete:
+                askToRemove();
+                return true;
+
+            case Key::Escape:
+                clearSearch();
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    void ProjectsPage::addHeader(const ui::Font& titleFont)
+    {
+        constexpr float k_searchWidth = 250.0f;
 
         auto& header = add<ui::Widget>();
         header.setLayout({.direction = ui::Direction::Row, .gap = 12.0f, .align = ui::Align::Center});
@@ -49,25 +177,57 @@ namespace vlx::folio
         title.setStretch(1.0f);
 
         m_search = &header.add<ui::TextField>();
-        m_search->setSize({300.0f, 0.0f});
-        m_search->setPlaceholder("Search projects");
+        m_search->setSize({k_searchWidth, 0.0f});
+        m_search->setTooltip("Search by name or path (Ctrl+F)");
         m_search->onChanged = [this](const std::string&)
         {
-            m_list->setScroll(0.0f);
-            m_rowsChanged = true;
+            filterItems();
         };
 
-        header.add<ui::Button>("New project").onClicked = [this]
+        auto& newButton = header.add<ui::Button>("New project");
+        newButton.setTooltip("Make a new project (Ctrl+N)");
+        newButton.onClicked = [this]
         {
             askForNew();
         };
 
-        m_list = &add<ui::ScrollArea>();
-        m_list->setStretch(1.0f);
-        m_list->getContent().setLayout({.direction = ui::Direction::Column, .gap = 8.0f});
+        auto& settingsButton = header.add<ui::Button>("");
+        settingsButton.setIcon(icons::drawGear);
+        settingsButton.setTooltip("Settings (Ctrl+,)");
+        settingsButton.onClicked = [this]
+        {
+            showSettings();
+        };
+    }
 
+    void ProjectsPage::addProjects(const ui::Font& titleFont)
+    {
+        constexpr float k_listWidth = 248.0f;
+
+        m_content = &add<ui::Widget>();
+        m_content->setLayout({.direction = ui::Direction::Row, .gap = 16.0f});
+        m_content->setStretch(1.0f);
+
+        m_list = &m_content->add<ui::ScrollArea>();
+        m_list->setSize({k_listWidth, 0.0f});
+        m_list->getContent().setLayout({.direction = ui::Direction::Column, .gap = 4.0f});
+
+        m_details = &m_content->add<ProjectDetails>(titleFont);
+        m_details->setStretch(1.0f);
+        m_details->onOpen = [this]
+        {
+            openSelected();
+        };
+        m_details->onRemove = [this]
+        {
+            askToRemove();
+        };
+    }
+
+    void ProjectsPage::addEmptyText(const ui::Font& titleFont)
+    {
         m_empty = &add<ui::Widget>();
-        m_empty->setLayout({.direction = ui::Direction::Column, .gap = 8.0f, .align = ui::Align::Center});
+        m_empty->setLayout({.direction = ui::Direction::Column, .gap = 12.0f, .align = ui::Align::Center});
         m_empty->setStretch(1.0f);
         m_empty->add<ui::Widget>().setStretch(1.0f);
 
@@ -77,13 +237,20 @@ namespace vlx::folio
         m_emptyText = &m_empty->add<ui::Label>("");
         m_emptyText->setStyle(ui::TextStyle::Dim);
 
+        m_emptyButton = &m_empty->add<ui::Button>("");
+        m_emptyButton->onClicked = [this]
+        {
+            if(m_items.empty())
+                askForNew();
+            else
+                clearSearch();
+        };
+
         m_empty->add<ui::Widget>().setStretch(1.0f);
+    }
 
-        add<ui::Separator>();
-
-        m_status = &add<ui::Label>("");
-        m_status->setElide(ui::Elide::End);
-
+    void ProjectsPage::addDialogs(const ui::Font& titleFont)
+    {
         m_removeDialog = &add<ui::Dialog>("Remove project?");
         m_removeDialog->setTitleFont(titleFont);
         m_removeDialog->addButton("Cancel").onClicked = [this]
@@ -93,8 +260,7 @@ namespace vlx::folio
         m_removeDialog->addButton("Remove").onClicked = [this]
         {
             m_removeDialog->close();
-            m_message = m_projects.remove(m_removedFile) ? "" : k_notSaved;
-            m_rowsChanged = true;
+            removeSelected();
         };
 
         m_newDialog = &add<NewProjectDialog>(titleFont);
@@ -102,62 +268,86 @@ namespace vlx::folio
         {
             addCreated(project);
         };
+
+        m_settingsDialog = &add<SettingsDialog>(titleFont);
+        m_settingsDialog->onSaved = [this](const Settings& settings)
+        {
+            m_message = m_settings.change(settings) ? "" : "The settings could not be saved";
+        };
     }
 
-    void ProjectsPage::update()
+    ProjectItem& ProjectsPage::addItem(const ProjectEntry& entry)
     {
-        if(m_rowsChanged)
-            rebuildRows();
+        auto& item = m_list->getContent().add<ProjectItem>(entry);
+        item.onSelected = [this, &item]
+        {
+            select(&item);
+        };
+        item.onActivated = [this]
+        {
+            openSelected();
+        };
+        item.onMenuWanted = [this, &item](math::Vec2 rootPosition)
+        {
+            select(&item);
+            m_details->openMenuAt(rootPosition);
+        };
 
-        const bool canOpen = m_launcher.getState() != EditorLauncher::State::Running;
-
-        for(ProjectRow* row : m_rows)
-            row->update(canOpen);
-
-        updateStatus();
-    }
-
-    void ProjectsPage::setMessage(std::string message)
-    {
-        m_message = std::move(message);
+        m_items.push_back(&item);
+        return item;
     }
 
     void ProjectsPage::open(const std::filesystem::path& file)
     {
         m_message.clear();
-        m_rowsChanged = true;
+        m_launcher.forgetFailure();
+        m_itemsChanged = true;
 
         project::Project project;
 
         if(!project::loadProject(file, project))
         {
-            m_message = std::format("Could not read {}", core::toUtf8(file.filename()));
+            m_message = std::format("Could not read {}", core::toUtf8(file));
             return;
         }
 
         m_launcher.open(project);
 
-        if(m_launcher.getState() == EditorLauncher::State::Running)
-        {
-            m_projects.add(project);
-            m_projects.markOpened(project.file);
-            m_list->setScroll(0.0f);
-        }
+        if(m_launcher.getState() != EditorLauncher::State::Running)
+            return;
+
+        m_selectedFile = project.file.lexically_normal();
+        m_projects.add(project);
+        m_projects.markOpened(project.file);
+
+        if(onOpened)
+            onOpened();
+    }
+
+    void ProjectsPage::openSelected()
+    {
+        if(m_selected && m_selected->getState() == ProjectState::Ready && m_launcher.getState() != EditorLauncher::State::Running)
+            open(m_selected->getEntry().file);
     }
 
     void ProjectsPage::askForNew()
     {
         const std::vector<ProjectEntry>& entries = m_projects.getEntries();
-        m_newDialog->ask(entries.empty() ? std::filesystem::path() : entries.front().file.parent_path().parent_path());
+        std::filesystem::path folder = m_settings.getSettings().projectFolder;
+
+        if(folder.empty() && !entries.empty())
+            folder = entries.front().file.parent_path().parent_path();
+
+        m_newDialog->ask(std::move(folder));
     }
 
     void ProjectsPage::addCreated(const project::Project& project)
     {
         const bool saved = m_projects.add(project);
 
+        m_selectedFile = project.file.lexically_normal();
         m_search->setText("");
-        m_list->setScroll(0.0f);
-        m_rowsChanged = true;
+        m_itemsChanged = true;
 
         if(m_launcher.getState() != EditorLauncher::State::Running)
             open(project.file);
@@ -166,80 +356,175 @@ namespace vlx::folio
             m_message = k_notSaved;
     }
 
-    void ProjectsPage::askToRemove(const ProjectEntry& entry)
+    void ProjectsPage::askToRemove()
     {
-        m_removedFile = entry.file;
-        m_removeDialog->setText(std::format("Folio will forget \"{}\". Its files stay on disk.", entry.name));
+        if(!m_selected)
+            return;
+
+        m_removeDialog->setText(std::format("Folio will forget \"{}\". Its files stay on disk.", m_selected->getEntry().name));
         m_removeDialog->open();
     }
 
-    void ProjectsPage::rebuildRows()
+    void ProjectsPage::removeSelected()
     {
-        m_rowsChanged = false;
+        if(!m_selected)
+            return;
 
-        for(ProjectRow* row : m_rows)
-            row->deleteLater();
+        const ProjectItem* removed = m_selected;
+        m_message = m_projects.remove(removed->getEntry().file) ? "" : k_notSaved;
+        m_itemsChanged = true;
 
-        m_rows.clear();
+        moveSelection(false, false);
+
+        if(m_selected == removed)
+            moveSelection(true, false);
+    }
+
+    void ProjectsPage::clearSearch()
+    {
+        m_search->setText("");
+        filterItems();
+        requestFocus();
+    }
+
+    void ProjectsPage::closeNotice()
+    {
+        if(m_message.empty())
+            m_launcher.forgetFailure();
+        else
+            m_message.clear();
+    }
+
+    void ProjectsPage::showSettings()
+    {
+        m_settingsDialog->show(m_settings.getSettings());
+    }
+
+    bool ProjectsPage::isDialogOpen() const
+    {
+        return m_removeDialog->isOpen() || m_newDialog->isOpen() || m_settingsDialog->isOpen();
+    }
+
+    void ProjectsPage::rebuildItems()
+    {
+        m_itemsChanged = false;
+
+        for(ProjectItem* item : m_items)
+            item->deleteLater();
+
+        m_items.clear();
+        m_selected = nullptr;
 
         for(const ProjectEntry& entry : m_projects.getEntries())
         {
-            if(!matches(entry, m_search->getText()))
-                continue;
+            ProjectItem& item = addItem(entry);
 
-            auto& row = m_list->getContent().add<ProjectRow>(entry, m_titleFont);
-            row.onOpen = [this, file = entry.file]
-            {
-                open(file);
-            };
-            row.onRemove = [this, entry]
-            {
-                askToRemove(entry);
-            };
-
-            m_rows.push_back(&row);
+            if(item.getEntry().file == m_selectedFile)
+                select(&item);
         }
 
-        const bool hasProjects = !m_projects.getEntries().empty();
+        if(m_items.empty())
+            m_search->setPlaceholder("Search projects");
+        else
+            m_search->setPlaceholder(m_items.size() == 1 ? "Search 1 project" : std::format("Search {} projects", m_items.size()));
 
-        m_list->setVisible(!m_rows.empty());
-        m_empty->setVisible(m_rows.empty());
-        m_emptyTitle->setText(hasProjects ? "Nothing found" : "No projects yet");
-        m_emptyText->setText(hasProjects ? "No project has this text in its name or path" : "Press \"New project\" to make one, or start Folio with the path of a .vlxproject file");
+        filterItems();
     }
 
-    void ProjectsPage::updateStatus()
+    void ProjectsPage::filterItems()
+    {
+        ProjectItem* first = nullptr;
+
+        for(ProjectItem* item : m_items)
+        {
+            const bool matched = matches(item->getEntry(), m_search->getText());
+            item->setVisible(matched);
+
+            if(matched && !first)
+                first = item;
+        }
+
+        if(!m_selected || !m_selected->isVisible())
+            select(first);
+
+        const bool hasProjects = !m_items.empty();
+
+        m_search->setEnabled(hasProjects);
+        m_content->setVisible(first != nullptr);
+        m_empty->setVisible(first == nullptr);
+
+        if(first)
+        {
+            m_selected->scrollIntoView();
+            return;
+        }
+
+        m_emptyTitle->setText(hasProjects ? "Nothing found" : "No projects yet");
+        m_emptyText->setText(hasProjects ? "No project has this text in its name or path" : "Make a new project, or start Folio with the path of a .vlxproject file");
+        m_emptyButton->setText(hasProjects ? "Clear search" : "New project");
+        m_emptyButton->setStyle(hasProjects ? ui::ButtonStyle::Normal : ui::ButtonStyle::Accent);
+    }
+
+    void ProjectsPage::select(ProjectItem* item)
+    {
+        if(item == m_selected)
+            return;
+
+        if(m_selected)
+            m_selected->setSelected(false);
+
+        m_selected = item;
+
+        if(!item)
+            return;
+
+        m_selectedFile = item->getEntry().file;
+        item->setSelected(true);
+        m_details->show(*item);
+    }
+
+    void ProjectsPage::moveSelection(bool backwards, bool toEnd)
+    {
+        std::vector<ProjectItem*> shown;
+        std::ranges::copy_if(m_items, std::back_inserter(shown), &ProjectItem::isVisible);
+
+        if(shown.empty())
+            return;
+
+        const auto current = std::ranges::find(shown, m_selected);
+        const size_t last = shown.size() - 1;
+        size_t index = backwards ? 0 : last;
+
+        if(!toEnd && current != shown.end())
+        {
+            index = static_cast<size_t>(current - shown.begin());
+
+            if(backwards)
+                index -= index > 0 ? 1 : 0;
+            else
+                index = std::min(index + 1, last);
+        }
+
+        select(shown[index]);
+        m_selected->scrollIntoView();
+    }
+
+    void ProjectsPage::updateNotice()
     {
         const EditorLauncher::State state = m_launcher.getState();
-        const size_t total = m_projects.getEntries().size();
-
-        ui::TextStyle style = ui::TextStyle::Dim;
-        std::string text;
+        const std::string& name = m_launcher.getProject().name;
+        const bool failed = state == EditorLauncher::State::Failed || state == EditorLauncher::State::NotStarted;
+        const bool canOpenAgain = failed && m_message.empty();
 
         if(!m_message.empty())
-        {
-            text = m_message;
-            style = ui::TextStyle::Warning;
-        }
-        else if(state == EditorLauncher::State::Running)
-        {
-            text = "The editor is running";
-        }
+            m_notice->show(m_message);
         else if(state == EditorLauncher::State::Failed)
-        {
-            text = "The editor stopped with an error. Log: " VLX_FOLIO_EDITOR_LOG;
-            style = ui::TextStyle::Warning;
-        }
-        else if(total > m_rows.size())
-        {
-            text = std::format("{} of {} projects", m_rows.size(), total);
-        }
-        else if(total > 0)
-        {
-            text = total == 1 ? "1 project" : std::format("{} projects", total);
-        }
+            m_notice->show("The editor stopped with an error", std::format("\"{}\" was open. Log: {}", name, VLX_FOLIO_EDITOR_LOG), "Open again");
+        else if(state == EditorLauncher::State::NotStarted)
+            m_notice->show("The editor could not be started", VLX_FOLIO_EDITOR, "Try again");
+        else
+            m_notice->setVisible(false);
 
-        m_status->setText(std::move(text));
-        m_status->setStyle(style);
+        m_details->setOpenStyle(canOpenAgain ? ui::ButtonStyle::Normal : ui::ButtonStyle::Accent);
     }
 } //namespace vlx::folio

@@ -33,11 +33,11 @@ namespace vlx::gpu::vk
         Uploader(const Uploader&) = delete;
         Uploader& operator=(const Uploader&) = delete;
 
-        UploadTicket uploadTexture(const TextureUpload& upload);
-        UploadTicket uploadBuffer(VkBuffer buffer, uint64_t offset, const void* data, uint64_t size);
+        bool uploadTexture(const TextureUpload& upload);
+        bool uploadBuffer(VkBuffer buffer, uint64_t offset, const void* data, uint64_t size);
 
         bool flush();
-        void wait(UploadTicket ticket);
+        void waitForAll();
 
     private:
         static constexpr uint64_t k_batchSize = 8 * 1024 * 1024;
@@ -66,7 +66,7 @@ namespace vlx::gpu::vk
         Batch* beginBatch();
         Batch* prepare(uint64_t size);
         void write(Batch& batch, const std::byte* source, uint64_t size);
-        void waitForAll();
+        void wait(UploadTicket ticket);
 
         Context& m_context;
         VkSemaphore m_timeline{VK_NULL_HANDLE};

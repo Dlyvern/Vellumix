@@ -10,6 +10,12 @@
 
 namespace vlx::ui
 {
+    enum class ButtonStyle
+    {
+        Normal,
+        Accent
+    };
+
     class Button : public Widget
     {
     public:
@@ -17,9 +23,11 @@ namespace vlx::ui
 
         void setText(std::string text);
         void setIcon(IconFunction icon);
+        void setStyle(ButtonStyle style);
 
         const std::string& getText() const;
         IconFunction getIcon() const;
+        ButtonStyle getStyle() const;
 
         std::function<void()> onClicked;
 
@@ -34,6 +42,7 @@ namespace vlx::ui
     private:
         std::string m_text;
         IconFunction m_icon{nullptr};
+        ButtonStyle m_style{ButtonStyle::Normal};
         bool m_hovered{false};
         bool m_pressed{false};
     };

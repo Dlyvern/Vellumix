@@ -8,8 +8,8 @@
 
 namespace vlx::gpu::vk
 {
-    PipelinePool::PipelinePool(Context& context, BindlessSet& bindless)
-        : m_context(context), m_bindless(bindless)
+    PipelinePool::PipelinePool(Context& context, BindlessSet& bindless, DeletionQueue& deletions)
+        : m_context(context), m_bindless(bindless), m_deletions(deletions)
     {
 
     }
@@ -375,16 +375,16 @@ namespace vlx::gpu::vk
 
     void PipelinePool::destroy(PipelineHandle handle)
     {
-        auto resource = get(handle);
+        const PipelineSlot* slot = get(handle);
 
-        if(!resource)
+        if(!slot)
             return;
 
-        if(resource->pipeline)
-            vkDestroyPipeline(m_context.getDevice(), resource->pipeline, nullptr);
-
-        if(resource->layout)
-            vkDestroyPipelineLayout(m_context.getDevice(), resource->layout, nullptr);
+        m_deletions.add([device = m_context.getDevice(), pipeline = slot->pipeline, layout = slot->layout]
+        {
+            vkDestroyPipeline(device, pipeline, nullptr);
+            vkDestroyPipelineLayout(device, layout, nullptr);
+        });
 
         remove(handle);
     }

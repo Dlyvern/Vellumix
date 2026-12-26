@@ -6,7 +6,6 @@
 #include "vellumix/gpu/command_queue.hpp"
 #include "vellumix/gpu/device.hpp"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -18,12 +17,15 @@ namespace vlx::engine
     class SceneTable
     {
     public:
-        explicit SceneTable(gpu::Device& device);
+        static constexpr size_t k_copiesWithPrevious = gpu::CommandQueue::k_framesInFlight + 1;
 
-        void markChanges(std::span<const std::byte> previous, std::span<const std::byte> current);
+        explicit SceneTable(gpu::Device& device, size_t copyCount = gpu::CommandQueue::k_framesInFlight);
+
+        bool markChanges(std::span<const std::byte> previous, std::span<const std::byte> current);
         void markAll();
 
         uint64_t upload(gpu::CommandList& commands, std::span<const std::byte> data);
+        uint64_t getPreviousAddress() const;
 
     private:
         static constexpr size_t k_blockBytes = 4096;
@@ -38,7 +40,7 @@ namespace vlx::engine
         static size_t getBlockCount(size_t bytes);
 
         gpu::Device& m_device;
-        std::array<Copy, gpu::CommandQueue::k_framesInFlight> m_copies;
+        std::vector<Copy> m_copies;
         uint64_t m_frame{0};
     };
 } //namespace vlx::engine

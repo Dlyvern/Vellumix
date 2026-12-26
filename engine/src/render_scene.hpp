@@ -31,6 +31,7 @@ namespace vlx::engine
         uint32_t indexCount{0};
         uint32_t materialIndex{0};
         uint32_t objectIndex{0};
+        uint32_t meshGeneration{0};
 
         std::span<const SectionLevel> getLevels() const { return {levels, levelCount}; }
         bool isMasked() const { return (sortKey >> 63) != 0; }
@@ -51,6 +52,7 @@ namespace vlx::engine
 
     struct RenderObject
     {
+        EntityId entity;
         MeshId mesh;
         uint32_t firstItem{0};
         uint32_t itemCount{0};
@@ -106,7 +108,11 @@ namespace vlx::engine
         uint32_t getItemCount() const;
         uint32_t getItemGroupCount() const;
 
+        bool hasMovedObjects() const;
+        uint32_t getTrackedObjectCount() const;
+
         uint64_t getObjectsAddress() const;
+        uint64_t getPreviousObjectsAddress() const;
         uint64_t getMaterialsAddress() const;
         uint64_t getBoundsAddress() const;
         uint64_t getItemsAddress() const;
@@ -167,6 +173,7 @@ namespace vlx::engine
         void sortItems();
         void fillItemGroup();
         void findOutdatedData();
+        uint32_t countTrackedObjects() const;
         bool uploadItems(gpu::CommandList& commands);
 
         void gatherObjects(Scene& scene, const AssetStore& assets, float emissiveStrength);
@@ -205,7 +212,9 @@ namespace vlx::engine
         std::vector<RenderLight> m_lights;
         RenderSun m_sun;
         std::optional<components::LightProbes> m_lightProbes;
+        uint32_t m_trackedObjects{0};
         uint64_t m_objectsAddress{0};
+        uint64_t m_previousObjectsAddress{0};
         uint64_t m_materialsAddress{0};
         uint64_t m_boundsAddress{0};
         uint64_t m_itemsAddress{0};

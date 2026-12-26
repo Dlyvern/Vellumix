@@ -130,6 +130,11 @@ namespace vlx::engine::assets
         return m_root;
     }
 
+    std::filesystem::path AssetDatabase::getCacheDirectory() const
+    {
+        return m_root.parent_path() / ".vlxcache";
+    }
+
     size_t AssetDatabase::getCount() const
     {
         return m_paths.size();

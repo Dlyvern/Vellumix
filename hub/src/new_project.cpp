@@ -18,6 +18,14 @@ namespace vlx::folio
             m_name = name.substr(first, name.find_last_not_of(' ') - first + 1);
     }
 
+    bool NewProject::canUseFolder(const std::filesystem::path& folder)
+    {
+        std::error_code error;
+        const std::filesystem::file_status status = std::filesystem::status(folder, error);
+
+        return folder.is_absolute() && (!std::filesystem::exists(status) || std::filesystem::is_directory(status));
+    }
+
     NewProject::State NewProject::getState() const
     {
         if(m_name.empty())
@@ -29,12 +37,10 @@ namespace vlx::folio
         if(m_folder.empty())
             return State::NoFolder;
 
-        std::error_code error;
-        const std::filesystem::file_status folder = std::filesystem::status(m_folder, error);
-
-        if(!m_folder.is_absolute() || (std::filesystem::exists(folder) && !std::filesystem::is_directory(folder)))
+        if(!canUseFolder(m_folder))
             return State::BadFolder;
 
+        std::error_code error;
         const std::filesystem::path root = getRoot();
 
         if(std::filesystem::exists(root, error) && !std::filesystem::is_empty(root, error))
