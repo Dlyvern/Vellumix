@@ -2,15 +2,16 @@
 #define VLX_EDITOR_EDITOR_HPP
 
 #include "editor_settings.hpp"
-#include "hierarchy_panel.hpp"
+#include "editor_ui.hpp"
 #include "history/history.hpp"
-#include "inspector_panel.hpp"
-#include "imgui_input.hpp"
-#include "imgui_pass.hpp"
-#include "stats_panel.hpp"
+#include "scene_document.hpp"
+#include "scene_selection.hpp"
+#include "stats_data.hpp"
 
 #include "engine/asset_store.hpp"
+#include "engine/assets/asset_database.hpp"
 #include "engine/camera.hpp"
+#include "engine/model_loader.hpp"
 #include "engine/scene.hpp"
 #include "vellumix/core/profiler.hpp"
 #include "vellumix/gpu/command_list.hpp"
@@ -18,35 +19,34 @@
 #include "vellumix/gpu/swapchain.hpp"
 #include "vellumix/graph/render_graph.hpp"
 #include "vellumix/platform/window.hpp"
+#include "vellumix/project/project.hpp"
 
 #include <filesystem>
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <vector>
-
-struct ImGuiContext;
+#include <string>
 
 namespace vlx::editor
 {
     class Editor
     {
     public:
-        static std::unique_ptr<Editor> create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window, engine::AssetStore& assets);
-        ~Editor();
+        static std::unique_ptr<Editor> create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, std::filesystem::path layoutFile);
         Editor(const Editor&) = delete;
         Editor& operator=(const Editor&) = delete;
 
         void setScene(engine::Scene* scene);
+        void setProject(project::Project* project);
         void setViewport(graph::TargetHandle target);
+        void setFixedViewportSize(std::optional<gpu::Extent2D> size);
+        gpu::Extent2D getViewportSize() const;
         void setCamera(const engine::Camera* camera);
         void setSceneRenderer(const engine::SceneRenderer* sceneRenderer);
 
-        void update(float dt);
+        void update();
         void render(gpu::CommandList& commands);
 
-        bool wantsMouse() const;
-        bool wantsKeyboard() const;
         bool isViewportHovered() const;
         engine::Entity getSelected() const;
         void setSelected(engine::Entity entity);
@@ -62,70 +62,48 @@ namespace vlx::editor
 
         const EditorSettings& getSettings() const;
         void setSettings(const EditorSettings& settings);
+        void setExposure(float ev100);
 
         engine::Scene* getScene() const;
         history::History& getHistory();
 
         bool importModel(const std::filesystem::path& path);
 
+        void openDefaultScene();
+        void clearScene();
+        bool hasUnsavedWork() const;
+        void requestQuit();
+        bool isQuitting() const;
+
         void switchScene(engine::Scene* scene);
 
     private:
-        Editor(platform::Window& window, ImGuiContext* context, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets);
+        Editor(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase);
 
-        void drawMenuBar();
-        void drawViewport(unsigned int dockspace);
-        void drawScenePanels(unsigned int dockspace);
-        void handleGizmoKeys();
-        void handleHistoryKeys();
-        bool drawGizmo(float x, float y, float width, float height);
-        void drawPreferences();
+        void connectUi();
+        void applySceneReplaced();
+        void updateTitle();
         void applyDisplaySettings();
 
         platform::Window& m_window;
-        ImGuiContext* m_context{nullptr};
-        gpu::Device& m_device;
-        engine::AssetStore& m_assets;
+        engine::ModelLoader& m_models;
         gpu::Swapchain& m_swapchain;
         graph::RenderGraph& m_renderGraph;
         core::CpuProfiler& m_profiler;
-        std::unique_ptr<ImguiPass> m_pass;
-        ImguiInput m_input;
-        history::History m_history;
-        StatsPanel m_stats;
-        HierarchyPanel m_hierarchy;
-        InspectorPanel m_inspector;
 
         EditorSettings m_settings;
-
-        engine::Scene* m_scene{nullptr};
-        engine::Entity m_selected;
+        SceneSelection m_selection;
+        history::History m_history;
+        StatsData m_statsData;
+        SceneDocument m_document;
+        std::unique_ptr<EditorUi> m_ui;
+        std::string m_title;
 
         graph::TargetHandle m_viewport;
-        bool m_viewportHovered{false};
-        bool m_pickArmed{false};
         std::optional<PickRequest> m_pickRequest;
         bool m_focusRequested{false};
         bool m_focusAfterPick{false};
-
-        enum class GizmoOperation
-        {
-            Translate,
-            Rotate,
-            Scale
-        };
-
-        const engine::Camera* m_camera{nullptr};
-        GizmoOperation m_gizmoOperation{GizmoOperation::Translate};
-        bool m_gizmoLocal{false};
-        bool m_gizmoHot{false};
-
         bool m_wasFocused{false};
-        bool m_showStats{true};
-        bool m_showHierarchy{true};
-        bool m_showInspector{true};
-        bool m_showPreferences{false};
-        bool m_showDemo{false};
     };
 } //namespace vlx::editor
 

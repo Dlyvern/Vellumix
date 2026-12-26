@@ -1,6 +1,7 @@
 #include "engine/primitives.hpp"
 
 #include <array>
+#include <cmath>
 
 namespace vlx::engine
 {
@@ -47,6 +48,57 @@ namespace vlx::engine
             for(const uint32_t index : {0u, 1u, 2u, 2u, 3u, 0u})
             {
                 mesh.indices.push_back(base + index);
+            }
+        }
+
+        assets::MeshPart& part = mesh.parts.emplace_back();
+        part.indexCount = static_cast<uint32_t>(mesh.indices.size());
+        part.materialIndex = 0;
+
+        return mesh;
+    }
+
+    assets::MeshData Primitives::sphere(float radius)
+    {
+        constexpr uint32_t segments = 32;
+        constexpr uint32_t rings = 16;
+
+        assets::MeshData mesh;
+        mesh.name = "Sphere";
+        mesh.vertices.reserve((rings + 1) * (segments + 1));
+        mesh.indices.reserve((rings - 1) * segments * 6);
+
+        for(uint32_t ring = 0; ring <= rings; ++ring)
+        {
+            const float v = static_cast<float>(ring) / rings;
+            const float polar = v * math::k_pi;
+
+            for(uint32_t segment = 0; segment <= segments; ++segment)
+            {
+                const float u = static_cast<float>(segment) / segments;
+                const float around = u * 2.0f * math::k_pi;
+
+                assets::MeshVertex& vertex = mesh.vertices.emplace_back();
+                vertex.normal = {std::sin(polar) * std::sin(around), std::cos(polar), std::sin(polar) * std::cos(around)};
+                vertex.position = vertex.normal * radius;
+                vertex.uv = {u, v};
+            }
+        }
+
+        for(uint32_t ring = 0; ring < rings; ++ring)
+        {
+            for(uint32_t segment = 0; segment < segments; ++segment)
+            {
+                const uint32_t topLeft = ring * (segments + 1) + segment;
+                const uint32_t topRight = topLeft + 1;
+                const uint32_t bottomLeft = topLeft + segments + 1;
+                const uint32_t bottomRight = bottomLeft + 1;
+
+                if(ring + 1 < rings)
+                    mesh.indices.insert(mesh.indices.end(), {bottomLeft, bottomRight, topRight});
+
+                if(ring > 0)
+                    mesh.indices.insert(mesh.indices.end(), {topRight, topLeft, bottomLeft});
             }
         }
 

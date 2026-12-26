@@ -3,10 +3,15 @@
 #include "vellumix/core/log.hpp"
 
 #include "glfw_input.hpp"
+#include "window_frame.hpp"
 
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include "GLFW/glfw3.h"
 #include "GLFW/glfw3native.h"
+
+#include <array>
+#include <cstddef>
+#include <utility>
 
 namespace vlx::platform
 {
@@ -17,6 +22,18 @@ namespace vlx::platform
             VLX_ERROR("[WindowBackend] Code: {} Description {} ", errorCode,
             description);
         }
+
+        int toGlfwCursor(CursorShape shape)
+        {
+            switch(shape)
+            {
+                case CursorShape::Text: return GLFW_IBEAM_CURSOR;
+                case CursorShape::Hand: return GLFW_POINTING_HAND_CURSOR;
+                case CursorShape::ResizeHorizontal: return GLFW_RESIZE_EW_CURSOR;
+                case CursorShape::ResizeVertical: return GLFW_RESIZE_NS_CURSOR;
+                default: return GLFW_ARROW_CURSOR;
+            }
+        }
     }
 
     struct Window::Impl
@@ -24,13 +41,27 @@ namespace vlx::platform
         GLFWwindow* window{nullptr};
         Input input;
         CursorMode cursorMode{CursorMode::Normal};
+        CursorShape cursorShape{CursorShape::Arrow};
+        std::array<GLFWcursor*, static_cast<size_t>(CursorShape::Count)> cursors{};
+        TitleBar titleBar;
+        std::unique_ptr<WindowFrame> frame;
 
         ~Impl()
         {
+            frame.reset();
+
             if (window)
                 glfwDestroyWindow(window);
 
             glfwTerminate();
+        }
+
+        void readMouse()
+        {
+            double x{0.0}, y{0.0};
+            glfwGetCursorPos(window, &x, &y);
+            input.onMouseMoved({static_cast<float>(x), static_cast<float>(y)});
+            input.onMouseInside(glfwGetWindowAttrib(window, GLFW_HOVERED) == GLFW_TRUE);
         }
     };
 
@@ -49,6 +80,8 @@ namespace vlx::platform
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
         glfwWindowHint(GLFW_VISIBLE, !desc.hiddenOnCreation);
         glfwWindowHint(GLFW_FOCUS_ON_SHOW, desc.focusOnShow);
+        glfwWindowHint(GLFW_RESIZABLE, desc.resizable);
+        glfwWindowHint(GLFW_SCALE_TO_MONITOR, desc.scaleToMonitor);
 
         impl->window = glfwCreateWindow(desc.width, desc.height, desc.title.c_str(), nullptr, nullptr);
 
@@ -61,6 +94,12 @@ namespace vlx::platform
         auto window = std::unique_ptr<Window>(new Window(std::move(impl)));
         window->installInputCallbacks();
 
+        if(desc.darkFrame)
+            WindowFrame::setDark(window->nativeHandle());
+
+        if(desc.customTitleBar)
+            window->m_impl->frame = WindowFrame::create(window->nativeHandle(), window->m_impl->titleBar);
+
         return window;
     }
 
@@ -72,11 +111,18 @@ namespace vlx::platform
 
         glfwSetKeyCallback(handle, [](GLFWwindow* w, int key, int, int action, int)
         {
-            if(action == GLFW_REPEAT)
-                return;
-
             auto* impl = static_cast<Impl*>(glfwGetWindowUserPointer(w));
-            impl->input.onKey(fromGlfwKey(key), action == GLFW_PRESS);
+
+            if(action == GLFW_REPEAT)
+                impl->input.onKeyRepeated(fromGlfwKey(key));
+            else
+                impl->input.onKey(fromGlfwKey(key), action == GLFW_PRESS);
+        });
+
+        glfwSetCursorEnterCallback(handle, [](GLFWwindow* w, int entered)
+        {
+            auto* impl = static_cast<Impl*>(glfwGetWindowUserPointer(w));
+            impl->input.onMouseInside(entered == GLFW_TRUE);
         });
 
         glfwSetMouseButtonCallback(handle, [](GLFWwindow* w, int button, int action, int)
@@ -103,9 +149,7 @@ namespace vlx::platform
             impl->input.onText(static_cast<char32_t>(codepoint));
         });
 
-        double x{0.0}, y{0.0};
-        glfwGetCursorPos(handle, &x, &y);
-        m_impl->input.onMouseMoved({static_cast<float>(x), static_cast<float>(y)});
+        m_impl->readMouse();
     }
 
     void Window::updateGamepads()
@@ -182,6 +226,11 @@ namespace vlx::platform
 
         m_impl->cursorMode = mode;
         m_impl->input.skipNextMouseDelta();
+
+        if(locked)
+            m_impl->input.onMouseInside(false);
+        else
+            m_impl->readMouse();
     }
 
     CursorMode Window::getCursorMode() const
@@ -189,7 +238,31 @@ namespace vlx::platform
         return m_impl->cursorMode;
     }
 
+    void Window::setCursorShape(CursorShape shape)
+    {
+        if(shape == m_impl->cursorShape || shape == CursorShape::Count)
+            return;
+
+        GLFWcursor*& cursor = m_impl->cursors[static_cast<size_t>(shape)];
+
+        if(!cursor)
+            cursor = glfwCreateStandardCursor(toGlfwCursor(shape));
+
+        glfwSetCursor(m_impl->window, cursor);
+        m_impl->cursorShape = shape;
+    }
+
+    CursorShape Window::getCursorShape() const
+    {
+        return m_impl->cursorShape;
+    }
+
     Window::~Window() = default;
+
+    bool Window::isVisible() const
+    {
+        return glfwGetWindowAttrib(m_impl->window, GLFW_VISIBLE) == GLFW_TRUE;
+    }
 
     bool Window::isFocused() const
     {
@@ -205,9 +278,20 @@ namespace vlx::platform
         return isMinimized == GLFW_TRUE;
     }
 
+    bool Window::isMaximized() const
+    {
+        return glfwGetWindowAttrib(m_impl->window, GLFW_MAXIMIZED) == GLFW_TRUE;
+    }
+
+    bool Window::isResizable() const
+    {
+        return glfwGetWindowAttrib(m_impl->window, GLFW_RESIZABLE) == GLFW_TRUE;
+    }
+
     void Window::waitEvents(double timeoutSeconds)
     {
         m_impl->input.beginFrame();
+        m_impl->titleBar.wasPressed = false;
         glfwWaitEventsTimeout(timeoutSeconds);
         updateGamepads();
     }
@@ -215,13 +299,54 @@ namespace vlx::platform
     void Window::pollEvents()
     {
         m_impl->input.beginFrame();
+        m_impl->titleBar.wasPressed = false;
         glfwPollEvents();
         updateGamepads();
+    }
+
+    bool Window::hasCustomTitleBar() const
+    {
+        return m_impl->frame != nullptr;
+    }
+
+    void Window::setTitleBar(std::function<TitleBarPart(math::Vec2 position)> findPart)
+    {
+        m_impl->titleBar.findPart = std::move(findPart);
+    }
+
+    TitleBarPart Window::getHoveredTitleBarPart() const
+    {
+        return m_impl->titleBar.hovered;
+    }
+
+    TitleBarPart Window::getPressedTitleBarPart() const
+    {
+        return m_impl->titleBar.pressed;
+    }
+
+    bool Window::wasTitleBarPressed() const
+    {
+        return m_impl->titleBar.wasPressed;
     }
 
     bool Window::shouldClose() const
     {
         return glfwWindowShouldClose(m_impl->window);
+    }
+
+    void Window::cancelClose()
+    {
+        glfwSetWindowShouldClose(m_impl->window, GLFW_FALSE);
+    }
+
+    void Window::setTitle(const std::string& title)
+    {
+        glfwSetWindowTitle(m_impl->window, title.c_str());
+    }
+
+    void Window::restore()
+    {
+        glfwRestoreWindow(m_impl->window);
     }
 
     void Window::hide()
@@ -250,6 +375,14 @@ namespace vlx::platform
 
         width = w;
         height = h;
+    }
+
+    float Window::getContentScale() const
+    {
+        float x{1.0f}, y{1.0f};
+        glfwGetWindowContentScale(m_impl->window, &x, &y);
+
+        return x;
     }
 
     NativeWindowHandle Window::nativeHandle() const

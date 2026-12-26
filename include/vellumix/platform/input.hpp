@@ -129,6 +129,17 @@ namespace vlx::platform
         Locked
     };
 
+    enum class CursorShape
+    {
+        Arrow,
+        Text,
+        Hand,
+        ResizeHorizontal,
+        ResizeVertical,
+
+        Count
+    };
+
     class Input
     {
     public:
@@ -137,11 +148,13 @@ namespace vlx::platform
         bool isDown(Key key) const;
         bool wasPressed(Key key) const;
         bool wasReleased(Key key) const;
+        bool wasRepeated(Key key) const;
 
         bool isDown(MouseButton button) const;
         bool wasPressed(MouseButton button) const;
         bool wasReleased(MouseButton button) const;
 
+        bool isMouseInside() const;
         math::Vec2 getMousePosition() const;
         math::Vec2 getMouseDelta() const;
         float getScrollDelta() const;
@@ -164,6 +177,7 @@ namespace vlx::platform
             bool down{false};
             bool pressed{false};
             bool released{false};
+            bool repeated{false};
         };
 
         struct Gamepad
@@ -176,6 +190,8 @@ namespace vlx::platform
 
         void beginFrame();
         void onKey(Key key, bool down);
+        void onKeyRepeated(Key key);
+        void onMouseInside(bool inside);
         void onMouseButton(MouseButton button, bool down);
         void onMouseMoved(math::Vec2 position);
         void onScroll(float delta);
@@ -200,6 +216,7 @@ namespace vlx::platform
         math::Vec2 m_mouseDelta{0.0f};
         float m_scrollDelta{0.0f};
         bool m_hasMousePosition{false};
+        bool m_mouseInside{false};
 
         std::u32string m_typedText;
     };

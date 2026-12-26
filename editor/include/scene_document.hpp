@@ -1,0 +1,131 @@
+#ifndef VLX_EDITOR_SCENE_DOCUMENT_HPP
+#define VLX_EDITOR_SCENE_DOCUMENT_HPP
+
+#include "engine/asset_store.hpp"
+#include "engine/assets/asset_database.hpp"
+#include "engine/assets/asset_id.hpp"
+#include "engine/model_loader.hpp"
+#include "engine/scene.hpp"
+
+#include "vellumix/project/project.hpp"
+
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vlx::editor
+{
+    class SceneDocument
+    {
+    public:
+        enum class Dialog
+        {
+            None,
+            SaveChanges,
+            SaveAs,
+            Message
+        };
+
+        enum class NameState
+        {
+            Empty,
+            Invalid,
+            Free,
+            Taken
+        };
+
+        struct File
+        {
+            std::string label;
+            std::filesystem::path path;
+            engine::assets::AssetId id;
+        };
+
+        SceneDocument(engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& database);
+        SceneDocument(const SceneDocument&) = delete;
+        SceneDocument& operator=(const SceneDocument&) = delete;
+
+        void setProject(project::Project* project);
+        void setScene(engine::Scene* scene);
+
+        void openDefaultScene();
+        void openNewScene();
+        void requestNew();
+        void requestOpen(const std::filesystem::path& path);
+        void requestSave();
+        void requestSaveAs();
+        void requestQuit();
+        void setDefaultScene();
+
+        Dialog getDialog() const;
+        const std::string& getMessage() const;
+        NameState checkName(std::string_view name) const;
+        void saveAs(std::string_view name);
+        void saveChanges();
+        void discardChanges();
+        void closeDialog();
+
+        std::vector<File> findScenes();
+        std::vector<File> findModels();
+        bool isDefaultScene(engine::assets::AssetId id) const;
+        bool isDefaultScene() const;
+
+        bool canSave() const;
+        bool isDialogOpen() const;
+        bool isModified() const;
+        bool isQuitting() const;
+        bool takeSceneReplaced();
+
+        std::string getTitle() const;
+        std::string getSceneName() const;
+        const std::filesystem::path& getPath() const;
+
+    private:
+        enum class Action
+        {
+            None,
+            New,
+            Open,
+            Quit
+        };
+
+        void request(Action action, const std::filesystem::path& path = {});
+        void runPendingAction();
+        void newScene();
+        void openScene(const std::filesystem::path& path);
+        bool save(const std::filesystem::path& path);
+        void saveAndContinue(const std::filesystem::path& path);
+        void askName();
+        void showMessage(std::string message);
+
+        std::vector<File> findFiles(const std::function<bool(const std::filesystem::path&)>& accepts);
+        std::filesystem::path getScenePath(const std::string& name) const;
+        void rememberSaved();
+        bool hasChanges() const;
+        std::optional<engine::assets::AssetId> findSceneId();
+
+        engine::AssetStore& m_assets;
+        engine::ModelLoader& m_models;
+        engine::assets::AssetDatabase& m_database;
+
+        project::Project* m_project{nullptr};
+        engine::Scene* m_scene{nullptr};
+
+        std::filesystem::path m_path;
+        std::optional<std::string> m_savedText;
+
+        Action m_action{Action::None};
+        std::filesystem::path m_actionPath;
+
+        Dialog m_dialog{Dialog::None};
+        std::string m_message;
+
+        bool m_replaced{false};
+        bool m_quitting{false};
+    };
+} //namespace vlx::editor
+
+#endif //VLX_EDITOR_SCENE_DOCUMENT_HPP

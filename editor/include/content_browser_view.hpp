@@ -1,0 +1,90 @@
+#ifndef VLX_EDITOR_CONTENT_BROWSER_VIEW_HPP
+#define VLX_EDITOR_CONTENT_BROWSER_VIEW_HPP
+
+#include "asset_folders.hpp"
+#include "path_bar.hpp"
+#include "scene_document.hpp"
+
+#include "engine/assets/asset_database.hpp"
+
+#include "vellumix/project/project.hpp"
+#include "vellumix/ui/button.hpp"
+#include "vellumix/ui/grid_view.hpp"
+#include "vellumix/ui/label.hpp"
+#include "vellumix/ui/text_field.hpp"
+#include "vellumix/ui/tree_view.hpp"
+#include "vellumix/ui/widget.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace vlx::editor
+{
+    class ContentBrowserView : public ui::Widget
+    {
+    public:
+        ContentBrowserView(engine::assets::AssetDatabase& database, SceneDocument& document);
+
+        void setProject(const project::Project* project);
+        void update();
+
+    private:
+        static constexpr float k_tileSize = 96.0f;
+
+        void addToolbar();
+        void addFolders(ui::Widget& parent);
+        void addTiles(ui::Widget& parent);
+        ui::Button& addStep(ui::Widget& parent, ui::IconFunction icon, std::string tooltip);
+
+        void refresh();
+        void cleanHistory();
+        void showFolders();
+        void addFolderItem(const std::string& key, ui::TreeItem* parent);
+        void showItems();
+        void showMarks();
+        void showFooter();
+        void showPath();
+
+        void goTo(const std::string& key);
+        void goThroughHistory(int step);
+        void openFolder(const std::string& key);
+        void activate(const AssetFolders::Item& item);
+        std::string getEmptyText() const;
+
+        engine::assets::AssetDatabase& m_database;
+        SceneDocument& m_document;
+        const project::Project* m_project{nullptr};
+
+        AssetFolders m_folders;
+        std::optional<uint64_t> m_revision;
+        std::vector<AssetFolders::Item> m_items;
+        std::vector<std::string> m_folderKeys;
+        std::unordered_map<std::string, ui::TreeItem*> m_folderItems;
+
+        std::vector<std::string> m_history{std::string()};
+        size_t m_historyIndex{0};
+        std::string m_current;
+        std::filesystem::path m_openScene;
+        std::string m_defaultScene;
+
+        ui::Label* m_placeholder{nullptr};
+        ui::Widget* m_browser{nullptr};
+        ui::Button* m_back{nullptr};
+        ui::Button* m_forward{nullptr};
+        ui::Button* m_up{nullptr};
+        PathBar* m_path{nullptr};
+        ui::TextField* m_search{nullptr};
+        ui::TreeView* m_tree{nullptr};
+        ui::GridView* m_grid{nullptr};
+        ui::Widget* m_empty{nullptr};
+        ui::Label* m_emptyText{nullptr};
+        ui::Label* m_footer{nullptr};
+    };
+} //namespace vlx::editor
+
+#endif //VLX_EDITOR_CONTENT_BROWSER_VIEW_HPP

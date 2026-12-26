@@ -1,0 +1,34 @@
+#ifndef VLX_SHADOW_DATA_GLSL
+#define VLX_SHADOW_DATA_GLSL
+
+struct ShadowTile
+{
+    mat4 matrix;
+    vec2 atlasOffset;
+    float texelPerMetre;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer ShadowTiles
+{
+    ShadowTile items[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer ShadowData
+{
+    uint sunTexture;
+    float sunTexelSize;
+    float normalBias;
+    float filterRadius;
+    vec4 cascadeSplits;
+    vec4 cascadeTexelSizes;
+    mat4 cascadeMatrices[4];
+    uint localTexture;
+    float localTexelSize;
+    vec2 localTileScale;
+    ShadowTiles localTiles;
+    uint wideSunTexture;
+    float wideSunTexelSize;
+    mat4 wideSunMatrix;
+};
+
+#endif

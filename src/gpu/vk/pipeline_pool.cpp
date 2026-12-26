@@ -3,6 +3,7 @@
 #include "vk/context.hpp"
 #include "vk/vk_errors.hpp"
 #include "vk/vk_format.hpp"
+#include <cstddef>
 #include <vulkan/vulkan_core.h>
 
 namespace vlx::gpu::vk
@@ -37,6 +38,18 @@ namespace vlx::gpu::vk
         return get(handle);
     }
 
+    PipelineSlot* PipelinePool::getOrCreate(const ComputePipelineDesc& desc)
+    {
+        for(const auto& [knownDesc, handle] : m_knownCompute)
+            if(knownDesc == desc)
+                return get(handle);
+
+        const PipelineHandle handle = create(desc);
+        m_knownCompute.emplace_back(desc, handle);
+
+        return get(handle);
+    }
+
     PipelineHandle PipelinePool::create(const GraphicsPipelineDesc& desc)
     {   
         if (desc.colorFormat == Format::Undefined && desc.depthFormat == Format::Undefined)
@@ -63,7 +76,7 @@ namespace vlx::gpu::vk
         VkPushConstantRange pushRange{};
         pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
         pushRange.offset = 0;
-        pushRange.size = 128;
+        pushRange.size = k_pushConstantSize;
 
         VkDescriptorSetLayout setLayout = m_bindless.getLayout();
 
@@ -190,7 +203,6 @@ namespace vlx::gpu::vk
         rasterization.rasterizerDiscardEnable = VK_FALSE;
         rasterization.polygonMode = VK_POLYGON_MODE_FILL;
         rasterization.cullMode = toVkCullMode(desc.cullMode);
-        rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         rasterization.depthBiasEnable = hasDepthBias ? VK_TRUE : VK_FALSE;
         rasterization.depthBiasConstantFactor = desc.depthBiasConstant;
         rasterization.depthBiasClamp = 0.0f;
@@ -219,15 +231,23 @@ namespace vlx::gpu::vk
         depthStencil.minDepthBounds = 0.0f;
         depthStencil.maxDepthBounds = 1.0f;
 
+        std::vector<VkFormat> colorFormats;
+
+        if(desc.colorFormat != Format::Undefined)
+            colorFormats.push_back(toVkFormat(desc.colorFormat));
+
+        for(const Format format : desc.extraColorFormats)
+            colorFormats.push_back(toVkFormat(format));
+
         // Color blend attachment
-        VkPipelineColorBlendAttachmentState blendAttachment = toVkBlendAttachment(desc.blendMode);
+        const std::vector<VkPipelineColorBlendAttachmentState> blendAttachments(colorFormats.size(), toVkBlendAttachment(desc.blendMode));
 
         // Color blending
         VkPipelineColorBlendStateCreateInfo colorBlending{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         colorBlending.logicOpEnable = VK_FALSE;
         colorBlending.logicOp = VK_LOGIC_OP_COPY;
-        colorBlending.attachmentCount = desc.colorFormat == Format::Undefined ? 0 : 1;
-        colorBlending.pAttachments = &blendAttachment;
+        colorBlending.attachmentCount = static_cast<uint32_t>(blendAttachments.size());
+        colorBlending.pAttachments = blendAttachments.data();
         colorBlending.blendConstants[0] = 0.0f;
         colorBlending.blendConstants[1] = 0.0f;
         colorBlending.blendConstants[2] = 0.0f;
@@ -236,20 +256,19 @@ namespace vlx::gpu::vk
         // Dynamic states
         VkDynamicState dynamicStates[] = {
             VK_DYNAMIC_STATE_VIEWPORT,
-            VK_DYNAMIC_STATE_SCISSOR
+            VK_DYNAMIC_STATE_SCISSOR,
+            VK_DYNAMIC_STATE_FRONT_FACE
         };
 
         VkPipelineDynamicStateCreateInfo dynamicState{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
         dynamicState.dynamicStateCount = std::size(dynamicStates);
         dynamicState.pDynamicStates = dynamicStates;
 
-        auto colorFormat = toVkFormat(desc.colorFormat);
-
         VkPipelineRenderingCreateInfo renderingInfo{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
         renderingInfo.pNext = nullptr;
         renderingInfo.viewMask = 0;
-        renderingInfo.colorAttachmentCount = desc.colorFormat == Format::Undefined ? 0 : 1;
-        renderingInfo.pColorAttachmentFormats = &colorFormat;
+        renderingInfo.colorAttachmentCount = static_cast<uint32_t>(colorFormats.size());
+        renderingInfo.pColorAttachmentFormats = colorFormats.data();
         renderingInfo.depthAttachmentFormat = toVkFormat(desc.depthFormat);
         renderingInfo.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
 
@@ -283,6 +302,73 @@ namespace vlx::gpu::vk
 
         vkDestroyShaderModule(m_context.getDevice(), vertexShaderModule, nullptr);
         vkDestroyShaderModule(m_context.getDevice(), fragmentShaderModule, nullptr);
+
+        return add(pipelineSlot);
+    }
+
+    PipelineHandle PipelinePool::create(const ComputePipelineDesc& desc)
+    {
+        if(desc.shader.empty())
+        {
+            VLX_ERROR("Failed to create compute pipeline: there is no shader");
+            return {};
+        }
+
+        PipelineSlot pipelineSlot{};
+        VkShaderModule shaderModule{VK_NULL_HANDLE};
+
+        auto fail = [&](const char* what, VkResult result) -> PipelineHandle
+        {
+            VLX_ERROR("{}: {}", what, vkResultToString(result));
+
+            vkDestroyShaderModule(m_context.getDevice(), shaderModule, nullptr);
+            vkDestroyPipelineLayout(m_context.getDevice(), pipelineSlot.layout, nullptr);
+
+            return {};
+        };
+
+        VkPushConstantRange pushRange{};
+        pushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        pushRange.size = k_pushConstantSize;
+
+        VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        layoutInfo.pushConstantRangeCount = 1;
+        layoutInfo.pPushConstantRanges = &pushRange;
+
+        if(VkResult result = vkCreatePipelineLayout(m_context.getDevice(), &layoutInfo, nullptr, &pipelineSlot.layout); result != VK_SUCCESS)
+            return fail("Failed to create compute pipeline layout", result);
+
+        VkShaderModuleCreateInfo shaderModuleCI{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        shaderModuleCI.codeSize = desc.shader.size() * sizeof(uint32_t);
+        shaderModuleCI.pCode = desc.shader.data();
+
+        if(VkResult result = vkCreateShaderModule(m_context.getDevice(), &shaderModuleCI, nullptr, &shaderModule); result != VK_SUCCESS)
+            return fail("Failed to create compute shader", result);
+
+        std::vector<VkSpecializationMapEntry> entries;
+
+        for(size_t i = 0; i < desc.constants.size(); ++i)
+            entries.push_back({desc.constants[i].id, static_cast<uint32_t>(i * sizeof(SpecializationConstant) + offsetof(SpecializationConstant, value)), sizeof(uint32_t)});
+
+        VkSpecializationInfo specializationInfo{};
+        specializationInfo.mapEntryCount = static_cast<uint32_t>(entries.size());
+        specializationInfo.pMapEntries = entries.data();
+        specializationInfo.dataSize = desc.constants.size() * sizeof(SpecializationConstant);
+        specializationInfo.pData = desc.constants.data();
+
+        VkComputePipelineCreateInfo pipelineInfo{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        pipelineInfo.stage.module = shaderModule;
+        pipelineInfo.stage.pName = "main";
+        pipelineInfo.stage.pSpecializationInfo = &specializationInfo;
+        pipelineInfo.layout = pipelineSlot.layout;
+        pipelineInfo.basePipelineIndex = -1;
+
+        if(VkResult result = vkCreateComputePipelines(m_context.getDevice(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipelineSlot.pipeline); result != VK_SUCCESS)
+            return fail("Failed to create compute pipeline", result);
+
+        vkDestroyShaderModule(m_context.getDevice(), shaderModule, nullptr);
 
         return add(pipelineSlot);
     }

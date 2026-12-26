@@ -28,6 +28,7 @@ namespace vlx::gpu
     {
         vk::Context* context{nullptr};
         vk::BufferPool* bufferPool{nullptr};
+        vk::Uploader* uploader{nullptr};
         std::array<FrameSlot, k_framesInFlight> slots;
         uint32_t current{0};
         static constexpr uint64_t k_frameMemorySize = 8 * 1024 * 1024;
@@ -127,8 +128,9 @@ namespace vlx::gpu
         auto impl = std::make_unique<Impl>();
         impl->context = device.impl().context.get();
         impl->bufferPool = device.impl().bufferPool.get();
+        impl->uploader = device.impl().uploader.get();
 
-        try 
+        try
         {
             VkCommandPoolCreateInfo commandPoolCI{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
             commandPoolCI.queueFamilyIndex = impl->context->getQueueFamily();
@@ -237,6 +239,8 @@ namespace vlx::gpu
         commands.frameMemoryOffset = 0;
         commands.drawCalls = 0;
         commands.pipelineBinds = 0;
+        commands.boundPipeline = CommandList::Impl::BoundPipeline::None;
+        commands.rendering = false;
 
         m_impl->readTimestamps(commands);
         commands.queryCount = CommandList::Impl::k_firstZoneQuery;
@@ -317,6 +321,8 @@ namespace vlx::gpu
             VLX_ERROR("Failed to end command buffer: {}", vk::vkResultToString(result));
             return false;
         }
+
+        m_impl->uploader->flush();
 
         VkCommandBufferSubmitInfo commandBufferSI{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
         commandBufferSI.deviceMask = 0;

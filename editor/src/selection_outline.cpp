@@ -2,8 +2,8 @@
 
 #include "engine/assets/model_data.hpp"
 #include "engine/components/static_mesh.hpp"
-#include "engine/shader_file.hpp"
 
+#include "vellumix/gpu/shader_file.hpp"
 #include "vellumix/graph/render_graph.hpp"
 
 #include <cstddef>
@@ -36,12 +36,12 @@ namespace vlx::editor
         using Vertex = engine::assets::MeshVertex;
 
         gpu::GraphicsPipelineDesc opaqueMask;
-        opaqueMask.vertexShader = engine::loadSpirv(VLX_SHADER_DIR "/selection_mask.vert.spv");
-        opaqueMask.fragmentShader = engine::loadSpirv(VLX_SHADER_DIR "/selection_mask.frag.spv");
+        opaqueMask.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/selection_mask.vert.spv");
+        opaqueMask.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/selection_mask.frag.spv");
 
         gpu::GraphicsPipelineDesc outline;
-        outline.vertexShader = engine::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
-        outline.fragmentShader = engine::loadSpirv(VLX_SHADER_DIR "/selection_outline.frag.spv");
+        outline.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
+        outline.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/selection_outline.frag.spv");
 
         if(opaqueMask.vertexShader.empty() || opaqueMask.fragmentShader.empty() || outline.vertexShader.empty() || outline.fragmentShader.empty())
             return nullptr;
@@ -131,8 +131,13 @@ namespace vlx::editor
         if(!mesh)
             return false;
 
+        const math::Mat4 model = m_entity.getWorldMatrix();
+
         MaskPushConstants push;
-        push.modelViewProjection = m_camera->getProjectionMatrix() * m_camera->getViewMatrix() * m_entity.transform().matrix();
+        push.modelViewProjection = m_camera->getProjectionMatrix() * m_camera->getViewMatrix() * model;
+
+        if(math::isMirrored(model))
+            commands.setFrontFace(gpu::FrontFace::Clockwise);
 
         int boundPipeline = -1;
 
@@ -145,8 +150,7 @@ namespace vlx::editor
             if(pipeline != boundPipeline)
             {
                 commands.bindPipeline(isMasked ? m_alphaMaskPipeline : m_opaqueMaskPipeline);
-                commands.bindVertexBuffer(*mesh->vertexBuffer);
-                commands.bindIndexBuffer(*mesh->indexBuffer);
+                mesh->geometry->bind(commands);
                 boundPipeline = pipeline;
             }
 
@@ -156,7 +160,7 @@ namespace vlx::editor
             push.alphaCutoff = material ? material->alphaCutoff : 0.5f;
 
             commands.pushConstants(&push, sizeof(push));
-            commands.drawIndexed(section.indexCount, section.firstIndex);
+            commands.drawIndexed(section.indexCount, section.firstIndex, static_cast<int32_t>(mesh->firstVertex));
         }
 
         return true;

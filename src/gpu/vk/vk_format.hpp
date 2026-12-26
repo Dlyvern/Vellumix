@@ -97,7 +97,12 @@ namespace vlx::gpu::vk
             case Format::RGBA8Unorm: return VK_FORMAT_R8G8B8A8_UNORM;
             case Format::RGBA16Sfloat: return VK_FORMAT_R16G16B16A16_SFLOAT;
             case Format::R8Unorm: return VK_FORMAT_R8_UNORM;
+            case Format::RG8Unorm: return VK_FORMAT_R8G8_UNORM;
+            case Format::R16Sfloat: return VK_FORMAT_R16_SFLOAT;
+            case Format::RG16Sfloat: return VK_FORMAT_R16G16_SFLOAT;
+            case Format::RG11B10Ufloat: return VK_FORMAT_B10G11R11_UFLOAT_PACK32;
             case Format::R32Uint: return VK_FORMAT_R32_UINT;
+            case Format::R32Sfloat: return VK_FORMAT_R32_SFLOAT;
             case Format::BC1Unorm: return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
             case Format::BC1Srgb: return VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
             case Format::BC3Unorm: return VK_FORMAT_BC3_UNORM_BLOCK;
@@ -125,7 +130,12 @@ namespace vlx::gpu::vk
             case VK_FORMAT_R8G8B8A8_SRGB:
             case VK_FORMAT_R8G8B8A8_UNORM:
             case VK_FORMAT_R32_UINT:
+            case VK_FORMAT_R32_SFLOAT:
+            case VK_FORMAT_R16G16_SFLOAT:
+            case VK_FORMAT_B10G11R11_UFLOAT_PACK32:
             case VK_FORMAT_D32_SFLOAT: return {1, 1, 4};
+            case VK_FORMAT_R8G8_UNORM:
+            case VK_FORMAT_R16_SFLOAT: return {1, 1, 2};
             case VK_FORMAT_R16G16B16A16_SFLOAT: return {1, 1, 8};
             case VK_FORMAT_R8_UNORM: return {1, 1, 1};
             case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
@@ -171,7 +181,12 @@ namespace vlx::gpu::vk
             case VK_FORMAT_R8G8B8A8_UNORM: return Format::RGBA8Unorm;
             case VK_FORMAT_R16G16B16A16_SFLOAT: return Format::RGBA16Sfloat;
             case VK_FORMAT_R8_UNORM: return Format::R8Unorm;
+            case VK_FORMAT_R8G8_UNORM: return Format::RG8Unorm;
+            case VK_FORMAT_R16_SFLOAT: return Format::R16Sfloat;
+            case VK_FORMAT_R16G16_SFLOAT: return Format::RG16Sfloat;
+            case VK_FORMAT_B10G11R11_UFLOAT_PACK32: return Format::RG11B10Ufloat;
             case VK_FORMAT_R32_UINT: return Format::R32Uint;
+            case VK_FORMAT_R32_SFLOAT: return Format::R32Sfloat;
             case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: return Format::BC1Unorm;
             case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: return Format::BC1Srgb;
             case VK_FORMAT_BC3_UNORM_BLOCK: return Format::BC3Unorm;

@@ -1,42 +1,68 @@
 add_executable(vellumix_editor
     src/main.cpp
-    src/test_scene.cpp
+    src/asset_folders.cpp
+    src/content_browser_view.cpp
+    src/default_scene.cpp
     src/editor_camera.cpp
     src/editor.cpp
-    src/editor_style.cpp
+    src/editor_ui.cpp
+    src/file_menu.cpp
+    src/format_bytes.cpp
     src/frame_timer.cpp
-    src/stats_panel.cpp
-    src/hierarchy_panel.cpp
-    src/inspector_panel.cpp
-    src/imgui_input.cpp
-    src/imgui_pass.cpp
+    src/gizmo.cpp
+    src/hierarchy_view.cpp
+    src/icons.cpp
+    src/inspector_view.cpp
+    src/layout_file.cpp
+    src/mesh_picker.cpp
+    src/path_bar.cpp
+    src/preferences_view.cpp
+    src/property_list.cpp
+    src/scene_dialogs.cpp
+    src/scene_selection.cpp
+    src/stats_data.cpp
+    src/stats_view.cpp
+    src/viewport_view.cpp
     src/selection_outline.cpp
     src/entity_picker.cpp
     src/history/history.cpp
+    src/history/parent_change.cpp
     src/history/transform_change.cpp
     src/image.cpp
     src/viewport_capture.cpp
     src/tools/base64.cpp
     src/tools/camera_tools.cpp
+    src/tools/camera_view.cpp
     src/tools/capture_tools.cpp
+    src/tools/folder_comparison.cpp
+    src/tools/frame_tools.cpp
+    src/tools/frame_wait.cpp
     src/tools/json_convert.cpp
+    src/tools/performance_run.cpp
     src/tools/remote_control.cpp
     src/tools/remote_server.cpp
     src/tools/scene_tools.cpp
     src/tools/settings_tools.cpp
     src/tools/status_tools.cpp
+    src/tools/test_mode.cpp
     src/tools/tool_registry.cpp
     src/tools/tool_result.cpp
+    src/tools/view_capture_run.cpp
     src/play_session.cpp
+    src/scene_document.cpp
 )
 
 target_include_directories(vellumix_editor PRIVATE include)
 
-target_link_libraries(vellumix_editor PRIVATE vellumix::platform vellumix::gpu vellumix::graph vellumix::math vellumix::engine vellumix::remote imgui imguizmo stb_image nlohmann_json::nlohmann_json)
+target_link_libraries(vellumix_editor PRIVATE vellumix::platform vellumix::gpu vellumix::graph vellumix::math vellumix::engine vellumix::remote vellumix::project vellumix::ui stb_image nlohmann_json::nlohmann_json)
+
+target_compile_definitions(vellumix_editor PRIVATE VLX_EDITOR_FONT_DIR="${PROJECT_SOURCE_DIR}/ui/fonts")
+
+if(MSVC)
+    target_link_options(vellumix_editor PRIVATE $<$<CONFIG:Release>:/SUBSYSTEM:WINDOWS> $<$<CONFIG:Release>:/ENTRY:mainCRTStartup>)
+endif()
 
 vlx_compile_shaders(vellumix_editor
-    shaders/imgui.vert
-    shaders/imgui.frag
     shaders/selection_mask.vert
     shaders/selection_mask.frag
     ../engine/shaders/fullscreen.vert

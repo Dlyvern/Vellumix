@@ -2,10 +2,10 @@
 
 #include "engine/assets/model_data.hpp"
 #include "engine/components/static_mesh.hpp"
-#include "engine/shader_file.hpp"
 
 #include "vellumix/core/log.hpp"
 #include "vellumix/gpu/command_queue.hpp"
+#include "vellumix/gpu/shader_file.hpp"
 #include "vellumix/graph/render_graph.hpp"
 #include "vellumix/math/frustum.hpp"
 
@@ -48,8 +48,8 @@ namespace vlx::editor
         using Vertex = engine::assets::MeshVertex;
 
         gpu::GraphicsPipelineDesc opaque;
-        opaque.vertexShader = engine::loadSpirv(VLX_SHADER_DIR "/selection_mask.vert.spv");
-        opaque.fragmentShader = engine::loadSpirv(VLX_SHADER_DIR "/entity_id.frag.spv");
+        opaque.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/selection_mask.vert.spv");
+        opaque.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/entity_id.frag.spv");
 
         if(opaque.vertexShader.empty() || opaque.fragmentShader.empty())
             return nullptr;
@@ -186,6 +186,7 @@ namespace vlx::editor
 
         const engine::Mesh* boundMesh = nullptr;
         int boundPipeline = -1;
+        bool boundMirrored = false;
 
         m_scene->each<engine::components::StaticMesh>([&](engine::Entity entity, engine::components::StaticMesh& staticMesh)
         {
@@ -194,12 +195,20 @@ namespace vlx::editor
             if(!mesh)
                 return;
 
-            const math::Mat4 model = entity.transform().matrix();
+            const math::Mat4 model = entity.getWorldMatrix();
 
             if(!math::intersects(frustum, math::transform(mesh->bounds, model)))
                 return;
 
             m_drawnEntities.push_back(entity.getId());
+
+            const bool isMirrored = math::isMirrored(model);
+
+            if(isMirrored != boundMirrored)
+            {
+                commands.setFrontFace(isMirrored ? gpu::FrontFace::Clockwise : gpu::FrontFace::CounterClockwise);
+                boundMirrored = isMirrored;
+            }
 
             PushConstants push;
             push.modelViewProjection = viewProjection * model;
@@ -220,8 +229,7 @@ namespace vlx::editor
 
                 if(mesh != boundMesh)
                 {
-                    commands.bindVertexBuffer(*mesh->vertexBuffer);
-                    commands.bindIndexBuffer(*mesh->indexBuffer);
+                    mesh->geometry->bind(commands);
                     boundMesh = mesh;
                 }
 
@@ -231,7 +239,7 @@ namespace vlx::editor
                 push.alphaCutoff = material ? material->alphaCutoff : 0.5f;
 
                 commands.pushConstants(&push, sizeof(push));
-                commands.drawIndexed(section.indexCount, section.firstIndex);
+                commands.drawIndexed(section.indexCount, section.firstIndex, static_cast<int32_t>(mesh->firstVertex));
             }
         });
 

@@ -3,12 +3,13 @@
 #include "assets/dds_loader.hpp"
 
 #include "vellumix/core/log.hpp"
+#include "vellumix/core/path.hpp"
+#include "vellumix/core/text.hpp"
 
 #include "stb_image.h"
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -21,8 +22,7 @@ namespace vlx::engine::assets
 
         bool loadImage(const std::filesystem::path& path, TextureData& out)
         {
-            const std::u8string u8 = path.u8string();
-            const std::string utf8Path{u8.begin(), u8.end()};
+            const std::string utf8Path = core::toUtf8(path);
 
             int width = 0;
             int height = 0;
@@ -53,11 +53,7 @@ namespace vlx::engine::assets
 
     bool loadTexture(const std::filesystem::path& path, TextureData& out)
     {
-        std::string ext = path.extension().string();
-        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c)
-        {
-            return static_cast<char>(std::tolower(c));
-        });
+        const std::string ext = core::toLower(path.extension().string());
 
         if(ext == ".dds")
         {

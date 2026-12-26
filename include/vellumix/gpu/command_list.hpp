@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 
 #include "vellumix/gpu/types.hpp"
@@ -22,16 +23,32 @@ namespace vlx::gpu
         float a{1};
     };
 
+    struct ColorAttachment
+    {
+        TextureHandle texture;
+        std::optional<ClearColor> clear;
+    };
+
     struct DepthAttachment
     {
         TextureHandle texture;
         bool store{false};
+        bool keep{false};
     };
 
     enum class IndexType
     {
         Uint16,
         Uint32
+    };
+
+    struct DrawIndexedCommand
+    {
+        uint32_t indexCount{0};
+        uint32_t instanceCount{0};
+        uint32_t firstIndex{0};
+        int32_t vertexOffset{0};
+        uint32_t firstInstance{0};
     };
 
     struct FrameMemory
@@ -56,24 +73,35 @@ namespace vlx::gpu
 
         // False if rendering did not start, then do not draw or call endRendering
         [[nodiscard]] bool beginRendering(TextureHandle target, const std::optional<ClearColor>& clear, const DepthAttachment& depth = {});
+        [[nodiscard]] bool beginRendering(std::span<const ColorAttachment> colors, const DepthAttachment& depth = {});
         void endRendering();
+        void clearDepth(const Rect2D& rect);
 
         void setScissor(const Rect2D& rect);
         void setViewport(const Rect2D& rect);
+        void setFrontFace(FrontFace frontFace);
 
         void bindPipeline(const GraphicsPipelineDesc& desc);
         void draw(uint32_t vertexCount);
         void drawIndexed(uint32_t indexCount, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t instanceCount = 1, uint32_t firstInstance = 0);
+        void drawIndexedIndirect(const Buffer& commands, uint64_t offset, uint32_t drawCount);
+        void drawIndexedIndirectCount(const Buffer& commands, uint64_t offset, const Buffer& counts, uint64_t countOffset, uint32_t maxDrawCount);
         void bindVertexBuffer(const Buffer& buffer);
         void bindIndexBuffer(const Buffer& buffer, IndexType indexType = IndexType::Uint32);
         void pushConstants(const void* data, uint32_t size);
 
+        void bindPipeline(const ComputePipelineDesc& desc);
+        void dispatch(uint32_t groupCountX, uint32_t groupCountY = 1, uint32_t groupCountZ = 1);
+
         FrameMemory allocateFrameMemory(uint64_t size, uint64_t alignment = 16);
+        uint64_t getFreeFrameMemory() const;
         void bindVertexBuffer(const FrameMemory& memory);
         void bindIndexBuffer(const FrameMemory& memory, IndexType type = IndexType::Uint32);
 
         void transition(TextureHandle texture, TextureState state);
+        void transition(const Buffer& buffer, BufferState state);
         void copyToBuffer(TextureHandle texture, const Buffer& buffer);
+        void copyToBuffer(const FrameMemory& memory, const Buffer& buffer);
 
         void beginGpuZone(std::string_view name);
         void endGpuZone();

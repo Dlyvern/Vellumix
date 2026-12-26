@@ -6,9 +6,19 @@ namespace vlx::core
     class CpuProfiler;
 }
 
+namespace vlx::editor
+{
+    class Editor;
+}
+
 namespace vlx::engine
 {
     class SceneRenderer;
+}
+
+namespace vlx::gpu
+{
+    class Device;
 }
 
 namespace vlx::graph
@@ -25,7 +35,7 @@ namespace vlx::editor::tools
 {
     class ToolRegistry;
 
-    void addStatusTools(ToolRegistry& tools, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const core::CpuProfiler& profiler, const platform::Window& window);
+    void addStatusTools(ToolRegistry& tools, const gpu::Device& device, const Editor& editor, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const core::CpuProfiler& profiler, const platform::Window& window);
 } //namespace vlx::editor::tools
 
 #endif //VLX_EDITOR_TOOLS_STATUS_TOOLS_HPP

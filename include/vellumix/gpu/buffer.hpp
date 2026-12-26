@@ -10,7 +10,13 @@
 
 namespace vlx::gpu
 {
-    enum class BufferUsage { Vertex, Index, Readback };
+    enum class BufferUsage { Vertex, Index, Readback, Storage };
+
+    enum class BufferState
+    {
+        ComputeWrite,
+        Read
+    };
 
     using BufferHandle = core::Handle<struct BufferTag>;
 
@@ -29,7 +35,9 @@ namespace vlx::gpu
         Buffer(const Buffer&) = delete;
         Buffer& operator=(const Buffer&) = delete;
 
+        bool write(uint64_t offset, const void* data, uint64_t size);
         const void* getMappedData() const;
+        uint64_t getDeviceAddress() const;
 
         struct Impl;
         Impl& impl();

@@ -1,9 +1,9 @@
 #include "engine/sky_renderer.hpp"
 
 #include "engine/components/light.hpp"
-#include "engine/shader_file.hpp"
 
 #include "vellumix/core/log.hpp"
+#include "vellumix/gpu/shader_file.hpp"
 #include "vellumix/graph/render_graph.hpp"
 
 #include <algorithm>
@@ -94,6 +94,8 @@ namespace vlx::engine
         {
             uint64_t sky;
             math::Vec2 extent;
+            uint64_t probes;
+            uint32_t hasProbes;
         };
 
         struct DownsamplePush
@@ -115,7 +117,7 @@ namespace vlx::engine
             float resolution;
         };
 
-        static_assert(offsetof(CompositePush, extent) == 8, "CompositePush must match the shader push block");
+        static_assert(offsetof(CompositePush, extent) == 8 && offsetof(CompositePush, probes) == 16 && offsetof(CompositePush, hasProbes) == 24, "CompositePush must match the shader push block");
         static_assert(offsetof(CloudShadowPush, origin) == 8 && offsetof(CloudShadowPush, size) == 16 && sizeof(CloudShadowPush) == 24, "CloudShadowPush must match the shader push block");
 
         double smoothStep(double low, double high, double value)
@@ -197,7 +199,7 @@ namespace vlx::engine
 
     std::unique_ptr<SkyRenderer> SkyRenderer::create(gpu::Format colorFormat)
     {
-        const std::vector<uint32_t> vertexShader = loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
+        const std::vector<uint32_t> vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
 
         if(vertexShader.empty())
             return nullptr;
@@ -208,7 +210,7 @@ namespace vlx::engine
         {
             gpu::GraphicsPipelineDesc pipeline;
             pipeline.vertexShader = vertexShader;
-            pipeline.fragmentShader = loadSpirv(fragmentShader);
+            pipeline.fragmentShader = gpu::loadSpirv(fragmentShader);
             pipeline.colorFormat = format;
             pipeline.depthTest = false;
             pipeline.depthWrite = false;
@@ -342,6 +344,11 @@ namespace vlx::engine
         return m_lighting;
     }
 
+    void SkyRenderer::setProbeData(uint64_t address)
+    {
+        m_probeData = address;
+    }
+
     const components::Sky* SkyRenderer::findSky(Scene& scene)
     {
         const components::Sky* found = nullptr;
@@ -373,7 +380,7 @@ namespace vlx::engine
                 return;
 
             found = true;
-            sun.direction = math::normalize(entity.transform().rotation * math::Vec3(0.0f, 0.0f, 1.0f));
+            sun.direction = math::normalize(entity.getWorldRotation() * math::Vec3(0.0f, 0.0f, 1.0f));
             sun.illuminance = light.color * light.illuminance;
         });
 
@@ -614,9 +621,11 @@ namespace vlx::engine
 
         const gpu::Extent2D extent = m_graph->getExtent(m_color);
 
-        CompositePush push;
+        CompositePush push{};
         push.sky = m_skyData;
         push.extent = {static_cast<float>(extent.width), static_cast<float>(extent.height)};
+        push.probes = m_probeData;
+        push.hasProbes = m_probeData != 0 ? 1 : 0;
 
         commands.bindPipeline(m_compositePipeline);
         commands.pushConstants(&push, sizeof(push));

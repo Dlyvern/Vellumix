@@ -1,5 +1,7 @@
 #include "tools/json_convert.hpp"
 
+#include "vellumix/core/path.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <array>
@@ -73,6 +75,16 @@ namespace vlx::editor::tools
 
         value = found->get<uint32_t>();
         return true;
+    }
+
+    std::filesystem::path readPath(const nlohmann::json& object, const char* key)
+    {
+        const std::filesystem::path path = core::fromUtf8(object.at(key).get<std::string>());
+
+        if(!path.is_absolute())
+            throw std::invalid_argument(std::string(key) + " must be an absolute path");
+
+        return path;
     }
 
     std::string dump(const nlohmann::json& value)

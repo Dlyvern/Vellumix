@@ -4,16 +4,20 @@
 #include "constants.glsl"
 #include "ibl.glsl"
 #include "lights.glsl"
+#include "probes.glsl"
 #include "scene_data.glsl"
+#include "shadows.glsl"
 
 struct Surface
 {
     vec3 albedo;
     vec3 normal;
+    vec3 geometricNormal;
     vec3 position;
     float roughness;
     float metallic;
     float occlusion;
+    vec3 openDirection;
 };
 
 float distributionGgx(float NdotH, float alpha)
@@ -72,7 +76,7 @@ vec3 evaluateLight(Shading shading, vec3 l, vec3 illuminance)
     return (diffuse + specular) * illuminance * NdotL;
 }
 
-vec3 evaluateLocalLights(Shading shading, SceneData scene, vec3 position, vec2 fragCoord)
+vec3 evaluateLocalLights(Shading shading, SceneData scene, vec3 position, vec3 geometricNormal, vec2 fragCoord)
 {
     if(scene.lightCount == 0u)
         return vec3(0.0);
@@ -89,7 +93,12 @@ vec3 evaluateLocalLights(Shading shading, SceneData scene, vec3 position, vec2 f
             continue;
 
         vec3 l = toLight / max(length(toLight), 1e-4);
-        result += evaluateLight(shading, l, lightIlluminance(light, toLight, l));
+        vec3 illuminance = lightIlluminance(light, toLight, l);
+
+        if(dot(shading.n, l) <= 0.0 || illuminance == vec3(0.0))
+            continue;
+
+        result += evaluateLight(shading, l, illuminance) * localShadow(scene, light, position, geometricNormal);
     }
 
     return result;
@@ -102,6 +111,36 @@ float cloudShadow(SceneData scene, vec3 position)
 
     vec2 uv = (position.xz - scene.cloudShadowOrigin) * scene.cloudShadowScale + 0.5;
     return textureLod(sampler2D(textures[scene.cloudShadowTexture], samplers[k_samplerLinearClamp]), uv, 0.0).r;
+}
+
+vec3 occlusionWithBounces(float openness, vec3 color)
+{
+    vec3 a = 2.0404 * color - 0.3324;
+    vec3 b = -4.7951 * color + 0.6417;
+    vec3 c = 2.7552 * color + 0.6903;
+
+    return clamp(((openness * a + b) * openness + c) * openness, vec3(openness), vec3(1.0));
+}
+
+float coneOverlap(float cosA, float cosB, float cosBetween)
+{
+    float a = acos(cosA);
+    float b = acos(cosB);
+    float between = acos(clamp(cosBetween, -1.0, 1.0));
+    float inside = abs(a - b);
+    float edge = 1.0 - clamp((between - inside) / max(a + b - inside, 1e-4), 0.0, 1.0);
+
+    return smoothstep(0.0, 1.0, edge) * (1.0 - max(cosA, cosB));
+}
+
+float reflectionOpenness(float openness, vec3 openDirection, vec3 n, vec3 reflection, float alpha)
+{
+    float lobe = max(alpha, 0.01);
+    float cosLobe = exp2(-3.32193 * lobe * lobe);
+    float open = coneOverlap(0.0, cosLobe, dot(n, reflection));
+    float visible = coneOverlap(sqrt(1.0 - openness), cosLobe, dot(openDirection, reflection));
+
+    return visible >= open ? 1.0 : visible / open;
 }
 
 vec3 evaluateLighting(Surface surface, SceneData scene, float sunShadow, vec2 fragCoord)
@@ -117,22 +156,42 @@ vec3 evaluateLighting(Surface surface, SceneData scene, float sunShadow, vec2 fr
     shading.alpha = roughness * roughness;
 
     vec3 sun = evaluateLight(shading, scene.sunDirection, scene.sunIlluminance) * (sunShadow * cloudShadow(scene, surface.position));
-    vec3 localLights = evaluateLocalLights(shading, scene, surface.position, fragCoord);
+    vec3 localLights = evaluateLocalLights(shading, scene, surface.position, surface.geometricNormal, fragCoord);
 
     vec3 ambientDiffuse = shading.diffuseColor * scene.ambientIlluminance;
     vec3 environmentBrdf = envBrdfApprox(shading.f0, roughness, shading.NdotV);
     vec3 ambientSpecular = environmentBrdf * scene.ambientIlluminance / k_pi;
 
+    vec3 reflection = reflect(-shading.v, shading.n);
+    vec3 irradiance = vec3(0.0);
+    vec3 reflected = vec3(0.0);
+
     if(scene.iblTexture != k_noTexture)
     {
-        vec3 reflection = reflect(-shading.v, shading.n);
-
-        ambientDiffuse += shading.diffuseColor * sampleSkyIrradiance(scene.iblTexture, shading.n) * scene.skyScale;
-        ambientSpecular += environmentBrdf * sampleSkyRadiance(scene.iblTexture, reflection, roughness) * scene.skyScale;
+        irradiance = sampleSkyIrradiance(scene.iblTexture, surface.openDirection) * scene.skyScale;
+        reflected = sampleSkyRadiance(scene.iblTexture, reflection, roughness) * scene.skyScale;
     }
-    vec3 ambient = (ambientDiffuse + ambientSpecular) * surface.occlusion;
 
-    return sun + localLights + ambient;
+    ProbeData probes = scene.probes;
+
+    if(probes.irradianceTexture != k_noTexture)
+    {
+        ProbeLight probeLight = sampleProbes(probes, surface.position, surface.geometricNormal, shading.v, surface.openDirection, reflection);
+        float skyShare = 1.0 - probeLight.share;
+
+        irradiance = irradiance * skyShare + probeLight.irradiance;
+        reflected = reflected * skyShare + probeReflection(probes, probeLight, reflected, roughness);
+    }
+
+    ambientDiffuse += shading.diffuseColor * irradiance;
+    ambientSpecular += environmentBrdf * reflected;
+
+    float reflectionShare = reflectionOpenness(surface.occlusion, surface.openDirection, shading.n, reflection, shading.alpha);
+
+    ambientDiffuse *= occlusionWithBounces(surface.occlusion, surface.albedo);
+    ambientSpecular *= occlusionWithBounces(reflectionShare, shading.f0);
+
+    return sun + localLights + ambientDiffuse + ambientSpecular;
 }
 
 #endif

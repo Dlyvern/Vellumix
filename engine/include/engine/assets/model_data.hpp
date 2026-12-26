@@ -22,6 +22,13 @@ namespace vlx::engine::assets
         math::Vec2 uv;
     };
 
+    struct MeshLevel
+    {
+        uint32_t indexOffset{0};
+        uint32_t indexCount{0};
+        float error{0.0f};
+    };
+
     struct MeshPart
     {
         static constexpr uint32_t k_noMaterial = 0xFFFFFFFFu;
@@ -29,6 +36,7 @@ namespace vlx::engine::assets
         uint32_t indexOffset{0};
         uint32_t indexCount{0};
         uint32_t materialIndex{k_noMaterial};
+        std::vector<MeshLevel> levels;
     };
 
     struct MeshData

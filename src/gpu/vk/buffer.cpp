@@ -29,10 +29,21 @@ namespace vlx::gpu
         m_impl->pool->destroy(m_impl->handle);
     }
     
+    bool Buffer::write(uint64_t offset, const void* data, uint64_t size)
+    {
+        return m_impl->pool->write(m_impl->handle, offset, data, size);
+    }
+
     const void* Buffer::getMappedData() const
     {
         const vk::BufferSlot* slot = m_impl->pool->get(m_impl->handle);
         return slot ? slot->mapped : nullptr;
+    }
+
+    uint64_t Buffer::getDeviceAddress() const
+    {
+        const vk::BufferSlot* slot = m_impl->pool->get(m_impl->handle);
+        return slot ? slot->address : 0;
     }
 
     Buffer::Impl& Buffer::impl()

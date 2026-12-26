@@ -6,16 +6,21 @@
 #include "editor.hpp"
 
 #include "engine/components/light.hpp"
+#include "engine/components/light_probes.hpp"
 #include "engine/components/name.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
 #include "engine/scene.hpp"
 
+#include "vellumix/core/path.hpp"
+#include "vellumix/core/text.hpp"
+#include "vellumix/platform/window.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cctype>
 #include <charconv>
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <stdexcept>
@@ -68,14 +73,6 @@ namespace vlx::editor::tools
             return name ? name->value : std::string();
         }
 
-        bool containsIgnoringCase(std::string_view text, std::string_view part)
-        {
-            return std::search(text.begin(), text.end(), part.begin(), part.end(), [](unsigned char a, unsigned char b)
-            {
-                return std::tolower(a) == std::tolower(b);
-            }) != text.end();
-        }
-
         nlohmann::json describe(engine::Entity entity)
         {
             const engine::components::Transform& transform = entity.transform();
@@ -98,13 +95,21 @@ namespace vlx::editor::tools
             if(entity.get<engine::components::Sky>())
                 components.push_back("Sky");
 
+            if(entity.get<engine::components::LightProbes>())
+                components.push_back("LightProbes");
+
+            const engine::Entity parent = entity.getParent();
+
             return
             {
                 {"id", toText(entity.getId())},
                 {"name", getName(entity)},
+                {"parent", parent.isValid() ? nlohmann::json(toText(parent.getId())) : nlohmann::json(nullptr)},
+                {"children", entity.getChildCount()},
                 {"position", toJson(transform.position)},
                 {"rotation", toJson(math::Vec3(math::degrees(radians.x), math::degrees(radians.y), math::degrees(radians.z)))},
                 {"scale", toJson(transform.scale)},
+                {"world_position", toJson(entity.getWorldPosition())},
                 {"components", std::move(components)}
             };
         }
@@ -112,18 +117,21 @@ namespace vlx::editor::tools
         ToolResult loadModel(Editor& editor, const nlohmann::json& arguments)
         {
             const std::string text = arguments.at("path").get<std::string>();
-            const std::filesystem::path path(std::u8string(text.begin(), text.end()));
+            const std::filesystem::path path = core::fromUtf8(text);
 
             if(!std::filesystem::is_regular_file(path))
                 return ToolResult::error(std::format("File not found: {}", text));
 
             engine::Scene& scene = requireScene(editor);
             const uint32_t before = scene.getEntityCount();
+            const auto start = std::chrono::steady_clock::now();
 
             if(!editor.importModel(path))
                 return ToolResult::error(std::format("Failed to import {}, see the editor log", text));
 
-            return toResult({{"added_entities", scene.getEntityCount() - before}, {"entities", scene.getEntityCount()}});
+            const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+
+            return toResult({{"added_entities", scene.getEntityCount() - before}, {"entities", scene.getEntityCount()}, {"seconds", toNumber(seconds)}});
         }
 
         ToolResult listEntities(Editor& editor, const nlohmann::json& arguments)
@@ -143,7 +151,7 @@ namespace vlx::editor::tools
             {
                 const std::string name = getName(entity);
 
-                if(!filter.empty() && !containsIgnoringCase(name, filter))
+                if(!core::containsIgnoreCase(name, filter))
                     return;
 
                 if(matches++ >= offset && entities.size() < limit)
@@ -151,6 +159,17 @@ namespace vlx::editor::tools
             });
 
             return toResult({{"matches", matches}, {"entities", std::move(entities)}});
+        }
+
+        ToolResult clearScene(Editor& editor, const platform::Window& window)
+        {
+            requireScene(editor);
+
+            if(window.isVisible() && editor.hasUnsavedWork())
+                return ToolResult::error("The scene has unsaved changes and this editor is open on the user's screen, so it was not cleared. Ask the user to save it or to choose File > New Scene, or use a hidden editor of your own from editor_launch.");
+
+            editor.clearScene();
+            return listEntities(editor, nlohmann::json::object());
         }
 
         math::Quat readRotation(const nlohmann::json& arguments, const math::Quat& current)
@@ -220,6 +239,9 @@ namespace vlx::editor::tools
 
             readAngles(arguments, spot);
 
+            point.castShadow = arguments.value("cast_shadow", point.castShadow);
+            spot.castShadow = arguments.value("cast_shadow", spot.castShadow);
+
             const std::string name = arguments.value("name", std::string(type == "point" ? "Point light" : "Spot light"));
 
             engine::Entity entity = requireScene(editor).createEntity();
@@ -257,6 +279,7 @@ namespace vlx::editor::tools
                 result["color"] = toJson(point->color);
                 result["intensity"] = toNumber(point->intensity);
                 result["range"] = toNumber(point->range);
+                result["cast_shadow"] = point->castShadow;
             }
             else if(const auto* spot = entity.get<engine::components::SpotLight>())
             {
@@ -266,6 +289,7 @@ namespace vlx::editor::tools
                 result["range"] = toNumber(spot->range);
                 result["inner_angle"] = toNumber(math::degrees(spot->innerConeAngle));
                 result["outer_angle"] = toNumber(math::degrees(spot->outerConeAngle));
+                result["cast_shadow"] = spot->castShadow;
             }
 
             return result;
@@ -292,6 +316,7 @@ namespace vlx::editor::tools
             {
                 engine::components::PointLight light = *point;
                 readLight(arguments, light);
+                light.castShadow = arguments.value("cast_shadow", light.castShadow);
                 *point = light;
             }
             else if(auto* spot = entity.get<engine::components::SpotLight>())
@@ -299,6 +324,7 @@ namespace vlx::editor::tools
                 engine::components::SpotLight light = *spot;
                 readLight(arguments, light);
                 readAngles(arguments, light);
+                light.castShadow = arguments.value("cast_shadow", light.castShadow);
                 *spot = light;
             }
             else
@@ -309,11 +335,12 @@ namespace vlx::editor::tools
             return toResult(describeLight(entity));
         }
 
-        engine::Entity findSky(engine::Scene& scene)
+        template<typename Component>
+        engine::Entity findFirst(engine::Scene& scene)
         {
             engine::Entity found;
 
-            scene.each<engine::components::Sky>([&found](engine::Entity entity, engine::components::Sky&)
+            scene.each<Component>([&found](engine::Entity entity, Component&)
             {
                 if(!found.isValid())
                     found = entity;
@@ -349,7 +376,7 @@ namespace vlx::editor::tools
 
         ToolResult getSky(Editor& editor)
         {
-            const engine::Entity entity = findSky(requireScene(editor));
+            const engine::Entity entity = findFirst<engine::components::Sky>(requireScene(editor));
 
             if(!entity.isValid())
                 return ToolResult::error("The scene has no sky, sky_set adds one");
@@ -360,7 +387,7 @@ namespace vlx::editor::tools
         ToolResult setSky(Editor& editor, const nlohmann::json& arguments)
         {
             engine::Scene& scene = requireScene(editor);
-            engine::Entity entity = findSky(scene);
+            engine::Entity entity = findFirst<engine::components::Sky>(scene);
 
             engine::components::Sky sky = entity.isValid() ? *entity.get<engine::components::Sky>() : engine::components::Sky{};
 
@@ -392,7 +419,7 @@ namespace vlx::editor::tools
 
         ToolResult removeSky(Editor& editor)
         {
-            engine::Entity entity = findSky(requireScene(editor));
+            engine::Entity entity = findFirst<engine::components::Sky>(requireScene(editor));
 
             if(!entity.isValid())
                 return ToolResult::error("The scene has no sky");
@@ -401,13 +428,92 @@ namespace vlx::editor::tools
 
             return toResult({{"removed", toText(entity.getId())}});
         }
+
+        nlohmann::json describeLightProbes(engine::Entity entity)
+        {
+            const engine::components::LightProbes& probes = *entity.get<engine::components::LightProbes>();
+
+            return
+            {
+                {"id", toText(entity.getId())},
+                {"spacing", toNumber(probes.spacing)},
+                {"detail", probes.detail},
+                {"bounce_strength", toNumber(probes.bounceStrength)},
+                {"glow", toNumber(probes.glowStrength)},
+                {"leak_protection", toNumber(probes.leakProtection)},
+                {"reaction_speed", toNumber(probes.reactionSpeed)}
+            };
+        }
+
+        ToolResult getLightProbes(Editor& editor)
+        {
+            const engine::Entity entity = findFirst<engine::components::LightProbes>(requireScene(editor));
+
+            if(!entity.isValid())
+                return ToolResult::error("The scene has no light probes, light_probes_set adds them");
+
+            return toResult(describeLightProbes(entity));
+        }
+
+        ToolResult setLightProbes(Editor& editor, const nlohmann::json& arguments)
+        {
+            engine::Scene& scene = requireScene(editor);
+            engine::Entity entity = findFirst<engine::components::LightProbes>(scene);
+
+            engine::components::LightProbes probes = entity.isValid() ? *entity.get<engine::components::LightProbes>() : engine::components::LightProbes{};
+
+            readClamped(arguments, "spacing", 0.25f, 8.0f, probes.spacing);
+            read(arguments, "detail", probes.detail);
+            readClamped(arguments, "bounce_strength", 0.0f, 4.0f, probes.bounceStrength);
+            readClamped(arguments, "glow", 0.0f, 4.0f, probes.glowStrength);
+            readClamped(arguments, "leak_protection", 0.0f, 1.0f, probes.leakProtection);
+            readClamped(arguments, "reaction_speed", 0.1f, 60.0f, probes.reactionSpeed);
+
+            if(probes.detail != 8 && probes.detail != 16 && probes.detail != 32)
+                return ToolResult::error("detail must be 8, 16 or 32");
+
+            if(!entity.isValid())
+            {
+                entity = scene.createEntity();
+                entity.add<engine::components::Name>(engine::components::Name{"Light Probes"});
+                entity.add<engine::components::LightProbes>(probes);
+            }
+            else
+            {
+                *entity.get<engine::components::LightProbes>() = probes;
+            }
+
+            return toResult(describeLightProbes(entity));
+        }
+
+        ToolResult removeLightProbes(Editor& editor)
+        {
+            engine::Entity entity = findFirst<engine::components::LightProbes>(requireScene(editor));
+
+            if(!entity.isValid())
+                return ToolResult::error("The scene has no light probes");
+
+            entity.remove<engine::components::LightProbes>();
+
+            return toResult({{"removed", toText(entity.getId())}});
+        }
     } //namespace
 
-    void addSceneTools(ToolRegistry& tools, Editor& editor)
+    void addSceneTools(ToolRegistry& tools, Editor& editor, const platform::Window& window)
     {
         tools.add({
+            .name = "scene_clear",
+            .description = "Replace the scene by a new one with only a sun and a sky, like a freshly started editor, and free the memory of every loaded model. Use it to test one model after another without restarting. Camera, settings and viewport size stay. Clears the undo history and can not be undone. Refused while an editor on the user's screen has unsaved changes. Returns the entities of the new scene.",
+            .inputSchema = R"({"type":"object","properties":{}})",
+            .run = [&](const nlohmann::json&)
+            {
+                return clearScene(editor, window);
+            }
+        });
+
+        tools.add({
             .name = "load_model",
-            .description = "Import a model file (fbx) into the current scene, adding to what is already there. Blocks the editor while loading, large scenes take several seconds. Can not be undone.",
+            .description = "Import a model file (fbx) into the current scene, adding to what is already there. A model with several objects gets one parent entity named after the file. Blocks the editor while loading, large scenes take several seconds. Can not be undone.",
             .inputSchema = R"({
                 "type": "object",
                 "properties": {"path": {"type": "string", "description": "Absolute path of the model file"}},
@@ -438,7 +544,7 @@ namespace vlx::editor::tools
 
         tools.add({
             .name = "entity_get",
-            .description = "Name, transform and component list of one entity. Rotation is Euler XYZ in degrees.",
+            .description = "Name, parent, transform and component list of one entity. Position, rotation and scale are relative to the parent, world_position is not. Rotation is Euler XYZ in degrees.",
             .inputSchema = R"({
                 "type": "object",
                 "properties": {"id": {"type": "string", "description": "Entity id from entity_list"}},
@@ -452,7 +558,7 @@ namespace vlx::editor::tools
 
         tools.add({
             .name = "entity_set_transform",
-            .description = "Change the position, rotation or scale of an entity. Omitted parts keep their value. The user can undo it with Ctrl+Z.",
+            .description = "Change the position, rotation or scale of an entity, relative to its parent if it has one. Children move with it. Omitted parts keep their value. The user can undo it with Ctrl+Z.",
             .inputSchema = R"({
                 "type": "object",
                 "properties": {
@@ -471,7 +577,7 @@ namespace vlx::editor::tools
 
         tools.add({
             .name = "light_add",
-            .description = "Add a point or spot light to the current scene. These lights cast no shadows yet. In daylight (exposure 15) they are invisible: for a night look put the sun below the horizon with entity_set_transform (rotation [20, 0, 0] is 20 degrees below), or set its illuminance to 0 with light_set, and lower the exposure to about 3 with settings_set. Can not be undone.",
+            .description = "Add a point or spot light to the current scene. Spots cast shadows by default, point lights only when cast_shadow is true. In daylight they are invisible: for a night look put the sun below the horizon with entity_set_transform (rotation [20, 0, 0] is 20 degrees below), or set its illuminance to 0 with light_set. Auto exposure then adapts, without it lower the exposure to about 3 with settings_set. Can not be undone.",
             .inputSchema = R"({
                 "type": "object",
                 "properties": {
@@ -482,7 +588,8 @@ namespace vlx::editor::tools
                     "intensity": {"type": "number", "minimum": 0, "description": "Candela, default 64"},
                     "range": {"type": "number", "description": "Metres, default 10. The light reaches zero here"},
                     "inner_angle": {"type": "number", "description": "Spot only, half angle in degrees, default 20"},
-                    "outer_angle": {"type": "number", "description": "Spot only, half angle in degrees, at most 89, default 30"},
+                    "outer_angle": {"type": "number", "description": "Spot only, half angle in degrees, at most 89, default 30. Shadows get blurry above about 60"},
+                    "cast_shadow": {"type": "boolean", "description": "Default true for a spot, false for a point light. 32 shadow tiles are shared by all lights: a spot takes 1, a point light 6"},
                     "name": {"type": "string"}
                 },
                 "required": ["type", "position"]
@@ -502,7 +609,7 @@ namespace vlx::editor::tools
                     "id": {"type": "string", "description": "Entity id from entity_list"},
                     "color": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Linear RGB"},
                     "illuminance": {"type": "number", "minimum": 0, "description": "Directional light only, lux. Direct sun about 100000"},
-                    "cast_shadow": {"type": "boolean", "description": "Directional light only"},
+                    "cast_shadow": {"type": "boolean"},
                     "intensity": {"type": "number", "minimum": 0, "description": "Point and spot only, candela"},
                     "range": {"type": "number", "description": "Point and spot only, metres, above 0"},
                     "inner_angle": {"type": "number", "description": "Spot only, half angle in degrees"},
@@ -528,7 +635,7 @@ namespace vlx::editor::tools
 
         tools.add({
             .name = "sky_set",
-            .description = "Change the sky of the current scene. Every argument is optional, numbers outside their range are clamped. Adds a Sky entity if the scene has none. The sky lights the scene and follows the directional light: a low sun gives a sunset, set exposure to about 12 then and about 8 for dusk. Returns the sky. Can not be undone.",
+            .description = "Change the sky of the current scene. Every argument is optional, numbers outside their range are clamped. Adds a Sky entity if the scene has none. The sky lights the scene and follows the directional light: a low sun gives a sunset. Without auto exposure set exposure to about 12 then and about 8 for dusk. Returns the sky. Can not be undone.",
             .inputSchema = R"({
                 "type": "object",
                 "properties": {
@@ -556,6 +663,46 @@ namespace vlx::editor::tools
             .run = [&](const nlohmann::json&)
             {
                 return removeSky(editor);
+            }
+        });
+
+        tools.add({
+            .name = "light_probes_get",
+            .description = "The light probes of the current scene. What they may cost, such as area, looks per frame and memory, is in settings_get.",
+            .inputSchema = R"({"type":"object","properties":{}})",
+            .run = [&](const nlohmann::json&)
+            {
+                return getLightProbes(editor);
+            }
+        });
+
+        tools.add({
+            .name = "light_probes_set",
+            .description = "Change the light probes of the current scene, a grid of points around the camera that measures the light at each place: sky through windows, and sun, lamps and glow bouncing off walls. Every argument is optional, numbers outside their range are clamped. Adds a Light Probes entity if the scene has none, that turns them on. They fill over some seconds, editor_status shows how many are ready. A new spacing or detail starts all of them again. Returns the light probes. Can not be undone.",
+            .inputSchema = R"({
+                "type": "object",
+                "properties": {
+                    "spacing": {"type": "number", "minimum": 0.25, "maximum": 8, "description": "Metres between probes, default 1. Walls thinner than this can leak light"},
+                    "detail": {"type": "integer", "enum": [8, 16, 32], "description": "Pixels per side of each of the six pictures a probe takes, default 16"},
+                    "bounce_strength": {"type": "number", "minimum": 0, "maximum": 4, "description": "How much light a surface gives on. 1 is physically right and the default, 0 leaves only sky light"},
+                    "glow": {"type": "number", "minimum": 0, "maximum": 4, "description": "How much light glowing materials give to the room. Default 1, 0 means they light nothing"},
+                    "leak_protection": {"type": "number", "minimum": 0, "maximum": 1, "description": "How strongly a probe behind a wall is ignored. Default 1"},
+                    "reaction_speed": {"type": "number", "minimum": 0.1, "maximum": 60, "description": "How fast probe light follows a change, default 4. Higher is faster"}
+                }
+            })",
+            .run = [&](const nlohmann::json& arguments)
+            {
+                return setLightProbes(editor, arguments);
+            }
+        });
+
+        tools.add({
+            .name = "light_probes_remove",
+            .description = "Remove the Light Probes component from the current scene. The sky then lights every place evenly, indoors too. Can not be undone.",
+            .inputSchema = R"({"type":"object","properties":{}})",
+            .run = [&](const nlohmann::json&)
+            {
+                return removeLightProbes(editor);
             }
         });
     }

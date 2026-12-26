@@ -28,7 +28,8 @@ namespace vlx::bridge
 
         constexpr std::string_view k_instructions =
             "Controls the Vellumix editor, a Vulkan game engine editor. Use these tools instead of moving the user's mouse or taking desktop screenshots. "
-            "If the editor is not running, start it with editor_launch. Positions are in metres, Y is up, angles are in degrees.";
+            "At first the tools reach the editor that the user has open, if there is one. For tests start your own with editor_launch, also while the user has one open: "
+            "it runs hidden beside it, and from then on every tool reaches your own editor until editor_stop. Positions are in metres, Y is up, angles are in degrees.";
     } //namespace
 
     struct McpServer::Impl

@@ -5,6 +5,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "atmosphere.glsl"
+#include "probes.glsl"
 
 layout(location = 0) out vec4 outColor;
 
@@ -12,6 +13,8 @@ layout(push_constant) uniform PushConstants
 {
     SkyData sky;
     vec2 extent;
+    ProbeData probes;
+    uint hasProbes;
 } pc;
 
 const vec3 k_limbDarkening = vec3(0.5, 0.62, 0.78);
@@ -52,6 +55,14 @@ void main()
         vec3 offset = world.xyz / world.w - pc.sky.cameraPosition;
         float range = length(offset);
         vec3 direction = offset / max(range, 1e-4);
+
+        if(pc.hasProbes != 0u)
+        {
+            ProbeData probes = pc.probes;
+
+            if(probes.irradianceTexture != k_noTexture)
+                range = probeOpenAirLength(probes, pc.sky.cameraPosition, direction, range);
+        }
 
         vec3 fade = pathTransmittance(pc.sky, pc.sky.cameraAltitude, direction.y, range * 0.001 * pc.sky.aerialPerspective);
         vec3 horizon = sampleSkyView(pc.sky, max(horizonCosine(pc.sky.cameraAltitude), 0.0) + 0.02, sunAzimuth(pc.sky, direction));

@@ -4,6 +4,7 @@
 #extension GL_EXT_buffer_reference : require
 #extension GL_GOOGLE_include_directive : require
 
+#include "ambient_occlusion.glsl"
 #include "bindless.glsl"
 #include "lighting.glsl"
 #include "material_data.glsl"
@@ -14,13 +15,13 @@ layout(constant_id = 0) const bool k_alphaMask = false;
 layout(location = 0) in vec2 inUv;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec3 inWorldPosition;
+layout(location = 3) flat in uint inMaterialIndex;
 layout(location = 0) out vec4 outColor;
 
 layout(push_constant) uniform PushConstants
 {
     layout(offset = 72) Materials materials;
     layout(offset = 80) SceneData scene;
-    layout(offset = 88) uint materialIndex;
 } pc;
 
 const uint k_debugBaseColor = 1u;
@@ -30,9 +31,11 @@ const uint k_debugMetallic = 4u;
 const uint k_debugOcclusion = 5u;
 const uint k_debugCascades = 6u;
 const uint k_debugLightCount = 7u;
+const uint k_debugEmissive = 8u;
 
 const float k_maxHeatLights = 16.0;
 const float k_maxColor = 65000.0;
+const float k_debugEmissiveWhite = 1000.0;
 
 vec4 sampleMaterialTexture(uint index, vec2 uv)
 {
@@ -84,7 +87,7 @@ vec3 lightCountColor(uint count)
 
 void main()
 {
-    MaterialData material = pc.materials.items[pc.materialIndex];
+    MaterialData material = pc.materials.items[inMaterialIndex];
 
     vec4 baseColor = material.baseColorFactor;
 
@@ -123,10 +126,24 @@ void main()
     Surface surface;
     surface.albedo = baseColor.rgb;
     surface.normal = n;
+    surface.geometricNormal = geometricNormal;
     surface.position = inWorldPosition;
     surface.roughness = clamp(roughness, 0.0, 1.0);
     surface.metallic = clamp(metallic, 0.0, 1.0);
     surface.occlusion = occlusion;
+    surface.openDirection = n;
+
+    if(pc.scene.occlusionTexture != k_noTexture)
+    {
+        vec4 screenOcclusion = texelFetch(sampler2D(textures[pc.scene.occlusionTexture], samplers[k_samplerNearestClamp]), ivec2(gl_FragCoord.xy), 0);
+        surface.occlusion = min(occlusion, screenOcclusion.a);
+        surface.openDirection = normalize(n + decodeTilt(screenOcclusion.rgb));
+    }
+
+    vec3 emissive = material.emissive;
+
+    if(material.emissiveTexture != k_noTexture)
+        emissive *= sampleMaterialTexture(material.emissiveTexture, inUv).rgb;
 
     uint debugView = pc.scene.debugView;
 
@@ -140,10 +157,12 @@ void main()
         outColor = vec4(vec3(surface.metallic), 1.0);
     else if(debugView == k_debugOcclusion)
         outColor = vec4(vec3(surface.occlusion), 1.0);
+    else if(debugView == k_debugEmissive)
+        outColor = vec4(min(emissive / k_debugEmissiveWhite, vec3(1.0)), 1.0);
     else
     {
         float shadow = sunShadow(pc.scene, inWorldPosition, geometricNormal);
-        vec3 lit = evaluateLighting(surface, pc.scene, shadow, gl_FragCoord.xy) * pc.scene.exposure;
+        vec3 lit = (evaluateLighting(surface, pc.scene, shadow, gl_FragCoord.xy) + emissive) * pc.scene.exposure;
 
         if(debugView == k_debugCascades)
             lit = mix(lit, cascadeColor(selectCascade(pc.scene, inWorldPosition)) * max(shadow, 0.25), 0.6);

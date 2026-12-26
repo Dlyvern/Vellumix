@@ -12,6 +12,8 @@ struct MaterialData
     float roughness;
     float occlusionStrength;
     float padding;
+    vec3 emissive;
+    uint emissiveTexture;
 };
 
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Materials

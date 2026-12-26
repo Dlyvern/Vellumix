@@ -74,6 +74,8 @@ namespace vlx::engine
 
         const SkyLighting& getLighting() const;
 
+        void setProbeData(uint64_t address);
+
         static constexpr uint32_t k_environmentLevels = 5;
 
     private:
@@ -145,6 +147,7 @@ namespace vlx::engine
         math::Vec2 m_cirrusOffset{0.0f};
         gpu::Extent2D m_cloudExtent;
         uint64_t m_skyData{0};
+        uint64_t m_probeData{0};
         float m_time{0.0f};
         float m_frameSeconds{0.0f};
         float m_windDirection{0.0f};

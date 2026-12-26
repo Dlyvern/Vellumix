@@ -21,3 +21,9 @@ add_subdirectory(engine)
 add_subdirectory(editor)
 
 add_subdirectory(bridge)
+
+add_subdirectory(project)
+
+add_subdirectory(ui)
+
+add_subdirectory(hub)

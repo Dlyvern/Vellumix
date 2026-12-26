@@ -1,6 +1,7 @@
 #include "tools/remote_server.hpp"
 
 #include "tools/json_convert.hpp"
+#include "tools/test_mode.hpp"
 #include "tools/tool_registry.hpp"
 
 #include "vellumix/core/log.hpp"
@@ -67,7 +68,7 @@ namespace vlx::editor::tools
 
     struct RemoteServer::Impl
     {
-        explicit Impl(const ToolRegistry& tools) : tools(tools)
+        Impl(const ToolRegistry& tools, const TestMode& testMode) : tools(tools), testMode(testMode)
         {
 
         }
@@ -78,13 +79,14 @@ namespace vlx::editor::tools
         void updatePending(Client& client);
 
         const ToolRegistry& tools;
+        const TestMode& testMode;
         std::unique_ptr<net::TcpListener> listener;
         std::vector<Client> clients;
     };
 
-    std::unique_ptr<RemoteServer> RemoteServer::create(const ToolRegistry& tools, uint16_t port)
+    std::unique_ptr<RemoteServer> RemoteServer::create(const ToolRegistry& tools, const TestMode& testMode, uint16_t port)
     {
-        auto impl = std::make_unique<Impl>(tools);
+        auto impl = std::make_unique<Impl>(tools, testMode);
         impl->listener = net::TcpListener::create(net::IpAddress::localhost(), port);
 
         if(!impl->listener)
@@ -182,6 +184,12 @@ namespace vlx::editor::tools
                 return;
             }
 
+            if(testMode.isActive())
+            {
+                sendResult(client, id, makeToolResponse(ToolResult::error("The editor is busy with a capture or measurement of another client, try again later")));
+                return;
+            }
+
             const nlohmann::json& parameters = request.at("params");
             const nlohmann::json arguments = parameters.value("arguments", nlohmann::json::object());
 
@@ -201,7 +209,16 @@ namespace vlx::editor::tools
         if(!client.pending)
             return;
 
-        const std::optional<ToolResult> result = client.pending->result.poll();
+        std::optional<ToolResult> result;
+
+        try
+        {
+            result = client.pending->result.poll();
+        }
+        catch(const std::exception& exception)
+        {
+            result = ToolResult::error(exception.what());
+        }
 
         if(!result)
             return;

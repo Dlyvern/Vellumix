@@ -9,6 +9,8 @@
 
 namespace vlx::gpu
 {
+    static_assert(sizeof(DrawIndexedCommand) == sizeof(VkDrawIndexedIndirectCommand));
+
     namespace
     {
         struct LayoutAccess
@@ -44,6 +46,16 @@ namespace vlx::gpu
             }
 
             return VK_IMAGE_LAYOUT_UNDEFINED;
+        }
+
+        VkRect2D toVkRect(const Rect2D& rect)
+        {
+            VkRect2D result{};
+            result.offset.x = std::max(rect.x, 0);
+            result.offset.y = std::max(rect.y, 0);
+            result.extent.width = rect.x < 0 ? rect.width - std::min(rect.width, static_cast<uint32_t>(-rect.x)) : rect.width;
+            result.extent.height = rect.y < 0 ? rect.height - std::min(rect.height, static_cast<uint32_t>(-rect.y)) : rect.height;
+            return result;
         }
     } //namespace
 
@@ -96,6 +108,68 @@ namespace vlx::gpu
         vkCmdPipelineBarrier2(m_impl->commandBuffer, &dependency);
 
         slot->layout = newLayout;
+    }
+
+    void CommandList::transition(const Buffer& buffer, BufferState state)
+    {
+        vk::BufferSlot* slot = m_impl->bufferPool->get(buffer.impl().handle);
+
+        if(!slot)
+        {
+            VLX_ERROR("Failed to find buffer to do transition");
+            return;
+        }
+
+        if(m_impl->rendering)
+        {
+            VLX_ERROR("Buffer transitions are not allowed between beginRendering and endRendering");
+            return;
+        }
+
+        if(slot->state == BufferState::Read && state == BufferState::Read)
+            return;
+
+        const VkPipelineStageFlags2 readStages = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+
+        VkPipelineStageFlags2 srcStage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        VkAccessFlags2 srcAccess = VK_ACCESS_2_MEMORY_WRITE_BIT;
+
+        if(slot->state == BufferState::ComputeWrite)
+        {
+            srcStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            srcAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        }
+        else if(slot->state == BufferState::Read)
+        {
+            srcStage = readStages;
+            srcAccess = VK_ACCESS_2_NONE;
+        }
+
+        if(state == BufferState::ComputeWrite)
+            m_impl->addBarrier(slot->buffer, srcStage, srcAccess, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        else
+            m_impl->addBarrier(slot->buffer, srcStage, srcAccess, readStages, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+
+        slot->state = state;
+    }
+
+    void CommandList::Impl::addBarrier(VkBuffer buffer, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess)
+    {
+        VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+        barrier.srcStageMask = srcStage;
+        barrier.srcAccessMask = srcAccess;
+        barrier.dstStageMask = dstStage;
+        barrier.dstAccessMask = dstAccess;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.buffer = buffer;
+        barrier.size = VK_WHOLE_SIZE;
+
+        VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dependency.bufferMemoryBarrierCount = 1;
+        dependency.pBufferMemoryBarriers = &barrier;
+
+        vkCmdPipelineBarrier2(commandBuffer, &dependency);
     }
 
     void CommandList::copyToBuffer(TextureHandle texture, const Buffer& buffer)
@@ -159,22 +233,26 @@ namespace vlx::gpu
 
         vkCmdCopyImageToBuffer2(m_impl->commandBuffer, &copyInfo);
 
-        VkBufferMemoryBarrier2 hostBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
-        hostBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-        hostBarrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        hostBarrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-        hostBarrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-        hostBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        hostBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        hostBarrier.buffer = bufferSlot->buffer;
-        hostBarrier.offset = 0;
-        hostBarrier.size = VK_WHOLE_SIZE;
+        m_impl->addBarrier(bufferSlot->buffer, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+    }
 
-        VkDependencyInfo hostDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-        hostDependency.bufferMemoryBarrierCount = 1;
-        hostDependency.pBufferMemoryBarriers = &hostBarrier;
+    void CommandList::copyToBuffer(const FrameMemory& memory, const Buffer& buffer)
+    {
+        const vk::BufferSlot* source = memory.valid() ? m_impl->bufferPool->get(memory.buffer) : nullptr;
+        const vk::BufferSlot* target = m_impl->bufferPool->get(buffer.impl().handle);
 
-        vkCmdPipelineBarrier2(m_impl->commandBuffer, &hostDependency);
+        if(!source || !target || memory.size > target->size)
+        {
+            VLX_ERROR("Copying {} bytes of frame memory does not fit into the buffer", memory.size);
+            return;
+        }
+
+        m_impl->addBarrier(source->buffer, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+
+        const VkBufferCopy region{memory.offset, 0, memory.size};
+        vkCmdCopyBuffer(m_impl->commandBuffer, source->buffer, target->buffer, 1, &region);
+
+        m_impl->addBarrier(target->buffer, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
     }
 
     FrameMemory CommandList::allocateFrameMemory(uint64_t size, uint64_t alignment)
@@ -202,6 +280,11 @@ namespace vlx::gpu
         memory.deviceAddress = m_impl->frameMemoryAddress + aligned;
 
         return memory;
+    }
+
+    uint64_t CommandList::getFreeFrameMemory() const
+    {
+        return m_impl->frameMemoryCapacity - m_impl->frameMemoryOffset;
     }
 
     void CommandList::bindVertexBuffer(const FrameMemory& memory)
@@ -236,14 +319,23 @@ namespace vlx::gpu
 
     void CommandList::setScissor(const Rect2D& rect)
     {
-        VkRect2D scissor{};
-        scissor.offset.x = std::max(rect.x, 0);
-        scissor.offset.y = std::max(rect.y, 0);
-        scissor.extent.width = rect.x < 0 ? rect.width - std::min(rect.width, static_cast<uint32_t>(-rect.x)) : rect.width;
-        scissor.extent.height = rect.y < 0 ? rect.height - std::min(rect.height, static_cast<uint32_t>(-rect.y)) : rect.height;
+        const VkRect2D scissor = toVkRect(rect);
 
         vkCmdSetScissor(m_impl->commandBuffer, 0, 1,
             &scissor);
+    }
+
+    void CommandList::clearDepth(const Rect2D& rect)
+    {
+        VkClearAttachment attachment{};
+        attachment.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        attachment.clearValue.depthStencil = {1.0f, 0};
+
+        VkClearRect clearRect{};
+        clearRect.rect = toVkRect(rect);
+        clearRect.layerCount = 1;
+
+        vkCmdClearAttachments(m_impl->commandBuffer, 1, &attachment, 1, &clearRect);
     }
 
     void CommandList::setViewport(const Rect2D& rect)
@@ -257,6 +349,11 @@ namespace vlx::gpu
         viewport.maxDepth = 1.0f;
 
         vkCmdSetViewport(m_impl->commandBuffer, 0, 1, &viewport);
+    }
+
+    void CommandList::setFrontFace(FrontFace frontFace)
+    {
+        vkCmdSetFrontFace(m_impl->commandBuffer, frontFace == FrontFace::Clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE);
     }
 
     void CommandList::bindVertexBuffer(const Buffer& buffer)
@@ -274,10 +371,51 @@ namespace vlx::gpu
 
     void CommandList::drawIndexed(uint32_t indexCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t instanceCount, uint32_t firstInstance)
     {
-        if(!m_impl->pipelineBound)
+        if(m_impl->boundPipeline != Impl::BoundPipeline::Graphics)
             return;
 
         vkCmdDrawIndexed(m_impl->commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+        ++m_impl->drawCalls;
+    }
+
+    void CommandList::drawIndexedIndirect(const Buffer& commands, uint64_t offset, uint32_t drawCount)
+    {
+        if(m_impl->boundPipeline != Impl::BoundPipeline::Graphics || drawCount == 0)
+            return;
+
+        const vk::BufferSlot* slot = m_impl->bufferPool->get(commands.impl().handle);
+
+        if(!slot || offset % sizeof(uint32_t) != 0 || offset > slot->size || drawCount > (slot->size - offset) / sizeof(DrawIndexedCommand))
+        {
+            VLX_ERROR("{} indirect draws at offset {} do not fit into the buffer", drawCount, offset);
+            return;
+        }
+
+        vkCmdDrawIndexedIndirect(m_impl->commandBuffer, slot->buffer, offset, drawCount, sizeof(DrawIndexedCommand));
+        ++m_impl->drawCalls;
+    }
+
+    void CommandList::drawIndexedIndirectCount(const Buffer& commands, uint64_t offset, const Buffer& counts, uint64_t countOffset, uint32_t maxDrawCount)
+    {
+        if(m_impl->boundPipeline != Impl::BoundPipeline::Graphics || maxDrawCount == 0)
+            return;
+
+        const vk::BufferSlot* slot = m_impl->bufferPool->get(commands.impl().handle);
+        const vk::BufferSlot* countSlot = m_impl->bufferPool->get(counts.impl().handle);
+
+        if(!slot || offset % sizeof(uint32_t) != 0 || offset > slot->size || maxDrawCount > (slot->size - offset) / sizeof(DrawIndexedCommand))
+        {
+            VLX_ERROR("{} indirect draws at offset {} do not fit into the buffer", maxDrawCount, offset);
+            return;
+        }
+
+        if(!countSlot || countOffset % sizeof(uint32_t) != 0 || countSlot->size < sizeof(uint32_t) || countOffset > countSlot->size - sizeof(uint32_t))
+        {
+            VLX_ERROR("The draw count at offset {} does not fit into the buffer", countOffset);
+            return;
+        }
+
+        vkCmdDrawIndexedIndirectCount(m_impl->commandBuffer, slot->buffer, offset, countSlot->buffer, countOffset, maxDrawCount, sizeof(DrawIndexedCommand));
         ++m_impl->drawCalls;
     }
 
@@ -296,7 +434,7 @@ namespace vlx::gpu
     void CommandList::bindPipeline(const GraphicsPipelineDesc& desc)
     {
         auto pipeline = m_impl->pipelinePool->getOrCreate(desc);
-        m_impl->pipelineBound = pipeline != nullptr;
+        m_impl->boundPipeline = pipeline ? Impl::BoundPipeline::Graphics : Impl::BoundPipeline::None;
         m_impl->pipelineLayout = pipeline ? pipeline->layout : VK_NULL_HANDLE;
 
         if(!pipeline)
@@ -311,24 +449,52 @@ namespace vlx::gpu
             pipeline->layout, 0, 1, &set, 0, nullptr);
     }
 
-    void CommandList::pushConstants(const void* data, uint32_t size)
+    void CommandList::bindPipeline(const ComputePipelineDesc& desc)
     {
-        if(!m_impl->pipelineBound)
+        const vk::PipelineSlot* pipeline = m_impl->pipelinePool->getOrCreate(desc);
+        m_impl->boundPipeline = pipeline ? Impl::BoundPipeline::Compute : Impl::BoundPipeline::None;
+        m_impl->pipelineLayout = pipeline ? pipeline->layout : VK_NULL_HANDLE;
+
+        if(!pipeline)
             return;
 
-        if(size > 128)
+        vkCmdBindPipeline(m_impl->commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->pipeline);
+        ++m_impl->pipelineBinds;
+    }
+
+    void CommandList::dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ)
+    {
+        if(m_impl->boundPipeline != Impl::BoundPipeline::Compute)
+            return;
+
+        if(m_impl->rendering)
         {
-            VLX_ERROR("Push constants too big: {} bytes, max is 128", size);
+            VLX_ERROR("dispatch is not allowed between beginRendering and endRendering");
             return;
         }
 
-        vkCmdPushConstants(m_impl->commandBuffer, m_impl->pipelineLayout,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, size, data);
+        vkCmdDispatch(m_impl->commandBuffer, groupCountX, groupCountY, groupCountZ);
+    }
+
+    void CommandList::pushConstants(const void* data, uint32_t size)
+    {
+        if(m_impl->boundPipeline == Impl::BoundPipeline::None)
+            return;
+
+        if(size > vk::PipelinePool::k_pushConstantSize)
+        {
+            VLX_ERROR("Push constants too big: {} bytes, max is {}", size, vk::PipelinePool::k_pushConstantSize);
+            return;
+        }
+
+        const VkShaderStageFlags stages = m_impl->boundPipeline == Impl::BoundPipeline::Compute ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+
+        vkCmdPushConstants(m_impl->commandBuffer, m_impl->pipelineLayout, stages, 0, size, data);
     }
 
     void CommandList::draw(uint32_t vertexCount)
     {
-        if(!m_impl->pipelineBound)
+        if(m_impl->boundPipeline != Impl::BoundPipeline::Graphics)
             return;
 
         vkCmdDraw(m_impl->commandBuffer, vertexCount, 1, 0, 0);
@@ -337,13 +503,22 @@ namespace vlx::gpu
 
     bool CommandList::beginRendering(TextureHandle target, const std::optional<ClearColor>& clear, const DepthAttachment& depth)
     {
-        if(!target.valid() && !depth.texture.valid())
+        if(!target.valid())
+            return beginRendering(std::span<const ColorAttachment>{}, depth);
+
+        const ColorAttachment color{target, clear};
+
+        return beginRendering(std::span<const ColorAttachment>(&color, 1), depth);
+    }
+
+    bool CommandList::beginRendering(std::span<const ColorAttachment> colors, const DepthAttachment& depth)
+    {
+        if(colors.empty() && !depth.texture.valid())
         {
             VLX_ERROR("Not valid rendering target");
             return false;
         }
 
-        auto texture = m_impl->texturePool->get(target);
         auto depthTexture = m_impl->texturePool->get(depth.texture);
 
         if(!depthTexture && depth.texture.valid())
@@ -352,17 +527,35 @@ namespace vlx::gpu
             return false;
         }
 
-        if(!texture && target.valid())
+        std::vector<vk::TextureSlot*> textures;
+
+        for(const ColorAttachment& color : colors)
         {
-            VLX_ERROR("Failed to find texture to start render");
-            return false;
+            vk::TextureSlot* texture = m_impl->texturePool->get(color.texture);
+
+            if(!texture)
+            {
+                VLX_ERROR("Failed to find texture to start render");
+                return false;
+            }
+
+            if(!textures.empty() && (texture->extent.width != textures[0]->extent.width || texture->extent.height != textures[0]->extent.height))
+            {
+                VLX_ERROR("Color targets of one pass must have the same size");
+                return false;
+            }
+
+            textures.push_back(texture);
         }
 
         //TODO yeah this looks funny
         std::vector<VkImageMemoryBarrier2> barriers;
 
-        if(texture)
+        for(size_t i = 0; i < textures.size(); ++i)
         {
+            const std::optional<ClearColor>& clear = colors[i].clear;
+            vk::TextureSlot* texture = textures[i];
+
             VkImageMemoryBarrier2& barrier = barriers.emplace_back(VkImageMemoryBarrier2{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2});
             barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT;
             barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
@@ -381,11 +574,11 @@ namespace vlx::gpu
         if(depthTexture)
         {
             VkImageMemoryBarrier2& barrier = barriers.emplace_back(VkImageMemoryBarrier2{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2});
-            barrier.srcStageMask = VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            barrier.srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
             barrier.srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
             barrier.dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
             barrier.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            barrier.oldLayout = depth.keep ? depthTexture->layout : VK_IMAGE_LAYOUT_UNDEFINED;
             barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
             barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -399,25 +592,30 @@ namespace vlx::gpu
 
         vkCmdPipelineBarrier2(m_impl->commandBuffer, &dependency);
 
-        if(texture)
-            texture->layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-
         if(depthTexture)
             depthTexture->layout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
 
-        const VkExtent2D extent = texture ? texture->extent : depthTexture->extent;
+        const VkExtent2D extent = !textures.empty() ? textures[0]->extent : depthTexture->extent;
 
-        VkRenderingAttachmentInfo colorAttachmentInfo{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        colorAttachmentInfo.imageView = texture ? texture->view : VK_NULL_HANDLE;
-        colorAttachmentInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        colorAttachmentInfo.resolveMode = VK_RESOLVE_MODE_NONE;
-        colorAttachmentInfo.resolveImageView = VK_NULL_HANDLE;
-        colorAttachmentInfo.resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        colorAttachmentInfo.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-        colorAttachmentInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        std::vector<VkRenderingAttachmentInfo> colorAttachments;
 
-        if(clear)
-            colorAttachmentInfo.clearValue.color = {{clear->r, clear->g, clear->b, clear->a}};
+        for(size_t i = 0; i < textures.size(); ++i)
+        {
+            const std::optional<ClearColor>& clear = colors[i].clear;
+            textures[i]->layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+            VkRenderingAttachmentInfo& colorAttachmentInfo = colorAttachments.emplace_back(VkRenderingAttachmentInfo{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO});
+            colorAttachmentInfo.imageView = textures[i]->view;
+            colorAttachmentInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            colorAttachmentInfo.resolveMode = VK_RESOLVE_MODE_NONE;
+            colorAttachmentInfo.resolveImageView = VK_NULL_HANDLE;
+            colorAttachmentInfo.resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            colorAttachmentInfo.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+            colorAttachmentInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+            if(clear)
+                colorAttachmentInfo.clearValue.color = {{clear->r, clear->g, clear->b, clear->a}};
+        }
 
         VkRenderingAttachmentInfo depthAttachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
 
@@ -428,8 +626,8 @@ namespace vlx::gpu
         };
 
         renderingInfo.layerCount = 1;
-        renderingInfo.colorAttachmentCount = texture ? 1 : 0;
-        renderingInfo.pColorAttachments = texture ? &colorAttachmentInfo : nullptr;
+        renderingInfo.colorAttachmentCount = static_cast<uint32_t>(colorAttachments.size());
+        renderingInfo.pColorAttachments = colorAttachments.data();
         renderingInfo.pDepthAttachment = nullptr;
         renderingInfo.pStencilAttachment = nullptr;
 
@@ -438,7 +636,7 @@ namespace vlx::gpu
         {
             depthAttachment.imageView = depthTexture->view;
             depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-            depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            depthAttachment.loadOp = depth.keep ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
             depthAttachment.storeOp = depth.store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
             depthAttachment.clearValue.depthStencil = {1.0f, 0};
             renderingInfo.pDepthAttachment = &depthAttachment;
@@ -446,7 +644,8 @@ namespace vlx::gpu
 
         vkCmdBeginRendering(m_impl->commandBuffer, &renderingInfo);
 
-        m_impl->pipelineBound = false;
+        m_impl->boundPipeline = Impl::BoundPipeline::None;
+        m_impl->rendering = true;
 
         VkViewport viewport{};
         viewport.x = 0.0f;
@@ -463,12 +662,15 @@ namespace vlx::gpu
 
         vkCmdSetScissor(m_impl->commandBuffer, 0, 1, &scissor);
 
+        setFrontFace(FrontFace::CounterClockwise);
+
         return true;
     }
 
     void CommandList::endRendering()
     {
         vkCmdEndRendering(m_impl->commandBuffer);
+        m_impl->rendering = false;
     }
 
     void CommandList::beginGpuZone(std::string_view name)

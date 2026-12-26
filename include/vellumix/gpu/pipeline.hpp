@@ -19,6 +19,12 @@ namespace vlx::gpu
         Back
     };
 
+    enum class FrontFace
+    {
+        CounterClockwise,
+        Clockwise
+    };
+
     enum class BlendMode
     {
         Opaque,
@@ -44,6 +50,7 @@ namespace vlx::gpu
         std::vector<VertexAttribute> vertexAttributes;
 
         Format colorFormat{Format::Undefined};
+        std::vector<Format> extraColorFormats;
 
         //Undefined == no depth
         Format depthFormat{Format::Undefined};
@@ -59,6 +66,14 @@ namespace vlx::gpu
         std::vector<SpecializationConstant> constants;
 
         bool operator==(const GraphicsPipelineDesc&) const = default;
+    };
+
+    struct ComputePipelineDesc
+    {
+        std::vector<uint32_t> shader;
+        std::vector<SpecializationConstant> constants;
+
+        bool operator==(const ComputePipelineDesc&) const = default;
     };
 
 } //namespace vlx::gpu

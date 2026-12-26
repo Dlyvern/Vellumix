@@ -23,6 +23,23 @@ namespace vlx::math
         return (box.max - box.min) * 0.5f;
     }
 
+    inline AABB merge(const AABB& a, const AABB& b)
+    {
+        return AABB{math::min(a.min, b.min), math::max(a.max, b.max)};
+    }
+
+    inline bool contains(const AABB& box, const Vec3& point)
+    {
+        return point.x >= box.min.x && point.y >= box.min.y && point.z >= box.min.z
+            && point.x <= box.max.x && point.y <= box.max.y && point.z <= box.max.z;
+    }
+
+    inline bool intersects(const AABB& a, const AABB& b)
+    {
+        return a.min.x <= b.max.x && a.min.y <= b.max.y && a.min.z <= b.max.z
+            && b.min.x <= a.max.x && b.min.y <= a.max.y && b.min.z <= a.max.z;
+    }
+
     inline AABB transform(const AABB& box, const Mat4& m)
     {
         const Vec3 c = center(box);

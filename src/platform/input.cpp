@@ -20,6 +20,12 @@ namespace vlx::platform
         return state && state->released;
     }
 
+    bool Input::wasRepeated(Key key) const
+    {
+        const ButtonState* state = findKey(key);
+        return state && state->repeated;
+    }
+
     bool Input::isDown(MouseButton button) const
     {
         const ButtonState* state = findMouseButton(button);
@@ -36,6 +42,11 @@ namespace vlx::platform
     {
         const ButtonState* state = findMouseButton(button);
         return state && state->released;
+    }
+
+    bool Input::isMouseInside() const
+    {
+        return m_mouseInside;
     }
 
     math::Vec2 Input::getMousePosition() const
@@ -104,7 +115,7 @@ namespace vlx::platform
     void Input::beginFrame()
     {
         for(ButtonState& state : m_keys)
-            state.pressed = state.released = false;
+            state.pressed = state.released = state.repeated = false;
 
         for(ButtonState& state : m_mouseButtons)
             state.pressed = state.released = false;
@@ -122,6 +133,21 @@ namespace vlx::platform
             return;
 
         setButton(m_keys[index], down);
+    }
+
+    void Input::onKeyRepeated(Key key)
+    {
+        const auto index = static_cast<size_t>(key);
+
+        if(key == Key::Unknown || index >= m_keys.size())
+            return;
+
+        m_keys[index].repeated = true;
+    }
+
+    void Input::onMouseInside(bool inside)
+    {
+        m_mouseInside = inside;
     }
 
     void Input::onMouseButton(MouseButton button, bool down)

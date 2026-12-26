@@ -36,7 +36,10 @@ namespace vlx::gpu::vk
             features.core.features.samplerAnisotropy = VK_TRUE;
             features.core.features.textureCompressionBC = VK_TRUE;
             features.core.features.depthClamp = VK_TRUE;
+            features.core.features.multiDrawIndirect = VK_TRUE;
+            features.core.features.drawIndirectFirstInstance = VK_TRUE;
 
+            features.v12.drawIndirectCount = VK_TRUE;
             features.v12.bufferDeviceAddress = VK_TRUE;
             features.v12.runtimeDescriptorArray = VK_TRUE;
             features.v12.descriptorBindingPartiallyBound = VK_TRUE;
@@ -44,6 +47,7 @@ namespace vlx::gpu::vk
             features.v12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
             features.v12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
             features.v12.hostQueryReset = VK_TRUE;
+            features.v12.timelineSemaphore = VK_TRUE;
 
             features.v13.dynamicRendering = VK_TRUE;
             features.v13.synchronization2 = VK_TRUE;
@@ -58,7 +62,10 @@ namespace vlx::gpu::vk
             if (!supported.core.features.samplerAnisotropy) return "samplerAnisotropy";
             if (!supported.core.features.textureCompressionBC) return "textureCompressionBC";
             if (!supported.core.features.depthClamp) return "depthClamp";
+            if (!supported.core.features.multiDrawIndirect) return "multiDrawIndirect";
+            if (!supported.core.features.drawIndirectFirstInstance) return "drawIndirectFirstInstance";
 
+            if (!supported.v12.drawIndirectCount) return "drawIndirectCount";
             if (!supported.v12.bufferDeviceAddress) return "bufferDeviceAddress";
             if (!supported.v12.runtimeDescriptorArray) return "runtimeDescriptorArray";
             if (!supported.v12.descriptorBindingPartiallyBound) return "descriptorBindingPartiallyBound";
@@ -66,6 +73,7 @@ namespace vlx::gpu::vk
             if (!supported.v12.descriptorBindingUpdateUnusedWhilePending) return "descriptorBindingUpdateUnusedWhilePending";
             if (!supported.v12.shaderSampledImageArrayNonUniformIndexing) return "shaderSampledImageArrayNonUniformIndexing";
             if (!supported.v12.hostQueryReset) return "hostQueryReset";
+            if (!supported.v12.timelineSemaphore) return "timelineSemaphore";
 
             if (!supported.v13.dynamicRendering) return "dynamicRendering";
             if (!supported.v13.synchronization2) return "synchronization2";
@@ -100,10 +108,11 @@ namespace vlx::gpu::vk
             for (uint32_t index = 0; index < familyCount; ++index)
             {
                 const bool graphics = (families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
+                const bool compute = (families[index].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
 
                 const bool present = canPresent(physicalDevice, index);
 
-                if (graphics && present)
+                if (graphics && compute && present)
                     return index;
             }
 
@@ -230,7 +239,7 @@ namespace vlx::gpu::vk
             else if (!hasDeviceExtension(physicalDevice, VK_KHR_SWAPCHAIN_EXTENSION_NAME))
                 skipReason = "no swapchain support";
             else if (!(queueFamily = findQueueFamily(physicalDevice)))
-                skipReason = "no graphics queue that can present";
+                skipReason = "no graphics and compute queue that can present";
             else if (const char* feature = missingBaselineFeature(physicalDevice))
                 skipReason = std::string("missing feature ") + feature;
 
@@ -300,6 +309,8 @@ namespace vlx::gpu::vk
 
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(m_physicalDevice, &properties);
+
+        m_maxTextureSize = properties.limits.maxImageDimension2D;
 
         const uint32_t validBits = families[m_queueFamily].timestampValidBits;
 
@@ -473,6 +484,11 @@ namespace vlx::gpu::vk
     bool Context::supportsTimestamps() const
     {
         return m_supportsTimestamps;
+    }
+
+    uint32_t Context::getMaxTextureSize() const
+    {
+        return m_maxTextureSize;
     }
 
     float Context::getTimestampPeriod() const

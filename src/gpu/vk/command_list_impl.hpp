@@ -24,7 +24,16 @@ namespace vlx::gpu
         vk::PipelinePool* pipelinePool{nullptr};
         vk::BufferPool* bufferPool{nullptr};
         vk::BindlessSet* bindlessSet{nullptr};
-        bool pipelineBound{false};
+
+        enum class BoundPipeline
+        {
+            None,
+            Graphics,
+            Compute
+        };
+
+        BoundPipeline boundPipeline{BoundPipeline::None};
+        bool rendering{false};
 
         BufferHandle frameMemory;
         std::byte* frameMemoryData{nullptr};
@@ -56,6 +65,8 @@ namespace vlx::gpu
         std::vector<ZoneRecord> zones;
         uint32_t zoneCount{0};
         std::vector<uint32_t> zoneStack;
+
+        void addBarrier(VkBuffer buffer, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess);
     };
 
 } //namespace vlx::gpu

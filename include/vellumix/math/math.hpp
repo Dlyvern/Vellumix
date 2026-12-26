@@ -10,6 +10,7 @@ namespace vlx::math
     using Vec2 = glm::vec2;
     using Vec3 = glm::vec3;
     using Vec4 = glm::vec4;
+    using IVec3 = glm::ivec3;
     using Mat3 = glm::mat3;
     using Mat4 = glm::mat4;
     using Quat = glm::quat;
@@ -30,6 +31,9 @@ namespace vlx::math
     inline Mat4 identity() { return Mat4(1.0f); }
     inline Mat4 inverse(const Mat4& m) { return glm::inverse(m); }
     inline Mat4 transpose(const Mat4& m) { return glm::transpose(m); }
+    inline Mat3 inverse(const Mat3& m) { return glm::inverse(m); }
+    inline float determinant(const Mat3& m) { return glm::determinant(m); }
+    inline bool isMirrored(const Mat4& m) { return determinant(Mat3(m)) < 0.0f; }
 
     inline Mat4 translate(const Mat4& m, const Vec3& offset) { return glm::translate(m, offset); }
     inline Mat4 rotate(const Mat4& m, float angle, const Vec3& axis) { return glm::rotate(m, angle, axis); }

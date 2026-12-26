@@ -1,0 +1,368 @@
+#include "content_browser_view.hpp"
+
+#include "format_bytes.hpp"
+#include "icons.hpp"
+
+#include "vellumix/ui/slider.hpp"
+#include "vellumix/ui/splitter.hpp"
+
+#include <algorithm>
+#include <format>
+#include <utility>
+
+namespace vlx::editor
+{
+    ContentBrowserView::ContentBrowserView(engine::assets::AssetDatabase& database, SceneDocument& document) : m_database(database), m_document(document)
+    {
+        constexpr float k_gap = 6.0f;
+        constexpr float k_padding = 8.0f;
+        constexpr float k_treeWidth = 200.0f;
+
+        setLayout({ui::Direction::Column, 0.0f, math::Vec2(k_padding)});
+
+        m_placeholder = &add<ui::Label>("No project is open");
+        m_placeholder->setStyle(ui::TextStyle::Dim);
+
+        m_browser = &add<ui::Widget>();
+        m_browser->setLayout({ui::Direction::Column, k_gap});
+        m_browser->setStretch(1.0f);
+        m_browser->setVisible(false);
+
+        addToolbar();
+
+        auto& splitter = m_browser->add<ui::Splitter>();
+        splitter.setStretch(1.0f);
+        splitter.setMinSizes(100.0f, 160.0f);
+        splitter.setSplit(k_treeWidth);
+        addFolders(splitter.getFirst());
+        addTiles(splitter.getSecond());
+
+        m_footer = &m_browser->add<ui::Label>("");
+        m_footer->setStyle(ui::TextStyle::Dim);
+        m_footer->setElide(ui::Elide::End);
+    }
+
+    void ContentBrowserView::setProject(const project::Project* project)
+    {
+        m_project = project;
+        m_revision.reset();
+        m_folders.clear();
+        m_items.clear();
+        m_folderKeys.clear();
+        m_folderItems.clear();
+        m_history.assign(1, "");
+        m_historyIndex = 0;
+        m_current.clear();
+
+        m_tree->clear();
+        m_grid->clear();
+        m_search->setText("");
+
+        m_placeholder->setVisible(project == nullptr);
+        m_browser->setVisible(project != nullptr);
+    }
+
+    void ContentBrowserView::update()
+    {
+        if(!m_project)
+            return;
+
+        if(m_revision != m_database.getRevision())
+            refresh();
+
+        if(m_openScene != m_document.getPath() || m_defaultScene != m_project->defaultScene)
+            showMarks();
+    }
+
+    void ContentBrowserView::addToolbar()
+    {
+        constexpr float k_searchWidth = 200.0f;
+        constexpr float k_sliderWidth = 100.0f;
+        constexpr float k_minTileSize = 64.0f;
+        constexpr float k_maxTileSize = 160.0f;
+
+        auto& bar = m_browser->add<ui::Widget>();
+        bar.setLayout({ui::Direction::Row, 6.0f, {}, ui::Align::Center});
+
+        m_back = &addStep(bar, icons::drawArrowLeft, "Back");
+        m_back->onClicked = [this] { goThroughHistory(-1); };
+
+        m_forward = &addStep(bar, icons::drawArrowRight, "Forward");
+        m_forward->onClicked = [this] { goThroughHistory(1); };
+
+        m_up = &addStep(bar, icons::drawArrowUp, "Up");
+        m_up->onClicked = [this] { goTo(AssetFolders::getParent(m_current)); };
+
+        m_path = &bar.add<PathBar>();
+        m_path->setStretch(1.0f);
+        m_path->onClicked = [this](const std::string& key) { goTo(key); };
+
+        auto& refreshButton = bar.add<ui::Button>("Refresh");
+        refreshButton.setTooltip("Look for new and moved files in the assets folder");
+        refreshButton.onClicked = [this] { m_database.scan(m_project->getAssetsDirectory()); };
+
+        m_search = &bar.add<ui::TextField>();
+        m_search->setPlaceholder("Search assets...");
+        m_search->setSize({k_searchWidth, 0.0f});
+        m_search->onChanged = [this](const std::string&) { showItems(); };
+
+        auto& size = bar.add<ui::Slider>(k_minTileSize, k_maxTileSize);
+        size.setStep(1.0f);
+        size.setValue(k_tileSize);
+        size.setSize({k_sliderWidth, 0.0f});
+        size.setTooltip("Tile size");
+        size.onChanged = [this](float tileSize) { m_grid->setTileSize(tileSize); };
+    }
+
+    void ContentBrowserView::addFolders(ui::Widget& parent)
+    {
+        m_tree = &parent.add<ui::TreeView>();
+        m_tree->setStretch(1.0f);
+        m_tree->onSelected = [this](const ui::TreeItem* item)
+        {
+            if(item)
+                goTo(std::string(m_folderKeys[item->getId()]));
+        };
+    }
+
+    void ContentBrowserView::addTiles(ui::Widget& parent)
+    {
+        constexpr float k_emptyPadding = 24.0f;
+
+        m_grid = &parent.add<ui::GridView>();
+        m_grid->setStretch(1.0f);
+        m_grid->setTileSize(k_tileSize);
+        m_grid->onSelected = [this](const ui::GridItem*) { showFooter(); };
+        m_grid->onActivated = [this](const ui::GridItem& item) { activate(AssetFolders::Item(m_items[item.getId()])); };
+
+        m_empty = &parent.add<ui::Widget>();
+        m_empty->setLayout({ui::Direction::Column, 0.0f, math::Vec2(k_emptyPadding), ui::Align::Center});
+        m_empty->setStretch(1.0f);
+        m_empty->setVisible(false);
+
+        m_emptyText = &m_empty->add<ui::Label>("");
+        m_emptyText->setStyle(ui::TextStyle::Dim);
+    }
+
+    ui::Button& ContentBrowserView::addStep(ui::Widget& parent, ui::IconFunction icon, std::string tooltip)
+    {
+        auto& button = parent.add<ui::Button>("");
+        button.setIcon(icon);
+        button.setTooltip(std::move(tooltip));
+        return button;
+    }
+
+    void ContentBrowserView::refresh()
+    {
+        m_revision = m_database.getRevision();
+        m_folders.rebuild(m_database);
+
+        while(!m_folders.contains(m_current))
+            m_current = AssetFolders::getParent(m_current);
+
+        cleanHistory();
+        showFolders();
+        showItems();
+        showPath();
+    }
+
+    void ContentBrowserView::cleanHistory()
+    {
+        std::erase_if(m_history, [this](const std::string& key) { return !m_folders.contains(key); });
+        m_history.erase(std::unique(m_history.begin(), m_history.end()), m_history.end());
+
+        const auto current = std::find(m_history.rbegin(), m_history.rend(), m_current);
+
+        if(current != m_history.rend())
+        {
+            m_historyIndex = static_cast<size_t>(m_history.rend() - current) - 1;
+            return;
+        }
+
+        m_history.push_back(m_current);
+        m_historyIndex = m_history.size() - 1;
+    }
+
+    void ContentBrowserView::showFolders()
+    {
+        std::vector<std::string> keys = m_folders.getKeys();
+
+        if(keys == m_folderKeys)
+            return;
+
+        std::vector<std::string> open;
+
+        for(const auto& [key, item] : m_folderItems)
+            if(item->isOpen())
+                open.push_back(key);
+
+        m_tree->clear();
+        m_folderItems.clear();
+        m_folderKeys = std::move(keys);
+
+        addFolderItem("", nullptr);
+        m_folderItems.at("")->setOpen(true);
+
+        for(const std::string& key : open)
+            if(const auto item = m_folderItems.find(key); item != m_folderItems.end())
+                item->second->setOpen(true);
+
+        m_tree->setSelected(m_folderItems.at(m_current));
+    }
+
+    void ContentBrowserView::addFolderItem(const std::string& key, ui::TreeItem* parent)
+    {
+        const AssetFolders::Folder& folder = m_folders.get(key);
+        ui::TreeItem& item = parent ? parent->addItem(folder.name) : m_tree->addItem(folder.name);
+        item.setIcon(icons::drawFolder);
+        item.setId(static_cast<uint64_t>(std::ranges::lower_bound(m_folderKeys, key) - m_folderKeys.begin()));
+        m_folderItems.emplace(key, &item);
+
+        for(const std::string& child : folder.folders)
+            addFolderItem(child, &item);
+    }
+
+    void ContentBrowserView::showItems()
+    {
+        std::vector<AssetFolders::Item> items = m_folders.findItems(m_current, m_search->getText());
+
+        if(items != m_items)
+        {
+            const ui::GridItem* selected = m_grid->getSelected();
+            const std::string selectedKey = selected ? m_items[selected->getId()].key : std::string();
+
+            m_items = std::move(items);
+            m_grid->clear();
+
+            for(size_t i = 0; i < m_items.size(); ++i)
+            {
+                const AssetFolders::Item& item = m_items[i];
+                ui::GridItem& tile = m_grid->addItem(item.name);
+                tile.setId(i);
+                tile.setTooltip(item.key);
+
+                switch(item.type)
+                {
+                    case AssetFolders::ItemType::Folder:
+                        tile.setNote("Folder");
+                        tile.setIcon(icons::drawFolder);
+                        break;
+
+                    case AssetFolders::ItemType::Model:
+                        tile.setNote("Model");
+                        tile.setIcon(icons::drawModel);
+                        break;
+
+                    case AssetFolders::ItemType::Scene:
+                        tile.setNote("Scene");
+                        tile.setIcon(icons::drawScene);
+                        break;
+                }
+
+                if(item.key == selectedKey)
+                    m_grid->setSelected(&tile);
+            }
+        }
+
+        m_grid->setVisible(!m_items.empty());
+        m_empty->setVisible(m_items.empty());
+        m_emptyText->setText(getEmptyText());
+
+        showMarks();
+        showFooter();
+    }
+
+    void ContentBrowserView::showMarks()
+    {
+        m_openScene = m_document.getPath();
+        m_defaultScene = m_project->defaultScene;
+
+        for(size_t i = 0; i < m_grid->getItemCount(); ++i)
+        {
+            ui::GridItem& tile = m_grid->getItem(i);
+            const AssetFolders::Item& item = m_items[tile.getId()];
+            const bool isScene = item.type == AssetFolders::ItemType::Scene;
+
+            tile.setMarked(isScene && item.path == m_openScene);
+            tile.setBadge(isScene && item.id == m_defaultScene ? "Default" : "");
+        }
+    }
+
+    void ContentBrowserView::showFooter()
+    {
+        std::string text = std::format("{} {}", m_items.size(), m_items.size() == 1 ? "item" : "items");
+
+        if(const ui::GridItem* selected = m_grid->getSelected())
+        {
+            const AssetFolders::Item& item = m_items[selected->getId()];
+            text += std::format(" \xC2\xB7 Selected: {} ({})", item.name, selected->getNote());
+
+            if(item.type != AssetFolders::ItemType::Folder)
+                text += std::format(" \xC2\xB7 {} on disk", formatBytes(item.size));
+        }
+
+        m_footer->setText(std::move(text));
+    }
+
+    void ContentBrowserView::showPath()
+    {
+        std::vector<PathBar::Part> parts{{m_current, m_folders.get(m_current).name}};
+
+        while(!parts.back().key.empty())
+        {
+            const std::string parent = AssetFolders::getParent(parts.back().key);
+            parts.push_back({parent, m_folders.get(parent).name});
+        }
+
+        std::ranges::reverse(parts);
+        m_path->setParts(std::move(parts));
+
+        m_back->setEnabled(m_historyIndex > 0);
+        m_forward->setEnabled(m_historyIndex + 1 < m_history.size());
+        m_up->setEnabled(!m_current.empty());
+    }
+
+    void ContentBrowserView::goTo(const std::string& key)
+    {
+        if(key != m_current)
+        {
+            m_history.resize(m_historyIndex + 1);
+            m_history.push_back(key);
+            ++m_historyIndex;
+        }
+
+        openFolder(key);
+    }
+
+    void ContentBrowserView::goThroughHistory(int step)
+    {
+        m_historyIndex = static_cast<size_t>(static_cast<int>(m_historyIndex) + step);
+        openFolder(m_history[m_historyIndex]);
+    }
+
+    void ContentBrowserView::openFolder(const std::string& key)
+    {
+        m_current = key;
+        m_search->setText("");
+        m_grid->setSelected(nullptr);
+        m_tree->setSelected(m_folderItems.at(m_current));
+        showItems();
+        showPath();
+    }
+
+    void ContentBrowserView::activate(const AssetFolders::Item& item)
+    {
+        if(item.type == AssetFolders::ItemType::Folder)
+            goTo(item.key);
+        else if(item.type == AssetFolders::ItemType::Scene)
+            m_document.requestOpen(item.path);
+    }
+
+    std::string ContentBrowserView::getEmptyText() const
+    {
+        if(!m_search->getText().empty())
+            return "Nothing found";
+
+        return m_current.empty() ? "No models or scenes in the assets folder" : "This folder is empty";
+    }
+} //namespace vlx::editor

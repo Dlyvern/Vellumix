@@ -11,6 +11,7 @@ layout(push_constant) uniform PushConstants
 {
     uint inputTexture;
     uint curve;
+    uint writeLuma;
 } pc;
 
 const uint k_curveAgX = 0u;
@@ -119,5 +120,8 @@ void main()
     else
         mapped = hdr;
 
-    outColor = vec4(dither(clamp(mapped, 0.0, 1.0)), 1.0);
+    mapped = clamp(mapped, 0.0, 1.0);
+
+    float alpha = pc.writeLuma != 0u ? linearToSrgb(dot(mapped, vec3(0.2126, 0.7152, 0.0722))) : 1.0;
+    outColor = vec4(dither(mapped), alpha);
 }

@@ -53,6 +53,11 @@ namespace vlx::editor
         return m_requested;
     }
 
+    uint64_t ViewportCapture::getDrawnFrames() const
+    {
+        return m_frame;
+    }
+
     void ViewportCapture::copy(gpu::CommandList& commands, gpu::TextureHandle texture, gpu::Extent2D extent)
     {
         const uint64_t size = uint64_t(extent.width) * extent.height * k_pixelSize;
@@ -72,12 +77,12 @@ namespace vlx::editor
         m_copied = std::move(m_requested);
         m_copied->image.width = extent.width;
         m_copied->image.height = extent.height;
-        m_copiedFrame = m_frame;
+        m_copied->frame = m_frame;
     }
 
     void ViewportCapture::collect()
     {
-        if(!m_copied || m_frame < m_copiedFrame + gpu::CommandQueue::k_framesInFlight)
+        if(!m_copied || m_frame < m_copied->frame + gpu::CommandQueue::k_framesInFlight)
             return;
 
         const std::shared_ptr<Capture> capture = std::move(m_copied);

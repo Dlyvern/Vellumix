@@ -8,6 +8,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 namespace vlx::editor::tools
@@ -18,6 +19,7 @@ namespace vlx::editor::tools
     bool read(const nlohmann::json& object, const char* key, float& value);
     bool read(const nlohmann::json& object, const char* key, math::Vec3& value);
     bool read(const nlohmann::json& object, const char* key, uint32_t& value);
+    std::filesystem::path readPath(const nlohmann::json& object, const char* key);
 
     std::string dump(const nlohmann::json& value);
     ToolResult toResult(const nlohmann::json& value);

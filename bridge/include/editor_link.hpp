@@ -22,7 +22,7 @@ namespace vlx::bridge
 
         explicit EditorLink(uint16_t port);
 
-        bool connect();
+        void setPort(uint16_t port);
         void disconnect();
 
         void poll();
@@ -35,6 +35,7 @@ namespace vlx::bridge
     private:
         using Clock = std::chrono::steady_clock;
 
+        void connect();
         void handleReply(const std::string& line);
 
         uint16_t m_port{0};

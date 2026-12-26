@@ -36,14 +36,23 @@ namespace vlx::engine
         void setCurve(TonemapCurve curve);
         TonemapCurve getCurve() const;
 
+        void setFxaa(bool enabled);
+        bool isFxaa() const;
+
     private:
         Tonemapper() = default;
 
-        void draw(gpu::CommandList& commands, uint32_t inputTexture);
+        void render(gpu::CommandList& commands);
+        bool draw(gpu::CommandList& commands, graph::TargetHandle target, const gpu::GraphicsPipelineDesc& pipeline, const void* push, uint32_t pushSize) const;
 
+        graph::RenderGraph* m_graph{nullptr};
         gpu::GraphicsPipelineDesc m_pipeline;
+        gpu::GraphicsPipelineDesc m_fxaaPipeline;
         graph::TargetHandle m_input;
+        graph::TargetHandle m_output;
+        graph::TargetHandle m_fxaaInput;
         TonemapCurve m_curve{TonemapCurve::AgX};
+        bool m_fxaa{false};
     };
 } //namespace vlx::engine
 

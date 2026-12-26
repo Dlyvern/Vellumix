@@ -8,6 +8,9 @@ layout(location = 2) in vec2 inUv;
 layout(location = 0) out vec2 outUv;
 layout(location = 1) out vec3 outNormal;
 layout(location = 2) out vec3 outWorldPosition;
+layout(location = 3) flat out uint outMaterialIndex;
+
+invariant gl_Position;
 
 struct ObjectData
 {
@@ -20,24 +23,32 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Ob
     ObjectData items[];
 };
 
+struct Instance
+{
+    uint objectIndex;
+    uint materialIndex;
+};
+
 layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Instances
 {
-    uint items[];
+    Instance items[];
 };
 
 layout(push_constant) uniform PushConstants
 {
     mat4 viewProjection;
     Objects objects;
-    layout(offset = 96) Instances instances;
+    layout(offset = 88) Instances instances;
 } pc;
 
 void main()
 {
-    ObjectData object = pc.objects.items[pc.instances.items[gl_InstanceIndex]];
+    Instance instance = pc.instances.items[gl_InstanceIndex];
+    ObjectData object = pc.objects.items[instance.objectIndex];
     vec4 worldPosition = object.model * vec4(inPosition, 1.0);
     gl_Position = pc.viewProjection * worldPosition;
     outUv = inUv;
     outNormal = object.normalMatrix * inNormal;
     outWorldPosition = worldPosition.xyz;
+    outMaterialIndex = instance.materialIndex;
 }

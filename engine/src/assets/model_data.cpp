@@ -3,10 +3,11 @@
 #include "assets/fbx_loader.hpp"
 
 #include "vellumix/core/log.hpp"
+#include "vellumix/core/path.hpp"
+#include "vellumix/core/text.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <chrono>
 
 namespace vlx::engine::assets
@@ -17,12 +18,7 @@ namespace vlx::engine::assets
 
         std::string lowerExtension(const std::filesystem::path& path)
         {
-            std::string ext = path.extension().string();
-            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c)
-            {
-                return static_cast<char>(std::tolower(c));
-            });
-            return ext;
+            return core::toLower(core::toUtf8(path.extension()));
         }
     } //namespace
 
@@ -41,7 +37,8 @@ namespace vlx::engine::assets
         uint64_t count = 0;
         for(const MeshInstance& instance : instances)
         {
-            count += meshes[instance.meshIndex].indices.size() / 3;
+            for(const MeshPart& part : meshes[instance.meshIndex].parts)
+                count += part.indexCount / 3;
         }
         return count;
     }

@@ -32,6 +32,7 @@ namespace vlx::editor
         struct Capture
         {
             Status status{Status::Pending};
+            uint64_t frame{0};
             Image image;
         };
 
@@ -43,6 +44,8 @@ namespace vlx::editor
         void addPasses(graph::RenderGraph& graph, graph::TargetHandle viewport);
 
         std::shared_ptr<const Capture> request();
+
+        uint64_t getDrawnFrames() const;
 
     private:
         ViewportCapture(gpu::Device& device, gpu::Format viewportFormat);
@@ -58,7 +61,6 @@ namespace vlx::editor
         std::unique_ptr<gpu::Buffer> m_readback;
 
         uint64_t m_frame{0};
-        uint64_t m_copiedFrame{0};
     };
 } //namespace vlx::editor
 

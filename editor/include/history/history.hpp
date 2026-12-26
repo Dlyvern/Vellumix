@@ -39,6 +39,16 @@ namespace vlx::editor::history
         /// @param label Name of the step, shown as "Undo <label>". Only the first label of a step is kept.
         void set(engine::Entity entity, const engine::components::Transform& value, std::string_view label);
 
+        /// @brief Moves an entity under another parent and records the change.
+        ///
+        /// The entity keeps its place in the world. Its children move with it.
+        ///
+        /// @param entity The entity to move.
+        /// @param parent The new parent, or an empty Entity to make it a root.
+        /// @param label Name of the step, shown as "Undo <label>".
+        /// @return false if nothing changed, for example because @p parent is inside @p entity.
+        bool setParent(engine::Entity entity, engine::Entity parent, std::string_view label);
+
         /// @brief Records a custom change that has already been applied.
         ///
         /// For edits that the built-in setters do not cover. The change joins the open step,
@@ -50,10 +60,10 @@ namespace vlx::editor::history
 
         /// @brief Closes the open step once the user is no longer interacting.
         ///
-        /// Call once per frame, after all panels have drawn.
+        /// Call once per frame, after all panels have handled the input.
         ///
         /// @param interacting true while a gesture is in progress, for example
-        ///        `ImGui::IsAnyItemActive() || ImGuizmo::IsUsing()`.
+        ///        while the left mouse button is held down.
         void endFrame(bool interacting);
 
         /// @brief Reverts the most recent step and moves it to the redo stack.

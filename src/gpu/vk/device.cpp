@@ -71,21 +71,27 @@ namespace vlx::gpu
         if (!context)
             return nullptr;
 
+        auto uploader = vk::Uploader::create(*context);
+
+        if(!uploader)
+            return nullptr;
+
         auto bindlessSet = vk::BindlessSet::create(*context);
 
         if(!bindlessSet)
             return nullptr;
 
-        auto texturePool = std::make_unique<vk::TexturePool>(*context, *bindlessSet);
+        auto texturePool = std::make_unique<vk::TexturePool>(*context, *bindlessSet, *uploader);
 
         if(!texturePool->createDefaultTexture())
             return nullptr;
 
         auto pipelinePool = std::make_unique<vk::PipelinePool>(*context, *bindlessSet);
-        auto bufferPool = std::make_unique<vk::BufferPool>(*context);
+        auto bufferPool = std::make_unique<vk::BufferPool>(*context, *uploader);
 
         auto impl = std::make_unique<Impl>();
         impl->context = std::move(context);
+        impl->uploader = std::move(uploader);
         impl->bindlessSet = std::move(bindlessSet);
         impl->texturePool = std::move(texturePool);
         impl->pipelinePool = std::move(pipelinePool);

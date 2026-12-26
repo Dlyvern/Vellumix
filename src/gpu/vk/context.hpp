@@ -37,6 +37,8 @@ namespace vlx::gpu::vk
         float getTimestampPeriod() const;
         uint64_t getTimestampMask() const;
 
+        uint32_t getMaxTextureSize() const;
+
         uint32_t getQueueFamily() const;
         VkQueue getQueue() const;
 
@@ -66,6 +68,7 @@ namespace vlx::gpu::vk
         bool m_supportsTimestamps{false};
         float m_timestampPeriod{0.0f};
         uint64_t m_timestampMask{0};
+        uint32_t m_maxTextureSize{0};
     };
 } //namespace vlx::gpu::vk
 

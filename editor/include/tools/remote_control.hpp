@@ -7,11 +7,17 @@
 namespace vlx::core
 {
     class CpuProfiler;
+    class ThreadPool;
 }
 
 namespace vlx::engine
 {
     class SceneRenderer;
+}
+
+namespace vlx::gpu
+{
+    class Device;
 }
 
 namespace vlx::graph
@@ -34,22 +40,25 @@ namespace vlx::editor
 namespace vlx::editor::tools
 {
     class RemoteServer;
+    class TestMode;
     class ToolRegistry;
 
     class RemoteControl
     {
     public:
-        static std::unique_ptr<RemoteControl> create(Editor& editor, EditorCamera& camera, ViewportCapture& capture, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const core::CpuProfiler& profiler, const platform::Window& window, uint16_t port);
+        static std::unique_ptr<RemoteControl> create(const gpu::Device& device, Editor& editor, EditorCamera& camera, ViewportCapture& capture, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const core::CpuProfiler& profiler, const platform::Window& window, core::ThreadPool& threadPool, uint16_t port);
         ~RemoteControl();
         RemoteControl(const RemoteControl&) = delete;
         RemoteControl& operator=(const RemoteControl&) = delete;
 
         void poll();
         bool isBusy() const;
+        bool isTimeFrozen() const;
 
     private:
-        RemoteControl();
+        RemoteControl(Editor& editor, EditorCamera& camera);
 
+        std::unique_ptr<TestMode> m_testMode;
         std::unique_ptr<ToolRegistry> m_tools;
         std::unique_ptr<RemoteServer> m_server;
     };

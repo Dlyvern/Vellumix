@@ -1,0 +1,33 @@
+#ifndef VLX_EDITOR_ICONS_HPP
+#define VLX_EDITOR_ICONS_HPP
+
+#include "engine/scene.hpp"
+
+#include "vellumix/math/math.hpp"
+#include "vellumix/ui/color.hpp"
+#include "vellumix/ui/icon_function.hpp"
+
+namespace vlx::editor::icons
+{
+    void drawEntity(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawGroup(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawMesh(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawLight(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawSky(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawLightProbes(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+
+    void drawFolder(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawModel(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawScene(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+
+    void drawPlus(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawCross(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawReset(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawArrowLeft(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawArrowRight(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawArrowUp(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+
+    ui::IconFunction find(engine::Entity entity);
+} //namespace vlx::editor::icons
+
+#endif //VLX_EDITOR_ICONS_HPP

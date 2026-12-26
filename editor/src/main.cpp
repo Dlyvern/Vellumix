@@ -1,16 +1,22 @@
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/profiler.hpp"
+#include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/swapchain.hpp"
 #include "vellumix/graph/render_graph.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
 #include "vellumix/platform/frame_limiter.hpp"
+#include "vellumix/platform/user_directory.hpp"
 #include "vellumix/platform/window.hpp"
 
 #include <algorithm>
 #include <chrono>
 
 #include "engine/asset_store.hpp"
+#include "engine/assets/asset_database.hpp"
+#include "engine/auto_exposure.hpp"
+#include "engine/bloom.hpp"
+#include "engine/model_loader.hpp"
 #include "engine/scene_renderer.hpp"
 #include "engine/sky_renderer.hpp"
 #include "engine/script/script_registry.hpp"
@@ -24,27 +30,38 @@
 #include "editor_camera.hpp"
 #include "entity_picker.hpp"
 #include "selection_outline.hpp"
-#include "spinner.hpp"
-#include "test_scene.hpp"
 #include "tools/remote_control.hpp"
 #include "viewport_capture.hpp"
 
+#include "vellumix/project/project.hpp"
 #include "vellumix/remote/protocol.hpp"
 
 #include <charconv>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace
 {
+    constexpr uint32_t k_maxWorkerThreads = 8;
+
+    uint32_t chooseWorkerCount()
+    {
+        const uint32_t cores = std::thread::hardware_concurrency();
+        return std::clamp(cores, 2u, k_maxWorkerThreads + 1) - 1;
+    }
+
     struct Arguments
     {
-        std::string image;
+        std::optional<std::filesystem::path> project;
         uint16_t port{vlx::remote::k_defaultPort};
         bool remote{true};
         bool focus{true};
+        bool hidden{false};
     };
 
     Arguments parseArguments(int argc, char** argv)
@@ -63,6 +80,10 @@ namespace
             {
                 arguments.focus = false;
             }
+            else if(argument == "--hidden")
+            {
+                arguments.hidden = true;
+            }
             else if(argument == "--port")
             {
                 const std::string_view text = i + 1 < argc ? argv[++i] : "";
@@ -74,13 +95,27 @@ namespace
                 else
                     VLX_WARN("Invalid port \"{}\", using {}", text, arguments.port);
             }
+            else if(argument == "--project")
+            {
+                arguments.project = i + 1 < argc ? argv[++i] : "";
+            }
             else
             {
-                arguments.image = argument;
+                VLX_WARN("Unknown argument \"{}\"", argument);
             }
         }
 
         return arguments;
+    }
+
+    std::filesystem::path getLayoutFile(const Arguments& arguments)
+    {
+        const std::filesystem::path directory = vlx::platform::getUserConfigDirectory();
+
+        if(arguments.hidden || directory.empty())
+            return {};
+
+        return directory / "Vellumix" / "Editor" / "layout.txt";
     }
 } //namespace
 
@@ -88,12 +123,26 @@ int main(int argc, char** argv)
 {
     const Arguments arguments = parseArguments(argc, argv);
 
+    vlx::project::Project project;
+
+    if(arguments.project && !vlx::project::loadProject(*arguments.project, project))
+        return 1;
+
+    vlx::engine::assets::AssetDatabase assetDatabase;
+
+    if(arguments.project)
+        assetDatabase.scan(project.getAssetsDirectory());
+
     vlx::platform::WindowDesc windowDesc;
+    windowDesc.title = arguments.project ? project.name + " - Vellumix" : "Vellumix";
     // If device creation takes a long time, user just see freezed window, hide
     // it
 
     windowDesc.hiddenOnCreation = true;
     windowDesc.focusOnShow = arguments.focus;
+    windowDesc.scaleToMonitor = true;
+    windowDesc.customTitleBar = true;
+    windowDesc.darkFrame = true;
 
     auto window = vlx::platform::Window::create(windowDesc);
 
@@ -123,12 +172,12 @@ int main(int argc, char** argv)
     if(!renderGraph)
         return 1;
 
-    if(arguments.image.empty())
-        VLX_WARN("No image given, usage: vellumix_editor <path to image>");
+    vlx::core::ThreadPool threadPool(chooseWorkerCount());
 
     vlx::engine::AssetStore assets;
+    vlx::engine::ModelLoader models(*device, assets, assetDatabase, threadPool);
 
-    auto sceneRenderer = vlx::engine::SceneRenderer::create(assets, vlx::gpu::Format::RGBA16Sfloat, vlx::graph::RenderGraph::k_depthFormat);
+    auto sceneRenderer = vlx::engine::SceneRenderer::create(*device, assets, vlx::gpu::Format::RGBA16Sfloat, vlx::graph::RenderGraph::k_depthFormat);
 
     if(!sceneRenderer)
         return 1;
@@ -138,21 +187,26 @@ int main(int argc, char** argv)
     if(!skyRenderer)
         return 1;
 
+    auto autoExposure = vlx::engine::AutoExposure::create(*device);
+
+    if(!autoExposure)
+        return 1;
+
+    auto bloom = vlx::engine::Bloom::create(vlx::gpu::Format::RGBA16Sfloat);
+
+    if(!bloom)
+        return 1;
+
     auto tonemapper = vlx::engine::Tonemapper::create(swapchain->getImageFormat());
 
     if(!tonemapper)
         return 1;
 
     vlx::engine::World world;
-    auto& scene = world.createScene("Test");
-
-    const vlx::editor::TestScene testScene = vlx::editor::createTestScene(*device, assets, scene, arguments.image);
+    auto& scene = world.createScene("Main");
 
     vlx::engine::script::ScriptRegistry scriptRegistry;
-    scriptRegistry.add<vlx::editor::Spinner>("Spinner");
-
     vlx::engine::script::ScriptRunner scriptRunner;
-    scriptRunner.add(testScene.spinningCube, scriptRegistry.create("Spinner"));
 
     vlx::editor::EditorCamera editorCamera;
 
@@ -161,6 +215,7 @@ int main(int argc, char** argv)
     sceneRenderer->setSky(skyRenderer.get());
     skyRenderer->setScene(&scene);
     skyRenderer->setCamera(&editorCamera.getCamera());
+    autoExposure->setCamera(&editorCamera.getCamera());
     const vlx::graph::TargetHandle viewport = renderGraph->createTarget({"Viewport", swapchain->getImageFormat(), {1280, 720}});
 
     const vlx::graph::TargetHandle sceneColor = renderGraph->createTarget({"Scene color", vlx::gpu::Format::RGBA16Sfloat, {}, viewport});
@@ -168,6 +223,8 @@ int main(int argc, char** argv)
     skyRenderer->addLightingPasses(*renderGraph);
     sceneRenderer->addPasses(*renderGraph, sceneColor);
     skyRenderer->addSkyPasses(*renderGraph, sceneColor, sceneRenderer->getDepthTarget());
+    autoExposure->addPasses(*renderGraph, sceneColor);
+    bloom->addPasses(*renderGraph, sceneColor);
     tonemapper->addPasses(*renderGraph, sceneColor, viewport);
 
     auto selectionOutline = vlx::editor::SelectionOutline::create(assets, swapchain->getImageFormat());
@@ -194,12 +251,13 @@ int main(int argc, char** argv)
 
     viewportCapture->addPasses(*renderGraph, viewport);
 
-    auto editor = vlx::editor::Editor::create(*device, *swapchain, *renderGraph, profiler, *window, assets);
+    auto editor = vlx::editor::Editor::create(*device, *swapchain, *renderGraph, profiler, *window, assets, models, assetDatabase, getLayoutFile(arguments));
 
     if(!editor)
         return 1;
 
     editor->setScene(&scene);
+    editor->setProject(arguments.project ? &project : nullptr);
     editor->setViewport(viewport);
     editor->setCamera(&editorCamera.getCamera());
     editor->setSceneRenderer(sceneRenderer.get());
@@ -207,8 +265,9 @@ int main(int argc, char** argv)
     auto uiPass = std::make_unique<vlx::graph::RenderGraphPass>();
     uiPass->name = "Editor UI";
     uiPass->color = renderGraph->getBackbuffer();
-    uiPass->clear = {0.09f, 0.098f, 0.11f, 1.0f};
+    uiPass->clear = {0.013f, 0.015f, 0.019f, 1.0f};
     uiPass->reads = {viewport};
+
     uiPass->execute = [&](vlx::gpu::CommandList& commands)
     {
         editor->render(commands);
@@ -220,20 +279,36 @@ int main(int argc, char** argv)
 
     if(arguments.remote)
     {
-        remoteControl = vlx::editor::tools::RemoteControl::create(*editor, editorCamera, *viewportCapture, *renderGraph, *sceneRenderer, profiler, *window, arguments.port);
+        remoteControl = vlx::editor::tools::RemoteControl::create(*device, *editor, editorCamera, *viewportCapture, *renderGraph, *sceneRenderer, profiler, *window, threadPool, arguments.port);
 
         if(!remoteControl)
             VLX_WARN("Remote control is off, port {} is not available", arguments.port);
     }
 
-    window->show();
+    if(arguments.hidden && !remoteControl)
+    {
+        VLX_ERROR("A hidden editor needs remote control, nothing else could reach it");
+        return 1;
+    }
+
+    if(!arguments.hidden)
+        window->show();
 
     auto lastFrame = std::chrono::steady_clock::now();
 
     vlx::platform::FrameLimiter frameLimiter;
 
-    while(!window->shouldClose())
+    bool defaultScenePending = true;
+
+    while(!editor->isQuitting())
     {
+        if(window->shouldClose())
+        {
+            window->cancelClose();
+            editor->requestQuit();
+            continue;
+        }
+
         uint32_t framebufferWidth{0}, framebufferHeight{0};
         window->framebufferSize(framebufferWidth, framebufferHeight);
 
@@ -268,9 +343,11 @@ int main(int argc, char** argv)
             remoteControl->poll();
         }
 
+        const float sceneDt = remoteControl && remoteControl->isTimeFrozen() ? 0.0f : dt;
+
         {
             vlx::core::CpuZone zone(profiler, "Editor");
-            editor->update(dt);
+            editor->update();
         }
 
         {
@@ -287,7 +364,7 @@ int main(int argc, char** argv)
 
         {
             vlx::core::CpuZone zone(profiler, "Scripts");
-            scriptRunner.update(dt);
+            scriptRunner.update(sceneDt);
         }
 
         {
@@ -303,15 +380,24 @@ int main(int argc, char** argv)
                 editorCamera.frame(editor->getSelected(), assets);
 
             editorCamera.animate(dt);
+            autoExposure->setSettings(editor->getSettings().autoExposure);
+            autoExposure->setMeasuring(editor->getSettings().debugView == vlx::engine::DebugView::Lit);
+            editor->setExposure(autoExposure->adapt(editor->getSettings().exposure, dt));
             editorCamera.getCamera().setExposure(editor->getSettings().exposure);
             tonemapper->setCurve(editor->getSettings().tonemapCurve);
+            tonemapper->setFxaa(editor->getSettings().antiAliasing == vlx::engine::AntiAliasing::Fxaa && vlx::engine::showsLighting(editor->getSettings().debugView));
             sceneRenderer->setDebugView(editor->getSettings().debugView);
             sceneRenderer->setAmbientIlluminance(vlx::math::Vec3(editor->getSettings().ambient));
+            sceneRenderer->setEmissiveStrength(editor->getSettings().emissiveStrength);
             sceneRenderer->setLightClustering(editor->getSettings().lightClustering);
             sceneRenderer->setShadowSettings(editor->getSettings().shadows);
+            sceneRenderer->setProbeSettings(editor->getSettings().probes);
+            sceneRenderer->setAmbientOcclusionSettings(editor->getSettings().ambientOcclusion);
             skyRenderer->setSettings(editor->getSettings().sky);
             skyRenderer->setVisible(vlx::engine::showsLighting(editor->getSettings().debugView));
-            skyRenderer->advance(dt);
+            skyRenderer->advance(sceneDt);
+            bloom->setSettings(editor->getSettings().bloom);
+            bloom->setVisible(editor->getSettings().debugView == vlx::engine::DebugView::Lit);
 
             selectionOutline->setEntity(editor->getSelected());
             renderGraph->execute(&profiler);
@@ -324,6 +410,12 @@ int main(int argc, char** argv)
         }
 
         profiler.endFrame();
+
+        if(defaultScenePending)
+        {
+            defaultScenePending = false;
+            editor->openDefaultScene();
+        }
     }
 
     device->waitIdle();

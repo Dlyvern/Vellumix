@@ -63,6 +63,12 @@ namespace vlx::core
             m_free.push_back(handle.index);
         }
 
+        void clear()
+        {
+            for (uint32_t index = static_cast<uint32_t>(m_slots.size()); index-- > 0;)
+                remove(HandleT{index, m_slots[index].generation});
+        }
+
         template <typename Fn>
         void forEach(Fn&& fn)
         {

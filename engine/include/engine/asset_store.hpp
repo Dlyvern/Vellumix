@@ -1,11 +1,12 @@
 #ifndef VLX_ENGINE_ASSET_STORE_HPP
 #define VLX_ENGINE_ASSET_STORE_HPP
 
+#include "engine/assets/asset_id.hpp"
 #include "engine/assets/material_data.hpp"
+#include "engine/geometry_buffer.hpp"
 
 #include "vellumix/core/handle.hpp"
 #include "vellumix/core/pool.hpp"
-#include "vellumix/gpu/buffer.hpp"
 #include "vellumix/gpu/texture.hpp"
 #include "vellumix/math/aabb.hpp"
 #include "vellumix/math/math.hpp"
@@ -27,13 +28,24 @@ namespace vlx::engine
         TextureId baseColor;
         TextureId normal;
         TextureId orm;
+        TextureId emissive;
         math::Vec4 baseColorFactor{1.0f};
         float metallic{0.0f};
         float roughness{0.5f};
         float occlusionStrength{1.0f};
+        math::Vec3 emissiveColor{0.0f};
+        float emissiveLuminance{500.0f};
         assets::AlphaMode alphaMode{assets::AlphaMode::Opaque};
         float alphaCutoff{0.5f};
         bool doubleSided{false};
+        bool transparent{false};
+    };
+
+    struct SectionLevel
+    {
+        uint32_t firstIndex{0};
+        uint32_t indexCount{0};
+        float error{0.0f};
     };
 
     struct MeshSection
@@ -41,13 +53,23 @@ namespace vlx::engine
         uint32_t firstIndex{0};
         uint32_t indexCount{0};
         MaterialId material;
+        std::vector<SectionLevel> levels;
+    };
+
+    enum class Primitive
+    {
+        None,
+        Cube,
+        Sphere
     };
 
     struct Mesh
     {
         std::string name;
-        std::unique_ptr<gpu::Buffer> vertexBuffer;
-        std::unique_ptr<gpu::Buffer> indexBuffer;
+        assets::AssetId source;
+        Primitive primitive{Primitive::None};
+        std::shared_ptr<const GeometryBuffer> geometry;
+        uint32_t firstVertex{0};
         std::vector<MeshSection> sections;
         math::AABB bounds;
     };
@@ -75,6 +97,13 @@ namespace vlx::engine
         void remove(MeshId id) { m_meshes.remove(id); }
         void remove(MaterialId id) { m_materials.remove(id); }
         void remove(TextureId id) { m_textures.remove(id); }
+
+        void clear()
+        {
+            m_meshes.clear();
+            m_materials.clear();
+            m_textures.clear();
+        }
 
         template<typename Fn>
         void eachMesh(Fn&& fn)

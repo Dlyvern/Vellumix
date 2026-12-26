@@ -28,6 +28,7 @@ namespace vlx::graph
         std::string name;
         TargetHandle color;
         TargetHandle depth;
+        bool keepDepth{false};
         std::optional<gpu::ClearColor> clear;
         std::vector<TargetHandle> reads;
         std::function<void(gpu::CommandList&)> execute;

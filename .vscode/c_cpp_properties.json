@@ -18,7 +18,6 @@
                 "${workspaceFolder}/vendor/glfw/include",
                 "${workspaceFolder}/vendor/stb",
                 "${workspaceFolder}/vendor/glm",
-                "${workspaceFolder}/vendor/imgui",
                 "${workspaceFolder}/vendor/ufbx"
             ],
             "defines": [

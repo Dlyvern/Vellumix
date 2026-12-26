@@ -71,4 +71,6 @@ int main(int argc, char** argv)
         tools.poll();
         server.poll();
     }
+
+    tools.closeHiddenEditor();
 }

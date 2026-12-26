@@ -1,0 +1,176 @@
+#ifndef VLX_ENGINE_PROBE_RENDERER_HPP
+#define VLX_ENGINE_PROBE_RENDERER_HPP
+
+#include "draw_list.hpp"
+#include "gpu_draw_list.hpp"
+#include "probe_cache.hpp"
+#include "probe_grids.hpp"
+#include "probe_readback.hpp"
+#include "render_scene.hpp"
+
+#include "engine/camera.hpp"
+#include "engine/components/light_probes.hpp"
+#include "engine/probe_settings.hpp"
+
+#include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/format.hpp"
+#include "vellumix/gpu/pipeline.hpp"
+#include "vellumix/graph/render_graph_pass.hpp"
+#include "vellumix/math/aabb.hpp"
+#include "vellumix/math/math.hpp"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace vlx::graph
+{
+    class RenderGraph;
+}
+
+namespace vlx::engine
+{
+    class ProbeRenderer
+    {
+    public:
+        struct Stats
+        {
+            uint32_t probes{0};
+            uint32_t readyProbes{0};
+            uint32_t looks{0};
+            uint32_t restores{0};
+            uint32_t cachedProbes{0};
+            uint64_t memoryBytes{0};
+            uint64_t cacheBytes{0};
+        };
+
+        static std::unique_ptr<ProbeRenderer> create(gpu::Device& device, gpu::Format colorFormat, gpu::Format depthFormat);
+
+        void createTargets(graph::RenderGraph& graph);
+
+        void setSettings(const ProbeSettings& settings);
+        const ProbeSettings& getSettings() const;
+
+        void setLightProbes(const std::optional<components::LightProbes>& lightProbes);
+        bool isActive() const;
+
+        void update(const Camera& camera, std::span<const math::AABB> sceneChanges);
+        float getSunShadowRadius() const;
+        bool isNear(const LightBounds& bounds) const;
+
+        void fill(gpu::CommandList& commands, const RenderScene& scene, const Camera& camera, uint64_t sceneData, GpuDrawList& drawList, uint64_t counter);
+        uint64_t writeData(gpu::CommandList& commands) const;
+        void drawProbes(gpu::CommandList& commands, const Camera& camera, uint64_t data) const;
+
+        const Stats& getStats() const;
+
+    private:
+        static constexpr uint32_t k_surfaceCount = ProbeReadback::k_surfaceCount;
+
+        using SurfaceTargets = std::array<graph::TargetHandle, k_surfaceCount>;
+
+        struct TileGpuData
+        {
+            math::Vec3 position{0.0f};
+            float blend{1.0f};
+            uint32_t slot{0};
+            float maxDistance{0.0f};
+            uint64_t pictures{0};
+            uint32_t hasGlow{0};
+            uint32_t padding[3]{};
+        };
+
+        struct FillPush
+        {
+            uint64_t tiles{0};
+            uint32_t targetSize[2]{};
+            uint32_t tileSize[2]{};
+            uint32_t targetColumns{1};
+            uint32_t targetBySlot{0};
+            uint32_t sourceColumns{1};
+            uint32_t sourceBySlot{0};
+            uint32_t sources[k_surfaceCount]{};
+            uint32_t detail{0};
+            uint64_t scene{0};
+            float bounceStrength{1.0f};
+            float glowStrength{1.0f};
+            uint32_t manyBounces{0};
+        };
+
+        explicit ProbeRenderer(gpu::Device& device);
+
+        double getTime() const;
+        void resizeTargets();
+        gpu::Extent2D getBlockExtent(uint32_t columns, uint32_t count) const;
+        bool hasTargets() const;
+
+        uint32_t getRelightCount() const;
+        uint32_t getRestoreCount(const gpu::CommandList& commands) const;
+        void forgetChanges(std::span<const math::AABB> sceneChanges);
+
+        TileGpuData makeTile(uint32_t probe) const;
+        void restore(gpu::CommandList& commands, TileGpuData* tiles);
+        float getErrorPerMetre() const;
+        void limitLooks(const RenderScene& scene);
+        void look(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, uint64_t counter);
+        bool lookFrom(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, uint64_t counter, size_t firstLook, size_t count);
+        void remember(gpu::CommandList& commands, uint64_t tiles);
+        void save(gpu::CommandList& commands);
+        void relight(gpu::CommandList& commands, uint64_t sceneData, uint64_t tiles);
+
+        FillPush makePush(graph::TargetHandle target, uint64_t tiles) const;
+        void drawTiles(gpu::CommandList& commands, const gpu::GraphicsPipelineDesc& pipeline, const FillPush& push, size_t count) const;
+        bool beginTargets(gpu::CommandList& commands, std::span<const graph::TargetHandle> targets, bool clear) const;
+        void endTargets(gpu::CommandList& commands, std::span<const graph::TargetHandle> targets) const;
+
+        graph::RenderGraph* m_graph{nullptr};
+
+        SurfaceTargets m_lookTargets;
+        graph::TargetHandle m_lookDepth;
+        graph::TargetHandle m_radiance;
+
+        SurfaceTargets m_surfaces;
+        graph::TargetHandle m_distance;
+        graph::TargetHandle m_irradiance;
+        graph::TargetHandle m_skyVisibility;
+        graph::TargetHandle m_reflection;
+        graph::TargetHandle m_reflectionSky;
+
+        MeshPipelines m_lookPipelines;
+        gpu::GraphicsPipelineDesc m_storePipeline;
+        gpu::GraphicsPipelineDesc m_restorePipeline;
+        gpu::GraphicsPipelineDesc m_distancePipeline;
+        gpu::GraphicsPipelineDesc m_relightPipeline;
+        gpu::GraphicsPipelineDesc m_irradiancePipeline;
+        gpu::GraphicsPipelineDesc m_reflectionPipeline;
+        gpu::GraphicsPipelineDesc m_ballPipeline;
+
+        ProbeSettings m_wantedSettings;
+        ProbeSettings m_settings;
+        components::LightProbes m_lightProbes;
+        bool m_active{false};
+
+        ProbeGrids m_grids;
+        ProbeCache m_cache;
+        ProbeReadback m_readback;
+        Stats m_stats;
+
+        std::vector<uint32_t> m_looks;
+        std::vector<uint32_t> m_restores;
+        std::vector<uint32_t> m_relights;
+        std::vector<ProbeReadback::Look> m_savedLooks;
+        std::vector<math::Mat4> m_lookMatrices;
+        std::vector<math::AABB> m_changes;
+        uint32_t m_columns{1};
+        double m_time{0.0};
+        double m_changeTime{0.0};
+        bool m_filled{false};
+        std::chrono::steady_clock::time_point m_start{std::chrono::steady_clock::now()};
+    };
+} //namespace vlx::engine
+
+#endif //VLX_ENGINE_PROBE_RENDERER_HPP

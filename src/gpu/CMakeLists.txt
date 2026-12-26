@@ -1,4 +1,5 @@
 add_library(vellumix_gpu STATIC
+    shader_file.cpp
     vk/context.cpp
     vk/device.cpp
     vk/vma.cpp
@@ -11,6 +12,7 @@ add_library(vellumix_gpu STATIC
     vk/buffer.cpp
     vk/texture.cpp
     vk/bindless_set.cpp
+    vk/uploader.cpp
 )
 add_library(vellumix::gpu ALIAS vellumix_gpu)
 

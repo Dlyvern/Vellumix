@@ -8,16 +8,16 @@
 #include "material_data.glsl"
 
 layout(location = 0) in vec2 inUv;
+layout(location = 3) flat in uint inMaterialIndex;
 
 layout(push_constant) uniform PushConstants
 {
     layout(offset = 72) Materials materials;
-    layout(offset = 88) uint materialIndex;
 } pc;
 
 void main()
 {
-    MaterialData material = pc.materials.items[pc.materialIndex];
+    MaterialData material = pc.materials.items[inMaterialIndex];
 
     float alpha = material.baseColorFactor.a;
 

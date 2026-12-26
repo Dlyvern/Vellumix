@@ -31,7 +31,7 @@ namespace vlx::engine::components
         float range{10.0f};
         float innerConeAngle{math::radians(20.0f)};
         float outerConeAngle{math::radians(30.0f)};
-        bool castShadow{false};
+        bool castShadow{true};
 
         bool operator==(const SpotLight&) const = default;
     };

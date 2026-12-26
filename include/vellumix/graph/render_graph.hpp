@@ -46,6 +46,7 @@ namespace vlx::graph
             std::unique_ptr<gpu::Texture> texture;
             gpu::Extent2D extent;
             bool sampled{false};
+            bool kept{false};
         };
 
         struct RetiredTexture

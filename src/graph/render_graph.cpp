@@ -49,6 +49,9 @@ namespace vlx::graph
                 recreateTarget(*target, target->extent);
         }
 
+        if(Target* depth = m_targets.get(pass->depth); depth && pass->keepDepth)
+            depth->kept = true;
+
         m_passes.push_back(std::move(pass));
     }
 
@@ -109,7 +112,7 @@ namespace vlx::graph
             }
 
             const Target* depthTarget = m_targets.get(pass->depth);
-            const gpu::DepthAttachment depth{resolve(pass->depth, backbuffer), depthTarget && depthTarget->sampled};
+            const gpu::DepthAttachment depth{resolve(pass->depth, backbuffer), depthTarget && (depthTarget->sampled || depthTarget->kept), pass->keepDepth};
 
             if(!commands.beginRendering(resolve(pass->color, backbuffer), pass->clear, depth))
                 continue;

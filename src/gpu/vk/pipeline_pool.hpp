@@ -23,6 +23,8 @@ namespace vlx::gpu::vk
     class PipelinePool : private core::Pool<PipelineSlot, PipelineHandle>
     {
     public:
+        static constexpr uint32_t k_pushConstantSize = 128;
+
         explicit PipelinePool(Context& context, BindlessSet& bindless);
         ~PipelinePool();
 
@@ -30,14 +32,17 @@ namespace vlx::gpu::vk
         using Pool::getCount;
 
         PipelineSlot* getOrCreate(const GraphicsPipelineDesc& desc);
+        PipelineSlot* getOrCreate(const ComputePipelineDesc& desc);
 
         PipelineHandle create(const GraphicsPipelineDesc& desc);
+        PipelineHandle create(const ComputePipelineDesc& desc);
         void destroy(PipelineHandle handle);
 
     private:
         Context& m_context;
         BindlessSet& m_bindless;
         std::vector<std::pair<GraphicsPipelineDesc, PipelineHandle>> m_known;
+        std::vector<std::pair<ComputePipelineDesc, PipelineHandle>> m_knownCompute;
     };
 
 } //namespace vlx::gpu::vk

@@ -16,15 +16,12 @@
 [submodule "vendor/glm"]
 	path = vendor/glm
 	url = https://github.com/g-truc/glm.git
-[submodule "vendor/imgui"]
-	path = vendor/imgui
-	url = https://github.com/ocornut/imgui.git
 [submodule "vendor/ufbx"]
 	path = vendor/ufbx
 	url = https://github.com/ufbx/ufbx.git
-[submodule "vendor/imguizmo"]
-	path = vendor/imguizmo
-	url = https://github.com/CedricGuillemet/ImGuizmo.git
 [submodule "vendor/json"]
 	path = vendor/json
 	url = https://github.com/nlohmann/json.git
+[submodule "vendor/meshoptimizer"]
+	path = vendor/meshoptimizer
+	url = https://github.com/zeux/meshoptimizer.git

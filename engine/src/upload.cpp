@@ -1,7 +1,8 @@
 #include "engine/upload.hpp"
 
 #include "vellumix/core/log.hpp"
-#include "vellumix/gpu/buffer.hpp"
+
+#include <optional>
 
 namespace vlx::engine
 {
@@ -17,30 +18,19 @@ namespace vlx::engine
         return gpu::Texture::create(device, desc);
     }
 
-    bool uploadMesh(gpu::Device& device, const assets::MeshData& data, std::span<const MaterialId> materials, Mesh& out)
+    bool uploadMesh(const std::shared_ptr<GeometryBuffer>& geometry, const assets::MeshData& data, std::span<const MaterialId> materials, Mesh& out)
     {
-        gpu::BufferDesc vertexDesc;
-        vertexDesc.usage = gpu::BufferUsage::Vertex;
-        vertexDesc.data = data.vertices.data();
-        vertexDesc.size = data.vertices.size() * sizeof(assets::MeshVertex);
+        const std::optional<GeometryRange> range = geometry->add(data.vertices, data.indices);
 
-        gpu::BufferDesc indexDesc;
-        indexDesc.usage = gpu::BufferUsage::Index;
-        indexDesc.data = data.indices.data();
-        indexDesc.size = data.indices.size() * sizeof(uint32_t);
-
-        auto vertexBuffer = gpu::Buffer::create(device, vertexDesc);
-        auto indexBuffer = gpu::Buffer::create(device, indexDesc);
-
-        if(!vertexBuffer || !indexBuffer)
+        if(!range)
         {
             VLX_ERROR("Failed to upload mesh {}", data.name);
             return false;
         }
 
         out.name = data.name;
-        out.vertexBuffer = std::move(vertexBuffer);
-        out.indexBuffer = std::move(indexBuffer);
+        out.geometry = geometry;
+        out.firstVertex = range->firstVertex;
         out.sections.clear();
         out.sections.reserve(data.parts.size());
 
@@ -59,11 +49,16 @@ namespace vlx::engine
         for(const assets::MeshPart& part : data.parts)
         {
             MeshSection& section = out.sections.emplace_back();
-            section.firstIndex = part.indexOffset;
+            section.firstIndex = range->firstIndex + part.indexOffset;
             section.indexCount = part.indexCount;
 
             if(part.materialIndex < materials.size())
                 section.material = materials[part.materialIndex];
+
+            section.levels.reserve(part.levels.size());
+
+            for(const assets::MeshLevel& level : part.levels)
+                section.levels.push_back({range->firstIndex + level.indexOffset, level.indexCount, level.error});
         }
 
         return true;

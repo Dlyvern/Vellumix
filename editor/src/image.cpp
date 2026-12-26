@@ -3,8 +3,13 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STBI_WRITE_NO_STDIO
 #include "stb_image_write.h"
+#include "stb_image.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <memory>
 
 namespace vlx::editor
 {
@@ -67,5 +72,61 @@ namespace vlx::editor
             png.clear();
 
         return png;
+    }
+
+    bool writePng(const std::filesystem::path& path, const Image& image)
+    {
+        const std::vector<uint8_t> png = encodePng(image);
+
+        if(png.empty())
+            return false;
+
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+        file.close();
+        return file.good();
+    }
+
+    std::optional<Image> readPng(const std::filesystem::path& path)
+    {
+        std::ifstream file(path, std::ios::binary);
+        const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+
+        int width = 0;
+        int height = 0;
+        int channels = 0;
+
+        const std::unique_ptr<stbi_uc, void(*)(void*)> pixels(
+            stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(bytes.data()), static_cast<int>(bytes.size()), &width, &height, &channels, k_channels), stbi_image_free);
+
+        if(!pixels)
+            return std::nullopt;
+
+        Image image;
+        image.width = static_cast<uint32_t>(width);
+        image.height = static_cast<uint32_t>(height);
+        image.rgb.assign(pixels.get(), pixels.get() + size_t(image.width) * image.height * k_channels);
+        return image;
+    }
+
+    std::optional<ImageDifference> compareImages(const Image& first, const Image& second)
+    {
+        if(first.width != second.width || first.height != second.height)
+            return std::nullopt;
+
+        ImageDifference difference;
+
+        for(size_t pixel = 0; pixel < first.rgb.size(); pixel += k_channels)
+        {
+            uint32_t largest = 0;
+
+            for(size_t channel = pixel; channel < pixel + k_channels; ++channel)
+                largest = std::max(largest, static_cast<uint32_t>(std::abs(int(first.rgb[channel]) - int(second.rgb[channel]))));
+
+            difference.pixels += largest > 0;
+            difference.largest = std::max(difference.largest, largest);
+        }
+
+        return difference;
     }
 } //namespace vlx::editor

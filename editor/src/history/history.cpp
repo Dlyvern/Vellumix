@@ -1,4 +1,5 @@
 #include "history/history.hpp"
+#include "history/parent_change.hpp"
 #include "history/transform_change.hpp"
 
 namespace vlx::editor::history
@@ -21,6 +22,25 @@ namespace vlx::editor::history
         auto change = std::make_unique<TransformChange>(entity, live, value);
         change->redo();
         record(std::move(change), label);
+    }
+
+    bool History::setParent(engine::Entity entity, engine::Entity parent, std::string_view label)
+    {
+        if(!entity.isValid())
+            return false;
+
+        const engine::Entity current = entity.getParent();
+
+        if(current.getScene() == parent.getScene() && current.getId() == parent.getId())
+            return false;
+
+        const ParentChange::State before = ParentChange::capture(entity);
+
+        if(!entity.setParent(parent))
+            return false;
+
+        record(std::make_unique<ParentChange>(entity, before, ParentChange::capture(entity)), label);
+        return true;
     }
 
     void History::push(std::unique_ptr<Change> change, std::string_view label)

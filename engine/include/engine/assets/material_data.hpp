@@ -20,6 +20,7 @@ namespace vlx::engine::assets
 
         std::string name;
         bool doubleSided{false};
+        bool transparent{false};
         AlphaMode alphaMode{AlphaMode::Opaque};
         float alphaCutoff{0.5f};
 

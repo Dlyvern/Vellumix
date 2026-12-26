@@ -1,0 +1,172 @@
+#include "viewport_view.hpp"
+
+#include "vellumix/ui/canvas.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <utility>
+
+namespace vlx::editor
+{
+    ViewportView::ViewportView(graph::RenderGraph& renderGraph, float scale, SceneSelection& selection, history::History& history, const EditorSettings& settings) : m_renderGraph(renderGraph), m_scale(scale), m_gizmo(selection, history, settings)
+    {
+
+    }
+
+    void ViewportView::setTarget(graph::TargetHandle target)
+    {
+        m_target = target;
+        requestLayout();
+    }
+
+    void ViewportView::setFixedSize(std::optional<gpu::Extent2D> size)
+    {
+        m_fixedSize = size;
+
+        if(m_fixedSize && m_target.valid())
+            m_renderGraph.resizeTarget(m_target, *m_fixedSize);
+
+        requestLayout();
+    }
+
+    void ViewportView::setCamera(const engine::Camera* camera)
+    {
+        m_gizmo.setCamera(camera);
+    }
+
+    void ViewportView::update()
+    {
+        if(!m_target.valid())
+            return;
+
+        if(m_gizmo.isDragging())
+            m_gizmo.drag(m_mouse, getModifiers().control);
+        else
+            m_gizmo.hover(m_hovered ? std::optional(m_mouse) : std::nullopt);
+
+        const Picture picture = getPicture();
+
+        if(m_gizmo.update(picture.position, picture.size))
+            requestRedraw();
+    }
+
+    bool ViewportView::isHovered() const
+    {
+        return m_hovered;
+    }
+
+    Gizmo& ViewportView::getGizmo()
+    {
+        return m_gizmo;
+    }
+
+    void ViewportView::onLayout()
+    {
+        if(!m_target.valid() || m_fixedSize)
+            return;
+
+        const math::Vec2 pixels = glm::max(glm::round(getSize() * m_scale), math::Vec2(1.0f));
+        m_renderGraph.resizeTarget(m_target, {static_cast<uint32_t>(pixels.x), static_cast<uint32_t>(pixels.y)});
+    }
+
+    void ViewportView::onDraw(ui::Canvas& canvas)
+    {
+        if(!m_target.valid())
+            return;
+
+        const Picture picture = getPicture();
+        canvas.drawTexture(m_renderGraph.getTextureIndex(m_target), picture.position, picture.size);
+
+        if(const ui::Font* font = getFont())
+        {
+            canvas.pushClip(picture.position, picture.size);
+            m_gizmo.draw(canvas, *font, getTheme());
+            canvas.popClip();
+        }
+    }
+
+    bool ViewportView::acceptsFocus() const
+    {
+        return true;
+    }
+
+    bool ViewportView::acceptsTabFocus() const
+    {
+        return false;
+    }
+
+    void ViewportView::onMouseEnter()
+    {
+        m_hovered = true;
+    }
+
+    void ViewportView::onMouseLeave()
+    {
+        m_hovered = false;
+    }
+
+    void ViewportView::onMouseMove(math::Vec2 position)
+    {
+        constexpr float k_clickDistance = 3.0f;
+
+        m_mouse = position;
+
+        if(glm::distance(m_mouse, m_pressPosition) >= k_clickDistance)
+            m_canPick = false;
+    }
+
+    void ViewportView::onMousePress(math::Vec2 position)
+    {
+        m_mouse = position;
+        m_pressPosition = position;
+        m_canPick = !m_gizmo.press(position);
+        m_doubleClicked = false;
+    }
+
+    void ViewportView::onMouseRelease(bool inside)
+    {
+        if(m_gizmo.isDragging())
+        {
+            m_gizmo.drag(m_mouse, getModifiers().control);
+            m_gizmo.release();
+        }
+
+        if(std::exchange(m_canPick, false) && inside)
+            pick(m_mouse);
+    }
+
+    void ViewportView::onDoubleClick(math::Vec2 position)
+    {
+        m_doubleClicked = true;
+    }
+
+    ViewportView::Picture ViewportView::getPicture() const
+    {
+        const gpu::Extent2D extent = m_renderGraph.getExtent(m_target);
+        math::Vec2 size = math::Vec2(extent.width, extent.height) / m_scale;
+
+        if(m_fixedSize)
+        {
+            const math::Vec2 fit = getSize() / size;
+            size *= std::min(fit.x, fit.y);
+        }
+
+        const math::Vec2 origin = getRootPosition();
+        const math::Vec2 corner = glm::round((origin + (getSize() - size) * 0.5f) * m_scale) / m_scale;
+        return {corner - origin, size};
+    }
+
+    void ViewportView::pick(math::Vec2 position)
+    {
+        const Picture picture = getPicture();
+        const math::Vec2 place = (position - picture.position) / picture.size;
+
+        if(!onPicked || place.x < 0.0f || place.y < 0.0f || place.x >= 1.0f || place.y >= 1.0f)
+            return;
+
+        const gpu::Extent2D extent = m_renderGraph.getExtent(m_target);
+        const math::Vec2 pixel = place * math::Vec2(extent.width, extent.height);
+
+        onPicked(static_cast<uint32_t>(pixel.x), static_cast<uint32_t>(pixel.y), m_doubleClicked);
+    }
+} //namespace vlx::editor

@@ -1,0 +1,106 @@
+#include "vellumix/project/project.hpp"
+
+#include "vellumix/core/log.hpp"
+#include "vellumix/core/path.hpp"
+#include "nlohmann/json.hpp"
+
+#include <exception>
+#include <fstream>
+#include <string>
+#include <system_error>
+#include <utility>
+
+namespace
+{
+    constexpr int k_formatVersion = 1;
+} //namespace
+
+namespace vlx::project
+{
+    bool loadProject(const std::filesystem::path& path, Project& out)
+    {
+        if(path.extension() != k_projectExtension)
+        {
+            VLX_ERROR("Not a {} file: {}", k_projectExtension, path.string());
+            return false;
+        }
+
+        std::ifstream stream(path);
+
+        if(!stream)
+        {
+            VLX_ERROR("Failed to open project: {}", path.string());
+            return false;
+        }
+
+        try
+        {
+            const nlohmann::json json = nlohmann::json::parse(stream);
+            const int formatVersion = json.at("formatVersion").get<int>();
+
+            if(formatVersion != k_formatVersion)
+            {
+                VLX_ERROR("Project format {} is not supported: {}", formatVersion, path.string());
+                return false;
+            }
+
+            Project project;
+            project.name = json.at("name").get<std::string>();
+            project.engineVersion = json.at("engineVersion").get<std::string>();
+            project.defaultScene = json.value("defaultScene", std::string());
+            project.file = std::filesystem::absolute(path);
+
+            out = std::move(project);
+            return true;
+        }
+        catch(const std::exception& error)
+        {
+            VLX_ERROR("Failed to read project {}: {}", path.string(), error.what());
+            return false;
+        }
+
+    }
+
+    bool saveProject(const Project& project)
+    {
+        std::filesystem::path temporary = project.file;
+        temporary += ".tmp";
+
+        try
+        {
+            nlohmann::ordered_json json = nlohmann::ordered_json::object();
+
+            if(std::ifstream stream(project.file); stream)
+                json = nlohmann::ordered_json::parse(stream);
+
+            json["formatVersion"] = k_formatVersion;
+            json["name"] = project.name;
+            json["engineVersion"] = project.engineVersion;
+
+            if(project.defaultScene.empty())
+                json.erase("defaultScene");
+            else
+                json["defaultScene"] = project.defaultScene;
+
+            const std::string text = json.dump(4);
+
+            std::ofstream stream(temporary);
+            stream << text << '\n';
+            stream.close();
+
+            if(!stream)
+                throw std::filesystem::filesystem_error("write failed", temporary, std::make_error_code(std::errc::io_error));
+
+            std::filesystem::rename(temporary, project.file);
+            return true;
+        }
+        catch(const std::exception& error)
+        {
+            std::error_code removeError;
+            std::filesystem::remove(temporary, removeError);
+
+            VLX_ERROR("Failed to save project {}: {}", core::toUtf8(project.file), error.what());
+            return false;
+        }
+    }
+} //namespace vlx::project

@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <format>
 #include <utility>
 
 namespace vlx::bridge
@@ -21,20 +22,23 @@ namespace vlx::bridge
 
     }
 
-    bool EditorLink::connect()
+    void EditorLink::setPort(uint16_t port)
     {
-        if(isConnected())
-            return true;
+        disconnect();
+        m_port = port;
+        m_nextAttempt = Clock::now();
+    }
 
+    void EditorLink::connect()
+    {
         auto socket = net::TcpSocket::connect(net::IpAddress::localhost(), m_port, k_connectTimeout);
         m_nextAttempt = Clock::now() + k_retryInterval;
 
         if(!socket)
-            return false;
+            return;
 
         VLX_INFO("Connected to the editor on port {}", m_port);
         m_socket.emplace(std::move(socket), k_maxReplySize);
-        return true;
     }
 
     void EditorLink::disconnect()
@@ -81,7 +85,7 @@ namespace vlx::bridge
     {
         if(!isConnected())
         {
-            onReply({}, "The editor is not running. Start it with editor_launch");
+            onReply({}, std::format("No editor answers on port {}. Start one with editor_launch, or see editor_connection", m_port));
             return;
         }
 

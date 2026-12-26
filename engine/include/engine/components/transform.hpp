@@ -13,6 +13,7 @@ namespace vlx::engine::components
 
         // translate * rotate * scale
         math::Mat4 matrix() const;
+        static Transform fromMatrix(const math::Mat4& matrix);
 
         bool operator==(const Transform&) const = default;
     };

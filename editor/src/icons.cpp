@@ -1,0 +1,227 @@
+#include "icons.hpp"
+
+#include "engine/components/light.hpp"
+#include "engine/components/light_probes.hpp"
+#include "engine/components/sky.hpp"
+#include "engine/components/static_mesh.hpp"
+
+#include "vellumix/ui/canvas.hpp"
+
+#include <cmath>
+#include <initializer_list>
+
+namespace vlx::editor::icons
+{
+    namespace
+    {
+        void drawArc(ui::Canvas& canvas, math::Vec2 center, float radius, float fromDegrees, float toDegrees, ui::Color color)
+        {
+            constexpr int k_lines = 10;
+
+            const auto at = [&](int line)
+            {
+                const float angle = math::radians(fromDegrees + (toDegrees - fromDegrees) * static_cast<float>(line) / k_lines);
+                return center + math::Vec2(std::cos(angle), std::sin(angle)) * radius;
+            };
+
+            for(int line = 0; line < k_lines; ++line)
+                canvas.drawLine(at(line), at(line + 1), color);
+        }
+
+        void drawArrow(ui::Canvas& canvas, math::Vec2 center, math::Vec2 direction, float size, ui::Color color)
+        {
+            constexpr float k_thickness = 1.5f;
+
+            const math::Vec2 tip = center + direction * size * 0.4f;
+            const math::Vec2 back = direction * size * 0.3f;
+            const math::Vec2 side(-back.y, back.x);
+
+            canvas.drawLine(center - direction * size * 0.4f, tip, color, k_thickness);
+            canvas.drawLine(tip - back + side, tip, color, k_thickness);
+            canvas.drawLine(tip - back - side, tip, color, k_thickness);
+        }
+
+        ui::Color fade(ui::Color color, float amount)
+        {
+            color.a = static_cast<uint8_t>(static_cast<float>(color.a) * amount);
+            return color;
+        }
+
+        ui::Color darken(ui::Color color, float amount)
+        {
+            const auto scale = [amount](uint8_t channel) { return static_cast<uint8_t>(static_cast<float>(channel) * amount); };
+            return {scale(color.r), scale(color.g), scale(color.b), color.a};
+        }
+    } //namespace
+
+    void drawEntity(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        canvas.drawBorder(center - size * 0.3f, math::Vec2(size * 0.6f), color, 1.0f, size * 0.3f);
+    }
+
+    void drawGroup(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const math::Vec2 half(size * 0.45f, size * 0.33f);
+        const math::Vec2 tab(-size * 0.1f, -half.y);
+        const math::Vec2 fold(size * 0.02f, -size * 0.19f);
+
+        canvas.drawLine(center + math::Vec2(-half.x, half.y), center - half, color);
+        canvas.drawLine(center - half, center + tab, color);
+        canvas.drawLine(center + tab, center + fold, color);
+        canvas.drawLine(center + fold, center + math::Vec2(half.x, fold.y), color);
+        canvas.drawLine(center + math::Vec2(half.x, fold.y), center + half, color);
+        canvas.drawLine(center + half, center + math::Vec2(-half.x, half.y), color);
+    }
+
+    void drawMesh(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const float half = size * 0.45f;
+        const math::Vec2 down(0.0f, half);
+        const math::Vec2 right(half * 0.87f, half * 0.5f);
+        const math::Vec2 left(-right.x, right.y);
+
+        canvas.drawLine(center - down, center - left, color);
+        canvas.drawLine(center - left, center + right, color);
+        canvas.drawLine(center + right, center + down, color);
+        canvas.drawLine(center + down, center + left, color);
+        canvas.drawLine(center + left, center - right, color);
+        canvas.drawLine(center - right, center - down, color);
+        canvas.drawLine(center, center + down, color);
+        canvas.drawLine(center, center - left, color);
+        canvas.drawLine(center, center - right, color);
+    }
+
+    void drawLight(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        constexpr int k_rays = 8;
+
+        canvas.drawBorder(center - size * 0.2f, math::Vec2(size * 0.4f), color, 1.0f, size * 0.2f);
+
+        for(int ray = 0; ray < k_rays; ++ray)
+        {
+            const float angle = static_cast<float>(ray) * math::k_pi * 2.0f / k_rays;
+            const math::Vec2 direction(std::cos(angle), std::sin(angle));
+            canvas.drawLine(center + direction * size * 0.34f, center + direction * size * 0.47f, color);
+        }
+    }
+
+    void drawSky(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const auto at = [&](float x, float y) { return center + math::Vec2(x, y) * size; };
+
+        drawArc(canvas, at(-0.23f, 0.10f), size * 0.18f, 90.0f, 250.0f, color);
+        drawArc(canvas, at(0.0f, -0.06f), size * 0.24f, 190.0f, 335.0f, color);
+        drawArc(canvas, at(0.25f, 0.08f), size * 0.20f, 270.0f, 450.0f, color);
+        canvas.drawLine(at(-0.23f, 0.28f), at(0.25f, 0.28f), color);
+    }
+
+    void drawLightProbes(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const float radius = size * 0.09f;
+
+        for(const float y : {-0.32f, 0.0f, 0.32f})
+            for(const float x : {-0.32f, 0.0f, 0.32f})
+                canvas.drawRect(center + math::Vec2(x, y) * size - radius, math::Vec2(radius * 2.0f), color, radius);
+    }
+
+    void drawFolder(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const math::Vec2 corner = center - size * math::Vec2(0.5f, 0.42f);
+        const float radius = size * 0.06f;
+
+        canvas.drawRect(corner, {size * 0.46f, size * 0.3f}, fade(color, 0.65f), radius);
+        canvas.drawRect(corner + math::Vec2(0.0f, size * 0.12f), {size, size * 0.72f}, color, radius);
+    }
+
+    void drawModel(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const float half = size * 0.55f;
+        const math::Vec2 down(0.0f, half);
+        const math::Vec2 right(half * 0.87f, half * 0.5f);
+        const math::Vec2 left(-right.x, right.y);
+
+        const auto drawFace = [&](math::Vec2 a, math::Vec2 b, math::Vec2 c, math::Vec2 d, ui::Color faceColor)
+        {
+            const math::Vec2 seam = (c - a) * 0.1f;
+
+            canvas.drawTriangle(a, b, c, faceColor);
+            canvas.drawTriangle(a, c, d, faceColor);
+            canvas.drawLine(a + seam, c - seam, faceColor, 1.5f);
+        };
+
+        drawFace(center - right, center - down, center - left, center, color);
+        drawFace(center - right, center, center + down, center + left, darken(color, 0.72f));
+        drawFace(center - left, center + right, center + down, center, darken(color, 0.52f));
+    }
+
+    void drawScene(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const math::Vec2 half(size * 0.6f, size * 0.46f);
+        const float ground = half.y - size * 0.08f;
+
+        canvas.drawTriangle(center + math::Vec2(-size * 0.5f, ground), center + math::Vec2(-size * 0.16f, -size * 0.12f), center + math::Vec2(size * 0.18f, ground), fade(color, 0.8f));
+        canvas.drawTriangle(center + math::Vec2(size * 0.0f, ground), center + math::Vec2(size * 0.25f, size * 0.04f), center + math::Vec2(size * 0.5f, ground), fade(color, 0.5f));
+        canvas.drawRect(center + math::Vec2(size * 0.2f, -size * 0.32f), math::Vec2(size * 0.2f), color, size * 0.1f);
+        canvas.drawBorder(center - half, half * 2.0f, fade(color, 0.7f), size * 0.03f, size * 0.06f);
+    }
+
+    void drawPlus(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const float half = size * 0.36f;
+
+        canvas.drawLine(center - math::Vec2(half, 0.0f), center + math::Vec2(half, 0.0f), color, 1.5f);
+        canvas.drawLine(center - math::Vec2(0.0f, half), center + math::Vec2(0.0f, half), color, 1.5f);
+    }
+
+    void drawCross(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const float half = size * 0.25f;
+
+        canvas.drawLine(center - half, center + half, color, 1.5f);
+        canvas.drawLine(center + math::Vec2(half, -half), center + math::Vec2(-half, half), color, 1.5f);
+    }
+
+    void drawReset(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const float radius = size * 0.32f;
+        const math::Vec2 tip = center - math::Vec2(0.0f, radius);
+
+        drawArc(canvas, center, radius, -90.0f, 180.0f, color);
+        canvas.drawLine(tip, tip + math::Vec2(size * 0.2f, -size * 0.18f), color);
+        canvas.drawLine(tip, tip + math::Vec2(size * 0.2f, size * 0.18f), color);
+    }
+
+    void drawArrowLeft(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        drawArrow(canvas, center, {-1.0f, 0.0f}, size, color);
+    }
+
+    void drawArrowRight(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        drawArrow(canvas, center, {1.0f, 0.0f}, size, color);
+    }
+
+    void drawArrowUp(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        drawArrow(canvas, center, {0.0f, -1.0f}, size, color);
+    }
+
+    ui::IconFunction find(engine::Entity entity)
+    {
+        namespace components = engine::components;
+
+        if(entity.get<components::StaticMesh>())
+            return drawMesh;
+
+        if(entity.get<components::DirectionalLight>() || entity.get<components::PointLight>() || entity.get<components::SpotLight>())
+            return drawLight;
+
+        if(entity.get<components::Sky>())
+            return drawSky;
+
+        if(entity.get<components::LightProbes>())
+            return drawLightProbes;
+
+        return entity.getChildCount() > 0 ? drawGroup : drawEntity;
+    }
+} //namespace vlx::editor::icons

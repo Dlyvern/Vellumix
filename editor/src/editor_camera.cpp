@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace vlx::editor
 {
@@ -13,6 +14,19 @@ namespace vlx::editor
         constexpr float k_focusMargin = 1.1f;
         constexpr float k_minFocusRadius = 0.05f;
         constexpr float k_emptyEntityRadius = 0.5f;
+
+        void addBounds(engine::Entity entity, const engine::AssetStore& assets, std::optional<math::AABB>& bounds)
+        {
+            const engine::components::StaticMesh* staticMesh = entity.get<engine::components::StaticMesh>();
+
+            if(const engine::Mesh* mesh = staticMesh ? assets.get(staticMesh->mesh) : nullptr)
+            {
+                const math::AABB world = math::transform(mesh->bounds, entity.getWorldMatrix());
+                bounds = bounds ? math::merge(*bounds, world) : world;
+            }
+
+            entity.eachChild([&](engine::Entity child) { addBounds(child, assets, bounds); });
+        }
     } //namespace
 
     void EditorCamera::animate(float dt)
@@ -47,19 +61,13 @@ namespace vlx::editor
         if(!entity.isValid())
             return;
 
-        const math::Mat4 model = entity.transform().matrix();
-        const engine::components::StaticMesh* staticMesh = entity.get<engine::components::StaticMesh>();
-        const engine::Mesh* mesh = staticMesh ? assets.get(staticMesh->mesh) : nullptr;
+        std::optional<math::AABB> bounds;
+        addBounds(entity, assets, bounds);
 
-        if(!mesh)
-        {
-            focus(math::Vec3(model[3]), k_emptyEntityRadius);
-            return;
-        }
-
-        const math::AABB world = math::transform(mesh->bounds, model);
-
-        focus(math::center(world), math::length(math::extents(world)));
+        if(bounds)
+            focus(math::center(*bounds), math::length(math::extents(*bounds)));
+        else
+            focus(entity.getWorldPosition(), k_emptyEntityRadius);
     }
 
     void EditorCamera::cancelFocus()

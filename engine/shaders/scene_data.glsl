@@ -1,6 +1,9 @@
 #ifndef VLX_SCENE_DATA_GLSL
 #define VLX_SCENE_DATA_GLSL
 
+#include "probe_data.glsl"
+#include "shadow_data.glsl"
+
 struct Light
 {
     vec3 position;
@@ -9,6 +12,8 @@ struct Light
     float coneScale;
     vec3 direction;
     float coneOffset;
+    uint shadowTile;
+    uint shadowTileCount;
 };
 
 struct LightCluster
@@ -39,27 +44,25 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Sc
     vec3 sunIlluminance;
     uint debugView;
     vec3 ambientIlluminance;
-    uint shadowTexture;
-    vec3 cameraPosition;
-    float normalBias;
-    vec3 cameraForward;
-    float filterRadius;
-    vec4 cascadeSplits;
-    vec4 cascadeTexelSizes;
-    mat4 shadowMatrices[4];
-    float shadowTexelSize;
     uint lightCount;
+    vec3 cameraPosition;
     float clusterSliceScale;
+    vec3 cameraForward;
     float clusterSliceBias;
     vec2 clusterTileScale;
+    ShadowData shadows;
     Lights lights;
     LightClusters lightClusters;
     LightIndices lightIndices;
+    vec2 cloudShadowOrigin;
     vec3 skyScale;
     uint iblTexture;
-    vec2 cloudShadowOrigin;
     float cloudShadowScale;
     uint cloudShadowTexture;
+    ProbeData probes;
+    LightIndices probeLights;
+    uint probeLightCount;
+    uint occlusionTexture;
 };
 
 #endif

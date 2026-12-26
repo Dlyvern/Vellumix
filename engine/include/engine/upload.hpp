@@ -4,6 +4,7 @@
 #include "engine/asset_store.hpp"
 #include "engine/assets/model_data.hpp"
 #include "engine/assets/texture_data.hpp"
+#include "engine/geometry_buffer.hpp"
 
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/texture.hpp"
@@ -15,7 +16,7 @@ namespace vlx::engine
 {
     std::unique_ptr<gpu::Texture> uploadTexture(gpu::Device& device, const assets::TextureData& data, bool srgb);
 
-    bool uploadMesh(gpu::Device& device, const assets::MeshData& data, std::span<const MaterialId> materials, Mesh& out);
+    bool uploadMesh(const std::shared_ptr<GeometryBuffer>& geometry, const assets::MeshData& data, std::span<const MaterialId> materials, Mesh& out);
 } //namespace vlx::engine
 
 #endif //VLX_ENGINE_UPLOAD_HPP

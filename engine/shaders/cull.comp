@@ -1,0 +1,66 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#include "cull_data.glsl"
+
+layout(local_size_x = 64) in;
+
+shared uint s_mask[2];
+shared uint s_objects;
+
+bool isVisible(uint view, Bounds bounds)
+{
+    vec3 minimum = vec3(bounds.minimum[0], bounds.minimum[1], bounds.minimum[2]);
+    vec3 maximum = vec3(bounds.maximum[0], bounds.maximum[1], bounds.maximum[2]);
+
+    for(uint i = 0u; i < pc.cull.views.values[view].planeCount; ++i)
+    {
+        vec4 plane = pc.cull.views.values[view].planes[i];
+        vec3 farthest = mix(minimum, maximum, greaterThanEqual(plane.xyz, vec3(0.0)));
+
+        if(dot(plane.xyz, farthest) + plane.w < 0.0)
+            return false;
+    }
+
+    return true;
+}
+
+void main()
+{
+    uint group = gl_WorkGroupID.x;
+    uint view = gl_WorkGroupID.y;
+    uint slot = gl_LocalInvocationIndex;
+    uint index = group * k_itemsPerGroup + slot;
+
+    if(slot == 0u)
+    {
+        s_mask[0] = 0u;
+        s_mask[1] = 0u;
+        s_objects = 0u;
+    }
+
+    barrier();
+
+    Item item = pc.cull.items.values[index];
+
+    if(item.levelCount > 0u && isVisible(view, pc.cull.bounds.values[pc.cull.instances.values[index].objectIndex]))
+    {
+        bool skipped = pc.cull.views.values[view].lightBlockersOnly == 1u && (item.flags & k_transparent) != 0u;
+
+        if((item.flags & k_startsObject) != 0u)
+            atomicAdd(s_objects, 1u);
+
+        if(!skipped)
+            atomicOr(s_mask[slot / 32u], 1u << (slot % 32u));
+    }
+
+    barrier();
+
+    if(slot != 0u)
+        return;
+
+    pc.cull.masks.values[view * pc.cull.groupCount + group] = uvec2(s_mask[0], s_mask[1]);
+
+    if(s_objects > 0u)
+        atomicAdd(pc.cull.views.values[view].counter.objects, s_objects);
+}

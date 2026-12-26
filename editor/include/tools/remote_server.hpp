@@ -6,12 +6,13 @@
 
 namespace vlx::editor::tools
 {
+    class TestMode;
     class ToolRegistry;
 
     class RemoteServer
     {
     public:
-        static std::unique_ptr<RemoteServer> create(const ToolRegistry& tools, uint16_t port);
+        static std::unique_ptr<RemoteServer> create(const ToolRegistry& tools, const TestMode& testMode, uint16_t port);
         ~RemoteServer();
         RemoteServer(const RemoteServer&) = delete;
         RemoteServer& operator=(const RemoteServer&) = delete;

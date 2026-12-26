@@ -2,6 +2,8 @@
 
 #include "engine/assets/model_data.hpp"
 #include "vellumix/core/log.hpp"
+#include "vellumix/core/path.hpp"
+#include "vellumix/core/text.hpp"
 
 #include "ufbx.h"
 #include "vellumix/math/math.hpp"
@@ -60,19 +62,14 @@ namespace
         return vlx::math::Quat(static_cast<float>(q.w), static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z));
     }
 
-    std::filesystem::path pathFromUtf8(std::string_view s) 
-    { 
-        return std::filesystem::path(std::u8string(s.begin(), s.end())); 
-    }
-
     std::filesystem::path resolveTexturePath(const ufbx_texture_file& file, const std::filesystem::path& parentPath)
     {
         const std::string original = toString(file.filename.length ? file.filename : file.absolute_filename);
         const std::string absolute = toString(file.absolute_filename);
         const std::size_t slash = original.find_last_of("/\\"); // may be a Windows path on Linux
-        const std::filesystem::path name = pathFromUtf8(slash == std::string::npos ? original : original.substr(slash + 1));
-        
-        const std::array candidates{pathFromUtf8(original), pathFromUtf8(absolute), parentPath / name, 
+        const std::filesystem::path name = vlx::core::fromUtf8(slash == std::string::npos ? original : original.substr(slash + 1));
+
+        const std::array candidates{vlx::core::fromUtf8(original), vlx::core::fromUtf8(absolute), parentPath / name,
                                     parentPath / "textures" / name, parentPath / "Textures" / name};
 
         for (const std::filesystem::path& candidate : candidates) 
@@ -98,7 +95,27 @@ namespace
 
         return kInvalidIndex;
     }
- 
+
+    bool isTransparent(const ufbx_material& material)
+    {
+        constexpr float k_minimum = 0.5f;
+
+        if(textureIndex(material.pbr.emission_color) != kInvalidIndex)
+            return false;
+
+        const std::string name = vlx::core::toLower(toString(material.name));
+
+        if(name.find("glass") != std::string::npos)
+            return true;
+
+        if(material.shader_type == UFBX_SHADER_FBX_LAMBERT || material.shader_type == UFBX_SHADER_FBX_PHONG)
+        {
+            const vlx::math::Vec3 color = toVec3(material.fbx.transparency_color.value_vec3);
+            return (color.x + color.y + color.z) / 3.0f * toFloat(material.fbx.transparency_factor.value_real) >= k_minimum;
+        }
+
+        return toFloat(material.pbr.transmission_factor.value_real) >= k_minimum;
+    }
 }
 
 namespace vlx::engine::assets
@@ -119,8 +136,7 @@ namespace vlx::engine::assets
         opts.load_external_files = true; // .mtl files for OBJ
         opts.ignore_missing_external_files = true;
 
-        const std::u8string s = path.u8string();
-        const std::string utf8Path{s.begin(), s.end()};
+        const std::string utf8Path = core::toUtf8(path);
 
         ufbx_error error{};
 
@@ -153,7 +169,7 @@ namespace vlx::engine::assets
 
             if (texture.path.empty()) 
             {
-                texture.path = pathFromUtf8(toString(file.filename));
+                texture.path = core::fromUtf8(toString(file.filename));
 
                 if (texture.embedded.empty())
                 {
@@ -174,6 +190,7 @@ namespace vlx::engine::assets
             auto& materialData = out.materialsData.emplace_back();
             materialData.name = std::string(src->name.data, src->name.length);
             materialData.doubleSided = src->features.double_sided.enabled;
+            materialData.transparent = isTransparent(*src);
 
             materialData.baseColorTexture = textureIndex(pbr.base_color);
             materialData.normalTexture = textureIndex(pbr.normal_map);

@@ -1,0 +1,446 @@
+#include "engine/scene_file.hpp"
+
+#include "engine/components/light.hpp"
+#include "engine/components/light_probes.hpp"
+#include "engine/components/missing_mesh.hpp"
+#include "engine/components/name.hpp"
+#include "engine/components/sky.hpp"
+#include "engine/components/static_mesh.hpp"
+
+#include "vellumix/core/log.hpp"
+#include "vellumix/core/path.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <array>
+#include <charconv>
+#include <exception>
+#include <fstream>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace vlx::engine
+{
+    namespace
+    {
+        constexpr int k_formatVersion = 1;
+
+        using LoadedModels = std::unordered_map<assets::AssetId, const Model*>;
+
+        constexpr std::array<std::pair<Primitive, std::string_view>, 2> k_primitiveNames{{
+            {Primitive::Cube, "cube"},
+            {Primitive::Sphere, "sphere"}
+        }};
+
+        std::string_view getPrimitiveName(Primitive primitive)
+        {
+            for(const auto& [value, name] : k_primitiveNames)
+            {
+                if(value == primitive)
+                    return name;
+            }
+
+            return {};
+        }
+
+        Primitive findPrimitive(std::string_view text)
+        {
+            for(const auto& [value, name] : k_primitiveNames)
+            {
+                if(name == text)
+                    return value;
+            }
+
+            throw std::invalid_argument("unknown primitive " + std::string(text));
+        }
+
+        double toNumber(float value)
+        {
+            std::array<char, 64> text;
+            const auto [end, error] = std::to_chars(text.data(), text.data() + text.size(), value);
+
+            double number = value;
+            std::from_chars(text.data(), end, number);
+            return number;
+        }
+
+        nlohmann::json toJson(const math::Vec3& value)
+        {
+            return nlohmann::json::array({toNumber(value.x), toNumber(value.y), toNumber(value.z)});
+        }
+
+        nlohmann::json toJson(const math::Quat& value)
+        {
+            return nlohmann::json::array({toNumber(value.x), toNumber(value.y), toNumber(value.z), toNumber(value.w)});
+        }
+
+        template<typename T>
+        void read(const nlohmann::json& json, const char* key, T& value)
+        {
+            if(const auto found = json.find(key); found != json.end())
+                found->get_to(value);
+        }
+
+        void read(const nlohmann::json& json, const char* key, math::Vec3& value)
+        {
+            if(const auto found = json.find(key); found != json.end())
+            {
+                const auto numbers = found->get<std::array<float, 3>>();
+                value = {numbers[0], numbers[1], numbers[2]};
+            }
+        }
+
+        void read(const nlohmann::json& json, const char* key, math::Quat& value)
+        {
+            if(const auto found = json.find(key); found != json.end())
+            {
+                const auto numbers = found->get<std::array<float, 4>>();
+                value = math::Quat(numbers[3], numbers[0], numbers[1], numbers[2]);
+            }
+        }
+
+        nlohmann::json toJson(const components::Transform& transform)
+        {
+            return {{"position", toJson(transform.position)}, {"rotation", toJson(transform.rotation)}, {"scale", toJson(transform.scale)}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::Transform& transform)
+        {
+            read(json, "position", transform.position);
+            read(json, "rotation", transform.rotation);
+            read(json, "scale", transform.scale);
+        }
+
+        nlohmann::json toJson(const components::DirectionalLight& light)
+        {
+            return {{"color", toJson(light.color)}, {"illuminance", toNumber(light.illuminance)}, {"castShadow", light.castShadow}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::DirectionalLight& light)
+        {
+            read(json, "color", light.color);
+            read(json, "illuminance", light.illuminance);
+            read(json, "castShadow", light.castShadow);
+        }
+
+        nlohmann::json toJson(const components::PointLight& light)
+        {
+            return {{"color", toJson(light.color)}, {"intensity", toNumber(light.intensity)}, {"range", toNumber(light.range)}, {"castShadow", light.castShadow}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::PointLight& light)
+        {
+            read(json, "color", light.color);
+            read(json, "intensity", light.intensity);
+            read(json, "range", light.range);
+            read(json, "castShadow", light.castShadow);
+        }
+
+        nlohmann::json toJson(const components::SpotLight& light)
+        {
+            return {{"color", toJson(light.color)}, {"intensity", toNumber(light.intensity)}, {"range", toNumber(light.range)},
+                {"innerConeAngle", toNumber(light.innerConeAngle)}, {"outerConeAngle", toNumber(light.outerConeAngle)}, {"castShadow", light.castShadow}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::SpotLight& light)
+        {
+            read(json, "color", light.color);
+            read(json, "intensity", light.intensity);
+            read(json, "range", light.range);
+            read(json, "innerConeAngle", light.innerConeAngle);
+            read(json, "outerConeAngle", light.outerConeAngle);
+            read(json, "castShadow", light.castShadow);
+        }
+
+        nlohmann::json toJson(const components::Sky& sky)
+        {
+            return {{"haze", toNumber(sky.haze)}, {"groundColor", toJson(sky.groundColor)}, {"sunDiskSize", toNumber(sky.sunDiskSize)},
+                {"cloudCoverage", toNumber(sky.cloudCoverage)}, {"cloudDensity", toNumber(sky.cloudDensity)}, {"cloudAltitude", toNumber(sky.cloudAltitude)},
+                {"highClouds", toNumber(sky.highClouds)}, {"windDirection", toNumber(sky.windDirection)}, {"windSpeed", toNumber(sky.windSpeed)}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::Sky& sky)
+        {
+            read(json, "haze", sky.haze);
+            read(json, "groundColor", sky.groundColor);
+            read(json, "sunDiskSize", sky.sunDiskSize);
+            read(json, "cloudCoverage", sky.cloudCoverage);
+            read(json, "cloudDensity", sky.cloudDensity);
+            read(json, "cloudAltitude", sky.cloudAltitude);
+            read(json, "highClouds", sky.highClouds);
+            read(json, "windDirection", sky.windDirection);
+            read(json, "windSpeed", sky.windSpeed);
+        }
+
+        nlohmann::json toJson(const components::LightProbes& probes)
+        {
+            return {{"spacing", toNumber(probes.spacing)}, {"detail", probes.detail}, {"bounceStrength", toNumber(probes.bounceStrength)},
+                {"glowStrength", toNumber(probes.glowStrength)}, {"leakProtection", toNumber(probes.leakProtection)}, {"reactionSpeed", toNumber(probes.reactionSpeed)}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::LightProbes& probes)
+        {
+            read(json, "spacing", probes.spacing);
+            read(json, "detail", probes.detail);
+            read(json, "bounceStrength", probes.bounceStrength);
+            read(json, "glowStrength", probes.glowStrength);
+            read(json, "leakProtection", probes.leakProtection);
+            read(json, "reactionSpeed", probes.reactionSpeed);
+        }
+
+        nlohmann::json toJson(const components::MissingMesh& missing)
+        {
+            return {{"asset", missing.asset.toString()}, {"mesh", missing.mesh}, {"lastPath", missing.lastPath}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::MissingMesh& missing)
+        {
+            const std::optional<assets::AssetId> id = assets::AssetId::fromString(json.at("asset").get<std::string>());
+
+            if(!id)
+                throw std::invalid_argument("invalid asset id");
+
+            missing.asset = *id;
+            json.at("mesh").get_to(missing.mesh);
+            read(json, "lastPath", missing.lastPath);
+        }
+
+        template<typename T>
+        void saveComponent(nlohmann::json& json, const char* key, Entity entity)
+        {
+            if(const T* component = entity.get<T>())
+                json[key] = toJson(*component);
+        }
+
+        template<typename T>
+        void loadComponent(const nlohmann::json& json, const char* key, Entity entity)
+        {
+            const auto found = json.find(key);
+
+            if(found == json.end())
+                return;
+
+            T component;
+            fromJson(*found, component);
+            entity.add<T>(std::move(component));
+        }
+
+        void loadStaticMesh(const nlohmann::json& json, Entity entity, ModelLoader& models, LoadedModels& loaded)
+        {
+            const auto found = json.find("staticMesh");
+
+            if(found == json.end())
+                return;
+
+            if(const auto primitive = found->find("primitive"); primitive != found->end())
+            {
+                const MeshId mesh = models.loadPrimitive(findPrimitive(primitive->get<std::string>()));
+                entity.add<components::StaticMesh>(components::StaticMesh{mesh});
+                return;
+            }
+
+            components::MissingMesh reference;
+            fromJson(*found, reference);
+
+            const auto [entry, isNew] = loaded.try_emplace(reference.asset, nullptr);
+
+            if(isNew)
+                entry->second = models.load(reference.asset);
+
+            const Model* model = entry->second;
+            const MeshId mesh = model ? models.findMesh(*model, reference.mesh) : MeshId{};
+
+            if(mesh.valid())
+                entity.add<components::StaticMesh>(components::StaticMesh{mesh});
+            else
+                entity.add<components::MissingMesh>(std::move(reference));
+        }
+
+        void loadEntities(const nlohmann::json& json, Scene& scene, ModelLoader& models, LoadedModels& loaded)
+        {
+            std::vector<Entity> entities;
+
+            for(const nlohmann::json& entityJson : json.at("entities"))
+            {
+                Entity entity = scene.createEntity();
+
+                if(const auto parent = entityJson.find("parent"); parent != entityJson.end())
+                    entity.setParent(entities.at(parent->get<size_t>()));
+
+                entities.push_back(entity);
+                fromJson(entityJson.at("transform"), entity.transform());
+
+                if(const auto name = entityJson.find("name"); name != entityJson.end())
+                    entity.add<components::Name>(components::Name{name->get<std::string>()});
+
+                loadStaticMesh(entityJson, entity, models, loaded);
+                loadComponent<components::DirectionalLight>(entityJson, "directionalLight", entity);
+                loadComponent<components::PointLight>(entityJson, "pointLight", entity);
+                loadComponent<components::SpotLight>(entityJson, "spotLight", entity);
+                loadComponent<components::Sky>(entityJson, "sky", entity);
+                loadComponent<components::LightProbes>(entityJson, "lightProbes", entity);
+            }
+        }
+
+        std::string toText(Scene& scene, const AssetStore& assets, const assets::AssetDatabase& database, uint32_t& skippedMeshes)
+        {
+            nlohmann::json entities = nlohmann::json::array();
+
+            const auto write = [&](const auto& writeChild, Entity entity, std::optional<size_t> parent) -> void
+            {
+                nlohmann::json json;
+
+                if(parent)
+                    json["parent"] = *parent;
+
+                json["transform"] = toJson(entity.transform());
+
+                if(const auto* name = entity.get<components::Name>())
+                    json["name"] = name->value;
+
+                saveComponent<components::MissingMesh>(json, "staticMesh", entity);
+
+                if(const auto* staticMesh = entity.get<components::StaticMesh>())
+                {
+                    const Mesh* mesh = assets.get(staticMesh->mesh);
+
+                    if(mesh && mesh->primitive != Primitive::None)
+                    {
+                        json["staticMesh"] = {{"primitive", getPrimitiveName(mesh->primitive)}};
+                    }
+                    else if(mesh && mesh->source.isValid())
+                    {
+                        components::MissingMesh reference{mesh->source, mesh->name, {}};
+
+                        if(const auto source = database.findPath(mesh->source))
+                            reference.lastPath = core::toUtf8(source->lexically_relative(database.getRoot()).generic_u8string());
+
+                        json["staticMesh"] = toJson(reference);
+                    }
+                    else
+                    {
+                        ++skippedMeshes;
+                    }
+                }
+
+                saveComponent<components::DirectionalLight>(json, "directionalLight", entity);
+                saveComponent<components::PointLight>(json, "pointLight", entity);
+                saveComponent<components::SpotLight>(json, "spotLight", entity);
+                saveComponent<components::Sky>(json, "sky", entity);
+                saveComponent<components::LightProbes>(json, "lightProbes", entity);
+
+                const size_t index = entities.size();
+                entities.push_back(std::move(json));
+
+                entity.eachChild([&](Entity child) { writeChild(writeChild, child, index); });
+            };
+
+            scene.eachRoot([&](Entity entity) { write(write, entity, std::nullopt); });
+
+            const nlohmann::json json = {{"formatVersion", k_formatVersion}, {"entities", std::move(entities)}};
+            return json.dump(4);
+        }
+    } //namespace
+
+    std::optional<std::string> writeScene(Scene& scene, const AssetStore& assets, const assets::AssetDatabase& database)
+    {
+        try
+        {
+            uint32_t skippedMeshes = 0;
+            return toText(scene, assets, database, skippedMeshes);
+        }
+        catch(const std::exception& error)
+        {
+            VLX_ERROR("Failed to write scene: {}", error.what());
+            return std::nullopt;
+        }
+    }
+
+    bool saveScene(const std::filesystem::path& path, Scene& scene, const AssetStore& assets, const assets::AssetDatabase& database)
+    {
+        std::filesystem::path temporary = path;
+        temporary += ".tmp";
+
+        try
+        {
+            uint32_t skippedMeshes = 0;
+            const std::string text = toText(scene, assets, database, skippedMeshes);
+
+            std::ofstream stream(temporary);
+            stream << text << '\n';
+            stream.close();
+
+            if(!stream)
+                throw std::filesystem::filesystem_error("write failed", temporary, std::make_error_code(std::errc::io_error));
+
+            std::filesystem::rename(temporary, path);
+
+            if(skippedMeshes > 0)
+                VLX_WARN("{} entities were saved without their mesh, it is neither a primitive nor a project asset", skippedMeshes);
+
+            VLX_INFO("Saved {} entities to {}", scene.getEntityCount(), core::toUtf8(path));
+            return true;
+        }
+        catch(const std::exception& error)
+        {
+            std::error_code removeError;
+            std::filesystem::remove(temporary, removeError);
+
+            VLX_ERROR("Failed to save scene {}: {}", core::toUtf8(path), error.what());
+            return false;
+        }
+    }
+
+    bool loadScene(const std::filesystem::path& path, Scene& scene, ModelLoader& models)
+    {
+        std::ifstream stream(path);
+
+        if(!stream)
+        {
+            VLX_ERROR("Failed to open scene: {}", core::toUtf8(path));
+            return false;
+        }
+
+        try
+        {
+            const nlohmann::json json = nlohmann::json::parse(stream);
+            const int formatVersion = json.at("formatVersion").get<int>();
+
+            if(formatVersion != k_formatVersion)
+            {
+                VLX_ERROR("Scene format {} is not supported: {}", formatVersion, core::toUtf8(path));
+                return false;
+            }
+
+            LoadedModels loaded;
+            Scene check("Check");
+            loadEntities(json, check, models, loaded);
+
+            scene.clear();
+            loadEntities(json, scene, models, loaded);
+
+            std::unordered_set<assets::AssetId> missingAssets;
+
+            scene.each<components::MissingMesh>([&missingAssets](Entity, components::MissingMesh& missing)
+            {
+                if(missingAssets.insert(missing.asset).second)
+                    VLX_WARN("Asset {} is missing or incomplete, last seen at {}", missing.asset.toString(), missing.lastPath);
+            });
+
+            VLX_INFO("Loaded {} entities from {}", scene.getEntityCount(), core::toUtf8(path));
+            return true;
+        }
+        catch(const std::exception& error)
+        {
+            VLX_ERROR("Failed to read scene {}: {}", core::toUtf8(path), error.what());
+            return false;
+        }
+    }
+} //namespace vlx::engine
