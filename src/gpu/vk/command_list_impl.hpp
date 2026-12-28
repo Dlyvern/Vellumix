@@ -2,6 +2,7 @@
 #define VLX_GPU_VK_COMMAND_LIST_IMPL_HPP
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/stats.hpp"
 #include "texture_pool.hpp"
 #include "pipeline_pool.hpp"
 #include "buffer_pool.hpp"
@@ -50,6 +51,7 @@ namespace vlx::gpu
             uint32_t depth{0};
             uint32_t beginQuery{0};
             uint32_t endQuery{0};
+            uint64_t work{0};
         };
 
         static constexpr uint32_t k_frameBeginQuery = 0;
@@ -65,6 +67,9 @@ namespace vlx::gpu
         std::vector<ZoneRecord> zones;
         uint32_t zoneCount{0};
         std::vector<uint32_t> zoneStack;
+        std::vector<GpuZoneStats> finishedZones;
+        float finishedFrameMs{0.0f};
+        std::string labelName;
 
         void addBarrier(VkBuffer buffer, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess);
     };

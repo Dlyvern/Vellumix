@@ -1,0 +1,60 @@
+#version 460
+
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "fog_cells.glsl"
+#include "bindless_images.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform PushConstants
+{
+    FogData fog;
+} pc;
+
+const float k_newShare = 0.08;
+const uint k_looks = 2u;
+const uint k_firstLooks = 8u;
+const float k_fadeStart = 0.85;
+
+float sunReaches(SceneData scene, vec3 position)
+{
+    ShadowData shadows = scene.shadows;
+    vec4 projected = shadows.fogSunMatrix * vec4(position, 1.0);
+    float lit = textureLod(sampler2DShadow(textures[shadows.fogSunTexture], compareSamplers[k_samplerDepthCompare]), vec3(projected.xy * 0.5 + 0.5, projected.z), 0.0);
+    float radius = shadows.fogSunRadius;
+
+    return mix(lit, 1.0, smoothstep(k_fadeStart * radius, radius, distance(position, scene.cameraPosition)));
+}
+
+void main()
+{
+    FogData fog = pc.fog;
+    SceneData scene = fog.scene;
+    FogCells cells = fog.sunCells;
+    ivec3 cell = ivec3(gl_GlobalInvocationID);
+
+    if(any(greaterThanEqual(cell, cells.count)))
+        return;
+
+    OldFogCell old = findOldCell(fog, cells, cell);
+    uint looks = old.known ? k_looks : k_firstLooks;
+    float lit = 0.0;
+    float total = 0.0;
+
+    for(uint i = 0u; i < looks; ++i)
+    {
+        FogLook look = chooseLook(fog, cells, cell, fog.frame * k_looks + i);
+        lit += sunReaches(scene, look.position) * look.weight;
+        total += look.weight;
+    }
+
+    lit /= total;
+
+    if(old.known)
+        lit = mix(readCells(cells, cells.oldPicture, old.uv, old.slice).r, lit, k_newShare * total / float(looks));
+
+    imageStore(imagesR16f[cells.picture], cellTexel(cells, cell), vec4(lit));
+}

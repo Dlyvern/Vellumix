@@ -4,14 +4,12 @@
 
 #include <cstddef>
 #include <cstring>
-#include <vector>
 
 namespace vlx::engine
 {
     std::unique_ptr<ObjectMotion> ObjectMotion::create(gpu::Format depthFormat)
     {
         constexpr float k_depthBias = -2.0f;
-        constexpr uint32_t k_normalLocation = 1;
 
         auto objectMotion = std::unique_ptr<ObjectMotion>(new ObjectMotion());
 
@@ -23,7 +21,6 @@ namespace vlx::engine
         opaque.depthFormat = depthFormat;
         opaque.depthWrite = false;
         opaque.depthBiasConstant = k_depthBias;
-        std::erase_if(opaque.vertexAttributes, [](const gpu::VertexAttribute& attribute) { return attribute.location == k_normalLocation; });
 
         if(opaque.vertexShader.empty() || opaque.fragmentShader.empty())
             return nullptr;
@@ -32,6 +29,7 @@ namespace vlx::engine
         masked = opaque;
         masked.constants = {{k_alphaMaskConstant, 1}};
 
+        objectMotion->m_pipelines.addSwaying();
         return objectMotion;
     }
 
@@ -43,14 +41,14 @@ namespace vlx::engine
 
     void ObjectMotion::draw(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList, uint32_t view, const math::Mat4& jitteredViewProjection) const
     {
-        static_assert(offsetof(MotionGpuData, previousObjects) == 128, "MotionGpuData must match the MotionData block in object_motion.vert");
+        static_assert(offsetof(MotionGpuData, previousObjects) == 128 && offsetof(MotionGpuData, trackedObjectCount) == 136, "MotionGpuData must match the MotionData block in object_motion.vert");
 
         const gpu::FrameMemory memory = commands.allocateFrameMemory(sizeof(MotionGpuData), 16);
 
         if(!memory.valid())
             return;
 
-        const MotionGpuData data{m_viewProjection, m_previousViewProjection, scene.getPreviousObjectsAddress()};
+        const MotionGpuData data{m_viewProjection, m_previousViewProjection, scene.getPreviousObjectsAddress(), scene.getTrackedObjectCount()};
         std::memcpy(memory.data, &data, sizeof(data));
 
         drawList.record(commands, scene, view, jitteredViewProjection, m_pipelines, memory.deviceAddress);

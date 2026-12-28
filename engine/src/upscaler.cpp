@@ -161,8 +161,8 @@ namespace vlx::engine
     {
         m_method = method;
 
-        if(method != UpscalingMethod::Dlss)
-            m_dlss.reset();
+        if(m_dlss && method != UpscalingMethod::Dlss)
+            m_dlss->release();
     }
 
     UpscalingMethod Upscaler::getMethod() const

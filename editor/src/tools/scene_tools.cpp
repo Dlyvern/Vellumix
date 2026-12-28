@@ -6,6 +6,7 @@
 #include "editor.hpp"
 
 #include "engine/components/camera.hpp"
+#include "engine/components/fog.hpp"
 #include "engine/components/light.hpp"
 #include "engine/components/light_probes.hpp"
 #include "engine/components/name.hpp"
@@ -13,6 +14,7 @@
 #include "engine/components/scripts.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
+#include "engine/components/wind.hpp"
 #include "engine/scene.hpp"
 
 #include "vellumix/core/path.hpp"
@@ -104,6 +106,12 @@ namespace vlx::editor::tools
             if(entity.get<engine::components::LightProbes>())
                 components.push_back("LightProbes");
 
+            if(entity.get<engine::components::Fog>())
+                components.push_back("Fog");
+
+            if(entity.get<engine::components::Wind>())
+                components.push_back("Wind");
+
             if(entity.get<engine::components::RigidBody>())
                 components.push_back("RigidBody");
 
@@ -153,7 +161,13 @@ namespace vlx::editor::tools
             if(!editor.importModel(path))
                 return ToolResult::error(std::format("Failed to import {}, see the editor log", text));
 
+            if(!arguments.value("wait", true))
+                return toResult({{"loading", true}});
+
             editor.finishLoading();
+
+            if(scene.getEntityCount() == before)
+                return ToolResult::error(std::format("Failed to import {}, see the editor log", text));
 
             const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
 
@@ -526,6 +540,132 @@ namespace vlx::editor::tools
 
             return toResult({{"removed", toText(entity.getId())}});
         }
+
+        nlohmann::json describeFog(engine::Entity entity)
+        {
+            const engine::components::Fog& fog = *entity.get<engine::components::Fog>();
+
+            return
+            {
+                {"id", toText(entity.getId())},
+                {"color", toJson(fog.color)},
+                {"density", toNumber(fog.density)},
+                {"height", toNumber(fog.height)},
+                {"fade", toNumber(fog.fade)},
+                {"sun_glow", toNumber(fog.sunGlow)}
+            };
+        }
+
+        ToolResult getFog(Editor& editor)
+        {
+            const engine::Entity entity = findFirst<engine::components::Fog>(requireScene(editor));
+
+            if(!entity.isValid())
+                return ToolResult::error("The scene has no fog, fog_set adds it");
+
+            return toResult(describeFog(entity));
+        }
+
+        ToolResult setFog(Editor& editor, const nlohmann::json& arguments)
+        {
+            engine::Scene& scene = requireScene(editor);
+            engine::Entity entity = findFirst<engine::components::Fog>(scene);
+
+            engine::components::Fog fog = entity.isValid() ? *entity.get<engine::components::Fog>() : engine::components::Fog{};
+
+            read(arguments, "color", fog.color);
+            readClamped(arguments, "density", 0.0f, 10.0f, fog.density);
+            readClamped(arguments, "height", -10000.0f, 10000.0f, fog.height);
+            readClamped(arguments, "fade", 0.01f, 10000.0f, fog.fade);
+            readClamped(arguments, "sun_glow", 0.0f, 0.95f, fog.sunGlow);
+
+            fog.color = math::min(math::max(fog.color, math::Vec3(0.0f)), math::Vec3(1.0f));
+
+            if(!entity.isValid())
+            {
+                entity = scene.createEntity();
+                entity.add<engine::components::Name>(engine::components::Name{"Fog"});
+                entity.add<engine::components::Fog>(fog);
+            }
+            else
+            {
+                *entity.get<engine::components::Fog>() = fog;
+            }
+
+            return toResult(describeFog(entity));
+        }
+
+        ToolResult removeFog(Editor& editor)
+        {
+            engine::Entity entity = findFirst<engine::components::Fog>(requireScene(editor));
+
+            if(!entity.isValid())
+                return ToolResult::error("The scene has no fog");
+
+            entity.remove<engine::components::Fog>();
+
+            return toResult({{"removed", toText(entity.getId())}});
+        }
+
+        nlohmann::json describeWind(engine::Entity entity)
+        {
+            const engine::components::Wind& wind = *entity.get<engine::components::Wind>();
+
+            return
+            {
+                {"id", toText(entity.getId())},
+                {"direction", toNumber(wind.direction)},
+                {"strength", toNumber(wind.strength)},
+                {"gusts", toNumber(wind.gusts)}
+            };
+        }
+
+        ToolResult getWind(Editor& editor)
+        {
+            const engine::Entity entity = findFirst<engine::components::Wind>(requireScene(editor));
+
+            if(!entity.isValid())
+                return ToolResult::error("The scene has no wind, wind_set adds it");
+
+            return toResult(describeWind(entity));
+        }
+
+        ToolResult setWind(Editor& editor, const nlohmann::json& arguments)
+        {
+            engine::Scene& scene = requireScene(editor);
+            engine::Entity entity = findFirst<engine::components::Wind>(scene);
+
+            engine::components::Wind wind = entity.isValid() ? *entity.get<engine::components::Wind>() : engine::components::Wind{};
+
+            readClamped(arguments, "direction", -360.0f, 360.0f, wind.direction);
+            readClamped(arguments, "strength", 0.0f, 60.0f, wind.strength);
+            readClamped(arguments, "gusts", 0.0f, 1.0f, wind.gusts);
+
+            if(!entity.isValid())
+            {
+                entity = scene.createEntity();
+                entity.add<engine::components::Name>(engine::components::Name{"Wind"});
+                entity.add<engine::components::Wind>(wind);
+            }
+            else
+            {
+                *entity.get<engine::components::Wind>() = wind;
+            }
+
+            return toResult(describeWind(entity));
+        }
+
+        ToolResult removeWind(Editor& editor)
+        {
+            engine::Entity entity = findFirst<engine::components::Wind>(requireScene(editor));
+
+            if(!entity.isValid())
+                return ToolResult::error("The scene has no wind");
+
+            entity.remove<engine::components::Wind>();
+
+            return toResult({{"removed", toText(entity.getId())}});
+        }
     } //namespace
 
     void addSceneTools(ToolRegistry& tools, Editor& editor, const platform::Window& window)
@@ -545,7 +685,10 @@ namespace vlx::editor::tools
             .description = "Import a model file (fbx) into the current scene, adding to what is already there. A model with several objects gets one parent entity named after the file. Blocks the editor while loading, large scenes take several seconds. Can not be undone.",
             .inputSchema = R"({
                 "type": "object",
-                "properties": {"path": {"type": "string", "description": "Absolute path of the model file"}},
+                "properties": {
+                    "path": {"type": "string", "description": "Absolute path of the model file"},
+                    "wait": {"type": "boolean", "description": "Default true. False loads like the user's import: the editor keeps drawing, the tool returns at once, and the next tool call waits until everything is loaded. The log then says how long loading took and how long the longest frame was"}
+                },
                 "required": ["path"]
             })",
             .run = [&](const nlohmann::json& arguments)
@@ -732,6 +875,82 @@ namespace vlx::editor::tools
             .run = [&](const nlohmann::json&)
             {
                 return removeLightProbes(editor);
+            }
+        });
+
+        tools.add({
+            .name = "fog_get",
+            .description = "The fog of the current scene. The haze of the air far away is part of the sky, see sky_get.",
+            .inputSchema = R"({"type":"object","properties":{}})",
+            .run = [&](const nlohmann::json&)
+            {
+                return getFog(editor);
+            }
+        });
+
+        tools.add({
+            .name = "fog_set",
+            .description = "Change the fog of the current scene: even fog, or mist that lies on the ground. Every argument is optional, numbers outside their range are clamped. Adds a Fog entity if the scene has none, that turns it on. Sun, sky, spot and point lights light the fog. Things that block the sun or a lamp with cast_shadow cut rays into the fog, up to 64 m from the camera, wait 60 frames after a jump of the camera or a change of a lamp until they are smooth. A lamp without cast_shadow also lights the fog behind walls. Closed rooms get dark fog only with light probes in the scene (light_probes_set), without them the sky lights the fog everywhere. Only the Lit view with a perspective camera shows it. Returns the fog. Can not be undone.",
+            .inputSchema = R"({
+                "type": "object",
+                "properties": {
+                    "density": {"type": "number", "minimum": 0, "maximum": 10, "description": "Thickness per metre, default 0.02: things disappear after about 200 m. Twice as much is half as far, 0 is no fog"},
+                    "height": {"type": "number", "minimum": -10000, "maximum": 10000, "description": "World height in metres, default 0. Full density below it, thinner above"},
+                    "fade": {"type": "number", "minimum": 0.01, "maximum": 10000, "description": "Metres above the height where a third of the density is left, default 10. About 1 is mist on the ground"},
+                    "sun_glow": {"type": "number", "minimum": 0, "maximum": 0.95, "description": "How strongly the fog glows around the sun and lamps, default 0.5. 0 is equally bright on all sides"},
+                    "color": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Linear RGB 0..1, default white"}
+                }
+            })",
+            .run = [&](const nlohmann::json& arguments)
+            {
+                return setFog(editor, arguments);
+            }
+        });
+
+        tools.add({
+            .name = "fog_remove",
+            .description = "Remove the Fog component from the current scene. Can not be undone.",
+            .inputSchema = R"({"type":"object","properties":{}})",
+            .run = [&](const nlohmann::json&)
+            {
+                return removeFog(editor);
+            }
+        });
+
+        tools.add({
+            .name = "wind_get",
+            .description = "The wind of the current scene that bends plants. The wind that moves the clouds is part of the sky, see sky_get.",
+            .inputSchema = R"({"type":"object","properties":{}})",
+            .run = [&](const nlohmann::json&)
+            {
+                return getWind(editor);
+            }
+        });
+
+        tools.add({
+            .name = "wind_set",
+            .description = "Change the wind of the current scene. Every argument is optional, numbers outside their range are clamped. Adds a Wind entity if the scene has none, that turns it on. Only meshes with a sway above 0 bend and only materials with a flutter above 0 tremble: both are settings in the model's .vlxmeta file (\"meshes\": {\"<mesh name>\": {\"sway\": 0..1}}, \"materials\": {\"<material name>\": {\"flutter\": 0..1}}), read when the model loads. Plants bend from the bottom of their bounding box. Shadows move along, wind_shadow_quality in the settings says how often those of lamps and of the sun in the fog are drawn again. Light probes see plants as standing still. Plants stand differently in every frame, also after a new editor start, so remove the wind before comparing the pictures of two builds. Returns the wind. Can not be undone.",
+            .inputSchema = R"({
+                "type": "object",
+                "properties": {
+                    "direction": {"type": "number", "minimum": -360, "maximum": 360, "description": "Degrees, where the wind blows to: 0 is +X, 90 is +Z. Default 30"},
+                    "strength": {"type": "number", "minimum": 0, "maximum": 60, "description": "Metres per second, default 4. About 2 is a light breeze, 8 fresh wind, 20 a storm, 0 is no wind"},
+                    "gusts": {"type": "number", "minimum": 0, "maximum": 1, "description": "Waves of strong and weak wind that travel through the scene, default 0.5. 0 is the same wind everywhere, 1 goes from nearly calm to nearly twice the strength"}
+                }
+            })",
+            .run = [&](const nlohmann::json& arguments)
+            {
+                return setWind(editor, arguments);
+            }
+        });
+
+        tools.add({
+            .name = "wind_remove",
+            .description = "Remove the Wind component from the current scene. All plants stand still again. Can not be undone.",
+            .inputSchema = R"({"type":"object","properties":{}})",
+            .run = [&](const nlohmann::json&)
+            {
+                return removeWind(editor);
             }
         });
     }

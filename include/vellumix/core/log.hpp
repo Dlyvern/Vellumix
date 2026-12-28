@@ -2,7 +2,6 @@
 #define VLX_CORE_LOG_HPP
 
 #include <format>
-#include <functional>
 #include <string_view>
 #include <utility>
 
@@ -16,9 +15,7 @@ namespace vlx::core
         Error
     };
 
-    using LogSink = std::function<void(LogLevel level, std::string_view message)>;
-
-    void setLogSink(LogSink sink);
+    void setLogToStderr(bool enabled);
 
     void logMessage(LogLevel level, std::string_view message);
 

@@ -8,7 +8,7 @@
 
 namespace vlx::engine::assets
 {
-    bool loadFbx(const std::filesystem::path& path, ModelData& out, const std::function<void(float)>& onProgress = {});
+    bool loadFbx(const std::filesystem::path& path, ModelData& out, const std::function<bool(float)>& onProgress = {});
 } //namespace vlx::engine::assets
 
 #endif //VLX_ENGINE_ASSETS_FBX_LOADER_HPP

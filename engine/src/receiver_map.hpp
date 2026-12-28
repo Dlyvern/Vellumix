@@ -13,7 +13,7 @@ namespace vlx::engine
         std::array<math::Vec4, 3> toTiles{};
         uint64_t tiles{0};
         uint32_t tilesPerSide{0};
-        uint32_t padding{0};
+        float spread{0.0f};
     };
 } //namespace vlx::engine
 

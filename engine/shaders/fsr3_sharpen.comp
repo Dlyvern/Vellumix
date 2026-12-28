@@ -7,9 +7,14 @@
 
 #include "fsr3_resources.glsl"
 
+const float k_keptHighlight = 0.5;
+
 void StoreUpscaledOutput(ivec2 pixel, vec3 color)
 {
-    imageStore(imagesRgba16f[pc.upscaler.outputTexture], pixel, vec4(color, 1.0));
+    vec3 unsharpened = LoadRCAS_Input(pixel).rgb;
+    vec3 darkest = mix(vec3(0.0), unsharpened * k_keptHighlight, greaterThan(unsharpened, vec3(1.0)));
+
+    imageStore(imagesRgba16f[pc.upscaler.outputTexture], pixel, vec4(max(color, darkest), 1.0));
 }
 
 #include "fsr3upscaler/ffx_fsr3upscaler_common.h"

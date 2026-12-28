@@ -1,0 +1,122 @@
+#version 460
+
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "fog_cells.glsl"
+#include "bindless_images.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform PushConstants
+{
+    FogData fog;
+} pc;
+
+const float k_newShare = 0.08;
+const uint k_looks = 2u;
+const uint k_firstLooks = 8u;
+const float k_maxLight = 65000.0;
+const float k_smallestArea = 1e-6;
+
+struct LampLook
+{
+    vec3 fromLamp;
+    float falloff;
+};
+
+LampLook chooseLampLook(FogLook look, vec3 fromLamp, vec3 direction, float closest)
+{
+    vec3 near = fromLamp + look.ray * look.near;
+    vec3 far = fromLamp + look.ray * look.far;
+    float begin = dot(near, direction);
+    float end = dot(far, direction);
+    vec3 side = near - direction * begin;
+    float gap = max(length(side), closest);
+    float along = gap * tan(mix(atan(begin / gap), atan(end / gap), look.share));
+    float area = max(gap * (end - begin), k_smallestArea);
+
+    return LampLook(side + direction * clamp(along, begin, end), atan(area, gap * gap + begin * end) / area);
+}
+
+float lampReaches(SceneData scene, Light light, vec3 position)
+{
+    if(light.shadowTileCount == 0u)
+        return 1.0;
+
+    ShadowTile tile = findLocalTile(scene, light, position);
+    vec4 projected = tile.matrix * vec4(position, 1.0);
+
+    if(projected.w <= 0.0)
+        return 1.0;
+
+    vec3 coordinate = projected.xyz / projected.w;
+    float margin = scene.shadows.localTexelSize;
+    vec2 uv = clamp(coordinate.xy * 0.5 + 0.5, vec2(margin), vec2(1.0 - margin));
+    vec2 atlasUv = tile.atlasOffset + uv * scene.shadows.localTileScale;
+
+    return textureLod(sampler2DShadow(textures[scene.shadows.localTexture], compareSamplers[k_samplerDepthCompare]), vec3(atlasUv, coordinate.z), 0.0);
+}
+
+vec3 lampLightAt(FogData fog, FogLook look, float cellWidth)
+{
+    SceneData scene = fog.scene;
+    LightCluster cluster = findCluster(scene, look.uv * vec2(k_clusterCounts.xy) / scene.clusterTileScale, look.position);
+    vec3 direction = normalize(look.ray);
+    float closest = max(cellWidth, k_minLightDistance);
+    vec3 result = vec3(0.0);
+
+    for(uint i = 0u; i < cluster.count; ++i)
+    {
+        Light light = scene.lights.items[scene.lightIndices.items[cluster.firstIndex + i]];
+        LampLook lampLook = chooseLampLook(look, scene.cameraPosition - light.position, direction, closest);
+        float distanceSquared = dot(lampLook.fromLamp, lampLook.fromLamp);
+        vec3 l = -lampLook.fromLamp / max(sqrt(distanceSquared), 1e-4);
+        float share = lightShare(light, distanceSquared, l);
+
+        if(share <= 0.0)
+            continue;
+
+        share *= lampLook.falloff * fogPhase(fog, dot(direction, l));
+        result += light.intensity * (share * lampReaches(scene, light, light.position + lampLook.fromLamp));
+    }
+
+    return result;
+}
+
+void main()
+{
+    FogData fog = pc.fog;
+    SceneData scene = fog.scene;
+    FogCells cells = fog.lampCells;
+    ivec3 cell = ivec3(gl_GlobalInvocationID);
+
+    if(any(greaterThanEqual(cell, cells.count)))
+        return;
+
+    OldFogCell old = findOldCell(fog, cells, cell);
+    uint looks = old.known ? k_looks : k_firstLooks;
+    vec3 light = vec3(0.0);
+    float total = 0.0;
+
+    if(scene.lightCount > 0u)
+    {
+        vec2 corner = vec2(cell.xy) / vec2(cells.count.xy);
+        float widthPerMetre = distance(viewRay(fog, corner), viewRay(fog, corner + vec2(1.0 / float(cells.count.x), 0.0)));
+
+        for(uint i = 0u; i < looks; ++i)
+        {
+            FogLook look = chooseLook(fog, cells, cell, fog.frame * k_looks + i);
+            light += lampLightAt(fog, look, widthPerMetre * look.far) * look.weight;
+            total += look.weight;
+        }
+
+        light /= total;
+    }
+
+    if(old.known)
+        light = mix(readCells(cells, cells.oldPicture, old.uv, old.slice).rgb, light, total > 0.0 ? k_newShare * total / float(looks) : k_newShare);
+
+    imageStore(imagesRgba16f[cells.picture], cellTexel(cells, cell), vec4(min(light, vec3(k_maxLight)), 1.0));
+}

@@ -37,6 +37,9 @@ namespace vlx::engine
         float occlusionStrength{1.0f};
         math::Vec3 emissiveColor{0.0f};
         float emissiveLuminance{500.0f};
+        float subsurface{0.0f};
+        math::Vec3 subsurfaceColor{1.0f};
+        float flutter{0.0f};
         assets::AlphaMode alphaMode{assets::AlphaMode::Opaque};
         float alphaCutoff{0.5f};
         bool doubleSided{false};
@@ -74,10 +77,13 @@ namespace vlx::engine
         Primitive primitive{Primitive::None};
         std::shared_ptr<const GeometryBuffer> geometry;
         GeometryRange range;
+        assets::VertexGrid grid;
+        gpu::IndexType indexType{gpu::IndexType::Uint32};
         uint32_t firstVertex{0};
         std::vector<MeshSection> sections;
         math::AABB bounds;
         DetailLevel detail{DetailLevel::Normal};
+        float sway{0.0f};
     };
 
     class AssetStore
@@ -89,19 +95,16 @@ namespace vlx::engine
 
         MeshId add(Mesh mesh)
         {
-            ++m_revision;
             return m_meshes.add(std::move(mesh));
         }
 
         MaterialId add(Material material)
         {
-            ++m_revision;
             return m_materials.add(std::move(material));
         }
 
         TextureId add(std::unique_ptr<gpu::Texture> texture)
         {
-            ++m_revision;
             return m_textures.add(std::move(texture));
         }
 
@@ -113,12 +116,15 @@ namespace vlx::engine
                 *existing = std::move(material);
         }
 
-        void setDetail(MeshId id, DetailLevel detail)
+        void setSettings(MeshId id, const assets::MeshSettings& settings)
         {
             ++m_revision;
 
             if(Mesh* mesh = m_meshes.get(id))
-                mesh->detail = detail;
+            {
+                mesh->detail = settings.detail;
+                mesh->sway = settings.sway;
+            }
         }
 
         const Mesh* get(MeshId id) const { return m_meshes.get(id); }

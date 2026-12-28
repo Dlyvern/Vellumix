@@ -1,7 +1,9 @@
 #include "render_scene.hpp"
 
 #include "engine/components/light.hpp"
+#include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
+#include "engine/components/wind.hpp"
 
 #include "vellumix/core/log.hpp"
 
@@ -22,9 +24,9 @@ namespace vlx::engine
         const float k_minConeAngle = math::radians(0.1f);
         const float k_maxConeAngle = math::radians(89.0f);
 
-        uint64_t makeSortKey(bool masked, bool mirrored, bool doubleSided, bool transparent, uint32_t meshIndex, uint32_t materialIndex)
+        uint64_t makeSortKey(bool masked, bool mirrored, bool doubleSided, bool shortIndices, bool subsurface, bool sways, bool transparent, uint32_t meshIndex, uint32_t materialIndex)
         {
-            return (uint64_t(masked) << 63) | (uint64_t(mirrored) << 62) | (uint64_t(doubleSided) << 61) | (uint64_t(transparent) << 60) | (uint64_t(meshIndex & 0x0FFFFFFFu) << 32) | materialIndex;
+            return (uint64_t(masked) << 63) | (uint64_t(mirrored) << 62) | (uint64_t(doubleSided) << 61) | (uint64_t(shortIndices) << 60) | (uint64_t(subsurface) << 59) | (uint64_t(sways) << 58) | (uint64_t(transparent) << 57) | (uint64_t(meshIndex & 0x01FFFFFFu) << 32) | materialIndex;
         }
 
         LightBounds makeSpotBounds(const math::Vec3& position, const math::Vec3& direction, float range, float outerAngle)
@@ -44,10 +46,46 @@ namespace vlx::engine
 
     }
 
+    void RenderScene::advanceWind(float seconds)
+    {
+        constexpr float k_windLoop = 1024.0f;
+        constexpr float k_gustLoop = 3072.0f;
+        constexpr float k_fastestGusts = 12.0f;
+
+        const math::Vec2 wind = m_wind.now.velocity;
+        const math::Vec2 offset = m_gustOffset + wind * (seconds * k_fastestGusts / (std::hypot(wind.x, wind.y) + k_fastestGusts));
+
+        m_windTime = std::fmod(m_windTime + seconds, k_windLoop);
+        m_gustOffset = {std::fmod(offset.x, k_gustLoop), std::fmod(offset.y, k_gustLoop)};
+    }
+
+    void RenderScene::updateWind(Scene& scene)
+    {
+        const components::Wind wind = findFirst<components::Wind>(scene, "Wind", m_warnedExtraWinds).value_or(components::Wind{.strength = 0.0f});
+        const float direction = math::radians(wind.direction);
+        const bool hadWind = hasWind();
+
+        m_wind.before = m_wind.now;
+        m_wind.now.velocity = math::Vec2(std::cos(direction), std::sin(direction)) * std::max(wind.strength, 0.0f);
+        m_wind.now.gustOffset = m_gustOffset;
+        m_wind.now.time = m_windTime;
+        m_wind.now.gusts = std::clamp(wind.gusts, 0.0f, 1.0f);
+
+        if(hasWind() ? m_wind.now != m_wind.before : hadWind)
+            ++m_windRevision;
+    }
+
+    bool RenderScene::hasWind() const
+    {
+        return m_wind.now.velocity != math::Vec2(0.0f) || m_wind.before.velocity != math::Vec2(0.0f);
+    }
+
     void RenderScene::gather(Scene& scene, const AssetStore& assets, float emissiveStrength)
     {
+        updateWind(scene);
+
         const bool knowsMoves = scene.takeMovedEntities(m_movedEntities);
-        const GatheredFrom source{&scene, scene.getRevision(), assets.getRevision(), emissiveStrength};
+        const GatheredFrom source{&scene, scene.getRevision(), assets.getRevision(), emissiveStrength, hasWind()};
 
         m_onlyMoved = knowsMoves && source == m_gatheredFrom && hasSameMeshes(scene) && updateMovedObjects(scene, assets);
 
@@ -60,12 +98,18 @@ namespace vlx::engine
             gatherObjects(scene, assets, emissiveStrength);
             sortItems();
             findOutdatedData();
+
+            if(source.assetRevision != m_gatheredFrom.assetRevision && !std::ranges::equal(m_objectData, m_previousObjectData, isSamePlant))
+                ++m_plantRevision;
+
             m_gatheredFrom = source;
         }
 
         gatherSun(scene);
         gatherLights(scene);
-        gatherLightProbes(scene);
+
+        m_lightProbes = findFirst<components::LightProbes>(scene, "Light Probes", m_warnedExtraLightProbes);
+        m_fog = findFirst<components::Fog>(scene, "Fog", m_warnedExtraFogs);
     }
 
     bool RenderScene::hasSameMeshes(Scene& scene) const
@@ -107,14 +151,16 @@ namespace vlx::engine
             if(std::memcmp(&moved.model, &m_objectData[object].model, sizeof(math::Mat4)) == 0)
                 continue;
 
-            const math::AABB bounds = math::transform(assets.get(m_objects[object].mesh)->bounds, moved.model);
+            const Mesh& mesh = *assets.get(m_objects[object].mesh);
+            const math::AABB bounds = math::transform(mesh.bounds, moved.model);
+            const ObjectGpuData data = makeObjectData(moved.model, mesh, bounds, isPlant(m_objectData[object]));
 
-            m_changes.push_back(m_bounds[object]);
+            m_changes.push_back(addWindReach(m_bounds[object], m_objectData[object]));
 
             if(std::memcmp(&bounds, &m_bounds[object], sizeof(math::AABB)) != 0)
-                m_changes.push_back(bounds);
+                m_changes.push_back(addWindReach(bounds, data));
 
-            m_objectData[object] = makeObjectData(moved.model);
+            m_objectData[object] = data;
             m_bounds[object] = bounds;
             m_objectTable.markChanged(object * sizeof(ObjectGpuData), sizeof(ObjectGpuData));
             m_boundsTable.markChanged(object * sizeof(math::AABB), sizeof(math::AABB));
@@ -192,16 +238,58 @@ namespace vlx::engine
         return parent.entity.valid() ? parent.world * local : local;
     }
 
-    RenderScene::ObjectGpuData RenderScene::makeObjectData(const math::Mat4& model)
+    RenderScene::ObjectGpuData RenderScene::makeObjectData(const math::Mat4& model, const Mesh& mesh, const math::AABB& bounds, bool isPlant)
     {
+        constexpr float k_lowestPlant = 0.01f;
+        constexpr float k_fieldShape = 5.0f;
+
         const math::Mat3 normalMatrix = math::Mat3(math::transpose(math::inverse(model)));
 
         ObjectGpuData data;
         data.model = model;
-        data.normalMatrix[0] = math::Vec4(normalMatrix[0], 0.0f);
-        data.normalMatrix[1] = math::Vec4(normalMatrix[1], 0.0f);
-        data.normalMatrix[2] = math::Vec4(normalMatrix[2], 0.0f);
+        data.normalX = normalMatrix[0];
+        data.normalY = normalMatrix[1];
+        data.normalZ = normalMatrix[2];
+        data.grid = mesh.grid;
+
+        if(isPlant)
+        {
+            const math::Vec3 size = bounds.max - bounds.min;
+            const float height = std::max(size.y, k_lowestPlant);
+            const bool isField = std::max(size.x, size.z) > k_fieldShape * height;
+
+            data.sway = mesh.sway;
+            data.foot = bounds.min.y;
+            data.height = isField ? -height : height;
+        }
+
         return data;
+    }
+
+    bool RenderScene::isPlant(const ObjectGpuData& data)
+    {
+        return data.height != 0.0f;
+    }
+
+    bool RenderScene::isSamePlant(const ObjectGpuData& a, const ObjectGpuData& b)
+    {
+        return a.sway == b.sway && isPlant(a) == isPlant(b);
+    }
+
+    math::AABB RenderScene::addWindReach(const math::AABB& bounds, const ObjectGpuData& data)
+    {
+        constexpr float k_farthestLean = 0.36f;
+        constexpr float k_farthestFlutter = 0.061f;
+        constexpr float k_softHeight = 1.5f;
+
+        if(!isPlant(data))
+            return bounds;
+
+        const float height = std::abs(data.height);
+        const float softness = std::max(1.0f - height / k_softHeight, 0.0f);
+        const float lean = k_farthestLean * (1.0f + 0.8f * softness) * data.sway * height;
+        const math::Vec3 reach = math::Vec3(lean, 0.0f, lean) + k_farthestFlutter;
+        return {bounds.min - reach, bounds.max + reach};
     }
 
     void RenderScene::findOutdatedData()
@@ -222,7 +310,7 @@ namespace vlx::engine
         return static_cast<uint32_t>(end - m_objects.begin());
     }
 
-    bool RenderScene::upload(gpu::CommandList& commands)
+    bool RenderScene::upload(gpu::CommandList& commands, PlantLeans& plantLeans)
     {
         if(m_objectData.empty())
             return true;
@@ -231,7 +319,31 @@ namespace vlx::engine
         m_previousObjectsAddress = m_objectTable.getPreviousAddress();
         m_materialsAddress = m_materialTable.upload(commands, std::as_bytes(std::span(m_materials)));
 
-        return m_objectsAddress != 0 && m_materialsAddress != 0 && uploadItems(commands);
+        return m_objectsAddress != 0 && m_materialsAddress != 0 && uploadWind(commands, plantLeans) && uploadItems(commands);
+    }
+
+    bool RenderScene::uploadWind(gpu::CommandList& commands, PlantLeans& plantLeans)
+    {
+        static_assert(sizeof(WindGpuData) == 80 && offsetof(WindState, time) == 16 && offsetof(WindGpuData, leans) == 64, "WindGpuData must match the Wind block in wind.glsl");
+
+        m_windAddress = 0;
+
+        if(!hasSwayingObjects())
+            return true;
+
+        const uint32_t objectCount = static_cast<uint32_t>(m_objectData.size());
+        const gpu::FrameMemory memory = commands.allocateFrameMemory(sizeof(WindGpuData), 16);
+
+        m_wind.leans = plantLeans.reserve(objectCount);
+
+        if(!memory.valid() || m_wind.leans == 0)
+            return false;
+
+        std::memcpy(memory.data, &m_wind, sizeof(m_wind));
+        m_windAddress = memory.deviceAddress;
+
+        plantLeans.update(commands, {m_objectsAddress, m_previousObjectsAddress, m_windAddress, objectCount, getTrackedObjectCount()});
+        return true;
     }
 
     bool RenderScene::uploadItems(gpu::CommandList& commands)
@@ -255,6 +367,7 @@ namespace vlx::engine
         constexpr uint32_t k_startsObject = 1;
         constexpr uint32_t k_transparent = 2;
         constexpr uint32_t k_doubleSided = 4;
+        constexpr uint32_t k_sways = 8;
 
         if(m_items == m_previousItems)
             return;
@@ -280,7 +393,7 @@ namespace vlx::engine
         {
             const DrawItem& item = m_items[index];
 
-            if(!previous || previous->geometry != item.geometry || previous->firstIndex != item.firstIndex || previous->indexCount != item.indexCount)
+            if(!previous || previous->geometry != item.geometry || previous->getIndexType() != item.getIndexType() || previous->firstIndex != item.firstIndex || previous->indexCount != item.indexCount)
             {
                 firstLevel = static_cast<uint32_t>(m_levelData.size());
                 m_levelData.push_back({item.firstIndex, item.indexCount, 0.0f, item.groups});
@@ -291,7 +404,7 @@ namespace vlx::engine
 
             previous = &item;
 
-            const DrawBatch batch{item.geometry, item.isMasked(), item.isMirrored(), item.isDoubleSided()};
+            const DrawBatch batch{item.geometry, item.isMasked(), item.isMirrored(), item.isDoubleSided(), item.getIndexType(), item.hasSubsurface(), item.sways()};
 
             if(m_batches.empty() || !m_batches.back().drawsLike(batch))
             {
@@ -301,7 +414,7 @@ namespace vlx::engine
             }
 
             const bool startsObject = m_objects[item.objectIndex].firstItem == index;
-            const uint32_t flags = (startsObject ? k_startsObject : 0) | (item.isTransparent() ? k_transparent : 0) | (item.isDoubleSided() ? k_doubleSided : 0);
+            const uint32_t flags = (startsObject ? k_startsObject : 0) | (item.isTransparent() ? k_transparent : 0) | (item.isDoubleSided() ? k_doubleSided : 0) | (item.sways() ? k_sways : 0);
 
             m_itemData.push_back({item.firstVertex, flags, firstLevel, item.levelCount + 1});
             m_instanceData.push_back({item.objectIndex, item.materialIndex});
@@ -334,10 +447,10 @@ namespace vlx::engine
         m_instanceData.resize(count);
     }
 
-    uint64_t RenderScene::countLightBlockerTriangles(const math::AABB& viewers, float viewDistance, const DetailLimit& detail) const
+    LightBlockers RenderScene::countLightBlockers(const math::Vec3& viewer, float viewDistance, const DetailLimit& detail) const
     {
-        const math::AABB area{viewers.min - math::Vec3(viewDistance), viewers.max + math::Vec3(viewDistance)};
-        uint64_t indices = 0;
+        const math::AABB area{viewer - math::Vec3(viewDistance), viewer + math::Vec3(viewDistance)};
+        LightBlockers blockers;
 
         for(size_t i = 0; i < m_objects.size(); ++i)
         {
@@ -346,7 +459,7 @@ namespace vlx::engine
             if(!math::intersects(area, bounds))
                 continue;
 
-            const math::Vec3 gap = math::max(math::max(bounds.min - viewers.max, viewers.min - bounds.max), math::Vec3(0.0f));
+            const math::Vec3 gap = math::max(math::max(bounds.min - viewer, viewer - bounds.max), math::Vec3(0.0f));
             const float allowedError = detail.getAllowedError(math::length(gap));
 
             const math::Mat4& model = m_objectData[i].model;
@@ -367,11 +480,12 @@ namespace vlx::engine
                     indexCount = level.indexCount;
                 }
 
-                indices += indexCount;
+                blockers.triangles += indexCount / 3;
+                ++blockers.items;
             }
         }
 
-        return indices / 3;
+        return blockers;
     }
 
     std::span<const math::AABB> RenderScene::findChanges()
@@ -393,10 +507,10 @@ namespace vlx::engine
                 continue;
 
             if(existed)
-                m_changes.push_back(m_previousBounds[i]);
+                m_changes.push_back(addWindReach(m_previousBounds[i], m_previousObjectData[i]));
 
             if(exists && !samePlace)
-                m_changes.push_back(m_bounds[i]);
+                m_changes.push_back(addWindReach(m_bounds[i], m_objectData[i]));
         }
 
         return m_changes;
@@ -404,6 +518,8 @@ namespace vlx::engine
 
     bool RenderScene::looksTheSame(size_t object) const
     {
+        constexpr size_t k_shownWithoutWind = offsetof(MaterialGpuData, flutter);
+
         const RenderObject& current = m_objects[object];
         const RenderObject& previous = m_previousObjects[object];
 
@@ -424,7 +540,7 @@ namespace vlx::engine
             if(item.levelCount != previousItem.levelCount || item.errorScale != previousItem.errorScale)
                 return false;
 
-            if(std::memcmp(&m_materials[item.materialIndex], &m_previousMaterials[previousItem.materialIndex], sizeof(MaterialGpuData)) != 0)
+            if(std::memcmp(&m_materials[item.materialIndex], &m_previousMaterials[previousItem.materialIndex], k_shownWithoutWind) != 0)
                 return false;
         }
 
@@ -451,6 +567,11 @@ namespace vlx::engine
         return m_lightProbes;
     }
 
+    const std::optional<components::Fog>& RenderScene::getFog() const
+    {
+        return m_fog;
+    }
+
     bool RenderScene::hasMovedObjects() const
     {
         return m_trackedObjects > 0 && m_previousObjectsAddress != 0;
@@ -458,7 +579,48 @@ namespace vlx::engine
 
     uint32_t RenderScene::getTrackedObjectCount() const
     {
-        return m_trackedObjects;
+        return hasMovedObjects() ? m_trackedObjects : 0;
+    }
+
+    bool RenderScene::hasSwayingObjects() const
+    {
+        return std::ranges::any_of(m_batches, &DrawBatch::sways);
+    }
+
+    uint64_t RenderScene::getWindRevision() const
+    {
+        return m_windRevision;
+    }
+
+    uint64_t RenderScene::getPlantRevision() const
+    {
+        return m_plantRevision;
+    }
+
+    bool RenderScene::hasPlants(const math::Frustum& area) const
+    {
+        for(size_t i = 0; i < m_objectData.size(); ++i)
+        {
+            if(isPlant(m_objectData[i]) && math::intersects(area, addWindReach(m_bounds[i], m_objectData[i])))
+                return true;
+        }
+
+        return false;
+    }
+
+    std::optional<uint32_t> RenderScene::findPlant(EntityId entity) const
+    {
+        const uint32_t object = entity.index < m_links.size() ? m_links[entity.index].object : k_noObject;
+
+        if(object >= m_objects.size() || m_objects[object].entity != entity || !isPlant(m_objectData[object]))
+            return std::nullopt;
+
+        return object;
+    }
+
+    math::AABB RenderScene::getMovingBounds(uint32_t object) const
+    {
+        return addWindReach(m_bounds[object], m_objectData[object]);
     }
 
     uint64_t RenderScene::getObjectsAddress() const
@@ -501,6 +663,11 @@ namespace vlx::engine
         return m_itemGroupsAddress;
     }
 
+    uint64_t RenderScene::getWindAddress() const
+    {
+        return m_windAddress;
+    }
+
     std::span<const DrawBatch> RenderScene::getBatches() const
     {
         return m_batches;
@@ -516,10 +683,15 @@ namespace vlx::engine
         return static_cast<uint32_t>(m_itemGroups.size());
     }
 
+    bool RenderScene::hasSubsurface() const
+    {
+        return std::ranges::any_of(m_batches, &DrawBatch::subsurface);
+    }
+
     void RenderScene::gatherObjects(Scene& scene, const AssetStore& assets, float emissiveStrength)
     {
-        static_assert(sizeof(ObjectGpuData) == 112, "ObjectGpuData must match the shader ObjectData struct");
-        static_assert(sizeof(MaterialGpuData) == 64, "MaterialGpuData must match the shader MaterialData struct");
+        static_assert(sizeof(ObjectGpuData) == 128, "ObjectGpuData must match ObjectData in mesh_data.glsl and Object in cull_data.glsl");
+        static_assert(sizeof(MaterialGpuData) == 96 && offsetof(MaterialGpuData, flutter) == 80, "MaterialGpuData must match the shader MaterialData struct");
 
         std::swap(m_objectData, m_previousObjectData);
         std::swap(m_bounds, m_previousBounds);
@@ -557,8 +729,9 @@ namespace vlx::engine
             const bool isMirrored = math::isMirrored(model);
             const uint32_t objectIndex = static_cast<uint32_t>(m_objectData.size());
 
-            m_objectData.push_back(makeObjectData(model));
-            m_bounds.push_back(math::transform(mesh->bounds, model));
+            const math::AABB bounds = math::transform(mesh->bounds, model);
+
+            m_bounds.push_back(bounds);
             getLink(entity.getId()).object = objectIndex;
 
             RenderObject& object = m_objects.emplace_back();
@@ -568,6 +741,8 @@ namespace vlx::engine
 
             const bool usesLevels = mesh->detail != DetailLevel::Full;
             const float errorScale = usesLevels ? 1.0f / getAllowedPixels(mesh->detail) : 1.0f;
+            const bool hasShortIndices = mesh->indexType == gpu::IndexType::Uint16;
+            bool isPlant = mesh->sway > 0.0f;
 
             for(const MeshSection& section : mesh->sections)
             {
@@ -576,15 +751,20 @@ namespace vlx::engine
                 const uint32_t materialIndex = material ? getMaterialIndex(section.material, assets, emissiveStrength) : 0;
 
                 const bool isDoubleSided = material && material->doubleSided;
+                const bool hasSubsurface = material && material->subsurface > 0.0f;
                 const bool isTransparent = material && material->transparent;
+                const bool flutters = material && material->flutter > 0.0f;
+                const bool sways = hasWind() && (mesh->sway > 0.0f || flutters);
                 const uint32_t levelCount = usesLevels ? static_cast<uint32_t>(section.levels.size()) : 0;
 
-                const uint64_t key = makeSortKey(isMasked, isMirrored, isDoubleSided, isTransparent, staticMesh.mesh.index, materialIndex);
+                const uint64_t key = makeSortKey(isMasked, isMirrored, isDoubleSided, hasShortIndices, hasSubsurface, sways, isTransparent, staticMesh.mesh.index, materialIndex);
 
                 m_items.push_back({key, mesh->geometry.get(), section.levels.data(), levelCount, mesh->firstVertex, section.firstIndex, section.indexCount, section.groups, materialIndex, objectIndex, staticMesh.mesh.generation, errorScale});
+                isPlant |= flutters;
             }
 
             object.itemCount = static_cast<uint32_t>(m_items.size()) - object.firstItem;
+            m_objectData.push_back(makeObjectData(model, *mesh, bounds, isPlant));
         });
     }
 
@@ -603,6 +783,17 @@ namespace vlx::engine
             m_sun.castShadow = light.castShadow;
         });
 
+        components::Sky shownSky;
+        uint32_t skyCount = 0;
+
+        scene.each<components::Sky>([&](Entity, const components::Sky& sky)
+        {
+            if(skyCount++ == 0)
+                shownSky = sky;
+        });
+
+        m_sun.diskSize = std::clamp(shownSky.sunDiskSize, 0.05f, 20.0f);
+
         if(sunCount > 1 && !m_warnedExtraSuns)
         {
             VLX_WARN("Scene has {} directional lights, only the first one is used", sunCount);
@@ -610,22 +801,25 @@ namespace vlx::engine
         }
     }
 
-    void RenderScene::gatherLightProbes(Scene& scene)
+    template<typename Component>
+    std::optional<Component> RenderScene::findFirst(Scene& scene, const char* name, bool& warnedExtra)
     {
-        m_lightProbes.reset();
+        std::optional<Component> first;
         uint32_t count = 0;
 
-        scene.each<components::LightProbes>([&](Entity, const components::LightProbes& probes)
+        scene.each<Component>([&](Entity, const Component& component)
         {
             if(count++ == 0)
-                m_lightProbes = probes;
+                first = component;
         });
 
-        if(count > 1 && !m_warnedExtraLightProbes)
+        if(count > 1 && !warnedExtra)
         {
-            VLX_WARN("Scene has {} Light Probes components, only the first one is used", count);
-            m_warnedExtraLightProbes = true;
+            VLX_WARN("Scene has {} {} components, only the first one is used", count, name);
+            warnedExtra = true;
         }
+
+        return first;
     }
 
     void RenderScene::gatherLights(Scene& scene)
@@ -690,6 +884,9 @@ namespace vlx::engine
         data.doubleSided = material->doubleSided ? 1 : 0;
         data.emissive = material->emissiveColor * (material->emissiveLuminance * emissiveStrength);
         data.emissiveTexture = emissive ? emissive->getIndex() : k_noTexture;
+        data.subsurfaceColor = material->subsurfaceColor;
+        data.subsurface = material->subsurface;
+        data.flutter = material->flutter;
 
         return slot;
     }

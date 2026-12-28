@@ -18,10 +18,10 @@ namespace vlx::engine
     struct GeometrySize
     {
         size_t vertices{0};
-        size_t indices{0};
+        size_t indexWords{0};
         size_t groups{0};
 
-        static GeometrySize of(const assets::MeshData& mesh) { return {mesh.vertices.size(), mesh.indices.size(), mesh.groups.size()}; }
+        static GeometrySize of(const assets::PackedMesh& mesh) { return {mesh.vertices.size(), mesh.indexWords.size(), mesh.groups.size()}; }
 
         GeometrySize& operator+=(const GeometrySize& other);
         GeometrySize& operator-=(const GeometrySize& other);
@@ -33,11 +33,11 @@ namespace vlx::engine
     struct GeometryRange
     {
         gpu::Range vertices;
-        gpu::Range indices;
+        gpu::Range indexWords;
         gpu::Range groups;
 
         uint32_t getFirstVertex() const { return static_cast<uint32_t>(vertices.getOffset()); }
-        uint32_t getFirstIndex() const { return static_cast<uint32_t>(indices.getOffset()); }
+        uint32_t getFirstIndexWord() const { return static_cast<uint32_t>(indexWords.getOffset()); }
         uint32_t getFirstGroup() const { return static_cast<uint32_t>(groups.getOffset()); }
     };
 
@@ -51,9 +51,9 @@ namespace vlx::engine
 
         bool hasRoom(const GeometrySize& size) const;
         std::optional<GeometryRange> allocate(const GeometrySize& size);
-        bool write(const GeometryRange& range, const assets::MeshData& mesh);
+        bool write(const GeometryRange& range, const assets::PackedMesh& mesh);
 
-        void bind(gpu::CommandList& commands) const;
+        void bind(gpu::CommandList& commands, gpu::IndexType indexType) const;
         uint64_t getGroupsAddress() const;
 
     private:

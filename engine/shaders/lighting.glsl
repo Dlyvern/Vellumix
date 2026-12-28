@@ -5,13 +5,19 @@
 #include "constants.glsl"
 #include "ibl.glsl"
 #include "lights.glsl"
+#include "occlusion_bounces.glsl"
 #include "probes.glsl"
 #include "scene_data.glsl"
 #include "shadows.glsl"
 
+const float k_subsurfaceGlowShare = 0.3;
+const float k_subsurfaceGlowPower = 4.0;
+
 struct Surface
 {
     vec3 albedo;
+    bool shinesThrough;
+    vec3 subsurface;
     vec3 normal;
     vec3 geometricNormal;
     vec3 position;
@@ -27,23 +33,16 @@ vec3 fresnelSchlick(vec3 f0, float VdotH)
     return f0 + (1.0 - f0) * f;
 }
 
-vec3 envBrdfApprox(vec3 f0, float roughness, float NdotV)
-{
-    const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
-    const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
-    vec4 r = roughness * c0 + c1;
-    float a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
-    vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
-    return f0 * ab.x + ab.y;
-}
-
 struct Shading
 {
     vec3 n;
     vec3 v;
     vec3 f0;
     vec3 diffuseColor;
+    bool shinesThrough;
+    vec3 subsurfaceColor;
     float NdotV;
+    float roughness;
     float alpha;
 };
 
@@ -60,6 +59,15 @@ vec3 evaluateLight(Shading shading, vec3 l, vec3 illuminance)
     vec3 diffuse = (1.0 - f) * shading.diffuseColor;
 
     return (diffuse + specular) * illuminance * NdotL;
+}
+
+vec3 evaluateLightThrough(Shading shading, vec3 l, vec3 illuminance)
+{
+    float fromBehind = max(-dot(shading.n, l), 0.0);
+    float againstLight = max(-dot(shading.v, l), 0.0);
+    float glow = mix(1.0, (k_subsurfaceGlowPower + 2.0) * 0.5 * pow(againstLight, k_subsurfaceGlowPower), k_subsurfaceGlowShare);
+
+    return shading.subsurfaceColor * illuminance * (fromBehind * glow);
 }
 
 vec3 evaluateLocalLights(Shading shading, SceneData scene, vec3 position, vec3 geometricNormal, vec2 fragCoord)
@@ -81,10 +89,14 @@ vec3 evaluateLocalLights(Shading shading, SceneData scene, vec3 position, vec3 g
         vec3 l = toLight / max(length(toLight), 1e-4);
         vec3 illuminance = lightIlluminance(light, toLight, l);
 
-        if(dot(shading.n, l) <= 0.0 || illuminance == vec3(0.0))
+        bool fromBehind = dot(shading.n, l) <= 0.0;
+
+        if((fromBehind && !shading.shinesThrough) || illuminance == vec3(0.0))
             continue;
 
-        result += evaluateLight(shading, l, illuminance) * localShadow(scene, light, position, geometricNormal);
+        vec3 arriving = shading.shinesThrough && fromBehind ? evaluateLightThrough(shading, l, illuminance) : evaluateLight(shading, l, illuminance);
+        vec3 shadowNormal = shading.shinesThrough && dot(geometricNormal, l) < 0.0 ? -geometricNormal : geometricNormal;
+        result += arriving * localShadow(scene, light, position, shadowNormal);
     }
 
     return result;
@@ -97,15 +109,6 @@ float cloudShadow(SceneData scene, vec3 position)
 
     vec2 uv = (position.xz - scene.cloudShadowOrigin) * scene.cloudShadowScale + 0.5;
     return textureLod(sampler2D(textures[scene.cloudShadowTexture], samplers[k_samplerLinearClamp]), uv, 0.0).r;
-}
-
-vec3 occlusionWithBounces(float openness, vec3 color)
-{
-    vec3 a = 2.0404 * color - 0.3324;
-    vec3 b = -4.7951 * color + 0.6417;
-    vec3 c = 2.7552 * color + 0.6903;
-
-    return clamp(((openness * a + b) * openness + c) * openness, vec3(openness), vec3(1.0));
 }
 
 float coneOverlap(float cosA, float cosB, float cosBetween)
@@ -129,65 +132,109 @@ float reflectionOpenness(float openness, vec3 openDirection, vec3 n, vec3 reflec
     return visible >= open ? 1.0 : visible / open;
 }
 
-struct SurfaceLight
+vec3 softIlluminance(SceneData scene, vec3 position, vec3 geometricNormal, vec3 view, vec3 normal)
 {
-    vec3 total;
-    vec3 softReflection;
-    vec3 mirrorShare;
-};
+    vec3 irradiance = vec3(0.0);
 
-SurfaceLight evaluateLighting(Surface surface, SceneData scene, float sunShadow, vec2 fragCoord)
+    if(scene.iblTexture != k_noTexture)
+        irradiance = sampleSkyIrradiance(scene.iblTexture, normal) * scene.skyScale;
+
+    ProbeData probes = scene.probes;
+
+    if(probes.irradianceTexture != k_noTexture)
+    {
+        ProbeLight light = sampleProbes(probes, position, geometricNormal, view, normal, normal, false);
+        irradiance = irradiance * (1.0 - light.share) + light.irradiance;
+    }
+
+    return scene.ambientIlluminance + irradiance;
+}
+
+Shading makeShading(Surface surface, vec3 cameraPosition)
 {
-    float roughness = max(surface.roughness, 0.045);
-
     Shading shading;
     shading.n = surface.normal;
-    shading.v = normalize(scene.cameraPosition - surface.position);
+    shading.v = normalize(cameraPosition - surface.position);
     shading.f0 = mix(vec3(0.04), surface.albedo, surface.metallic);
     shading.diffuseColor = (1.0 - surface.metallic) * surface.albedo / k_pi;
-    shading.NdotV = max(dot(shading.n, shading.v), 1e-4);
-    shading.alpha = roughness * roughness;
+    shading.shinesThrough = surface.shinesThrough;
+    shading.subsurfaceColor = shading.diffuseColor * surface.subsurface;
+    shading.NdotV = max(dot(shading.n, shading.v), k_leastNdotV);
+    shading.roughness = max(surface.roughness, k_leastRoughness);
+    shading.alpha = shading.roughness * shading.roughness;
 
-    vec3 sun = evaluateLight(shading, scene.sunDirection, scene.sunIlluminance) * (sunShadow * cloudShadow(scene, surface.position));
-    vec3 localLights = evaluateLocalLights(shading, scene, surface.position, surface.geometricNormal, fragCoord);
+    return shading;
+}
 
-    vec3 ambientDiffuse = shading.diffuseColor * scene.ambientIlluminance;
-    vec3 environmentBrdf = envBrdfApprox(shading.f0, roughness, shading.NdotV);
-    vec3 ambientSpecular = environmentBrdf * scene.ambientIlluminance / k_pi;
+vec3 evaluateDirectLight(Shading shading, Surface surface, SceneData scene, float sunShadow, vec2 fragCoord)
+{
+    vec3 sun = evaluateLight(shading, scene.sunDirection, scene.sunIlluminance);
 
-    vec3 reflection = reflect(-shading.v, shading.n);
+    if(shading.shinesThrough)
+        sun += evaluateLightThrough(shading, scene.sunDirection, scene.sunIlluminance);
+
+    return sun * sunShadow * cloudShadow(scene, surface.position) + evaluateLocalLights(shading, scene, surface.position, surface.geometricNormal, fragCoord);
+}
+
+struct SoftSurface
+{
+    vec3 position;
+    vec3 view;
+    vec3 normal;
+    vec3 geometricNormal;
+    vec3 openDirection;
+    vec3 diffuse;
+    vec3 f0;
+    float roughness;
+    float openness;
+    bool shinesThrough;
+    vec3 subsurface;
+};
+
+struct SoftLight
+{
+    vec3 total;
+    vec3 reflection;
+    vec3 radiance;
+};
+
+SoftLight evaluateSoftLight(SoftSurface surface, SceneData scene)
+{
+    vec3 reflection = reflect(-surface.view, surface.normal);
     vec3 irradiance = vec3(0.0);
     vec3 reflected = vec3(0.0);
 
     if(scene.iblTexture != k_noTexture)
     {
         irradiance = sampleSkyIrradiance(scene.iblTexture, surface.openDirection) * scene.skyScale;
-        reflected = sampleSkyRadiance(scene.iblTexture, reflection, roughness) * scene.skyScale;
+        reflected = sampleSkyRadiance(scene.iblTexture, reflection, surface.roughness) * scene.skyScale;
     }
 
     ProbeData probes = scene.probes;
 
     if(probes.irradianceTexture != k_noTexture)
     {
-        ProbeLight probeLight = sampleProbes(probes, surface.position, surface.geometricNormal, shading.v, surface.openDirection, reflection);
+        ProbeLight probeLight = sampleProbes(probes, surface.position, surface.geometricNormal, surface.view, surface.openDirection, reflection, true);
         float skyShare = 1.0 - probeLight.share;
 
         irradiance = irradiance * skyShare + probeLight.irradiance;
-        reflected = reflected * skyShare + probeReflection(probes, probeLight, reflected, roughness);
+        reflected = reflected * skyShare + probeReflection(probes, probeLight, reflected, surface.roughness);
     }
 
-    ambientDiffuse += shading.diffuseColor * irradiance;
-    ambientSpecular += environmentBrdf * reflected;
+    irradiance += scene.ambientIlluminance;
+    reflected += scene.ambientIlluminance / k_pi;
 
-    float reflectionShare = reflectionOpenness(surface.occlusion, surface.openDirection, shading.n, reflection, shading.alpha);
+    vec3 arriving = irradiance;
 
-    ambientDiffuse *= occlusionWithBounces(surface.occlusion, surface.albedo);
-    ambientSpecular *= occlusionWithBounces(reflectionShare, shading.f0);
+    if(surface.shinesThrough)
+        arriving += surface.subsurface * softIlluminance(scene, surface.position, -surface.geometricNormal, -surface.view, -surface.normal);
 
-    SurfaceLight light;
-    light.total = sun + localLights + ambientDiffuse + ambientSpecular;
-    light.softReflection = ambientSpecular;
-    light.mirrorShare = environmentBrdf;
+    float reflectionShare = reflectionOpenness(surface.openness, surface.openDirection, surface.normal, reflection, surface.roughness * surface.roughness);
+
+    SoftLight light;
+    light.reflection = findMirrorShare(surface.f0, surface.roughness, surface.normal, surface.view) * reflected * occlusionWithBounces(reflectionShare, surface.f0);
+    light.total = surface.diffuse / k_pi * arriving * occlusionWithBounces(surface.openness, surface.diffuse) + light.reflection;
+    light.radiance = irradiance / k_pi;
     return light;
 }
 

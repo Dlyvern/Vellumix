@@ -32,7 +32,7 @@ namespace vlx::engine
         ShadowReceivers& operator=(const ShadowReceivers&) = delete;
 
         bool find(gpu::CommandList& commands, const Camera& camera, const SceneDepth& depth, uint64_t shadowData, uint32_t resolution, uint32_t cascadeCount);
-        ReceiverMap getMap(uint32_t cascade, const math::Mat4& cascadeMatrix) const;
+        ReceiverMap getMap(uint32_t cascade, const math::Mat4& cascadeMatrix, float spreadTexels) const;
 
     private:
         static constexpr uint32_t k_texelsPerTile = 8;

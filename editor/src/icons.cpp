@@ -1,11 +1,13 @@
 #include "icons.hpp"
 
 #include "engine/components/camera.hpp"
+#include "engine/components/fog.hpp"
 #include "engine/components/light.hpp"
 #include "engine/components/light_probes.hpp"
 #include "engine/components/physics.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
+#include "engine/components/wind.hpp"
 
 #include "vellumix/ui/canvas.hpp"
 
@@ -134,6 +136,27 @@ namespace vlx::editor::icons
         for(const float y : {-0.32f, 0.0f, 0.32f})
             for(const float x : {-0.32f, 0.0f, 0.32f})
                 canvas.drawRect(center + math::Vec2(x, y) * size - radius, math::Vec2(radius * 2.0f), color, radius);
+    }
+
+    void drawFog(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const auto drawStreak = [&](float from, float to, float y) { canvas.drawLine(center + math::Vec2(from, y) * size, center + math::Vec2(to, y) * size, color, 1.5f); };
+
+        drawStreak(-0.24f, 0.34f, -0.3f);
+        drawStreak(-0.44f, 0.2f, -0.1f);
+        drawStreak(-0.2f, 0.44f, 0.1f);
+        drawStreak(-0.36f, 0.28f, 0.3f);
+    }
+
+    void drawWind(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const auto at = [&](float x, float y) { return center + math::Vec2(x, y) * size; };
+
+        canvas.drawLine(at(-0.44f, -0.08f), at(0.08f, -0.08f), color);
+        drawArc(canvas, at(0.08f, -0.24f), size * 0.16f, -180.0f, 90.0f, color);
+        canvas.drawLine(at(-0.3f, 0.08f), at(0.28f, 0.08f), color);
+        drawArc(canvas, at(0.28f, 0.23f), size * 0.15f, -90.0f, 160.0f, color);
+        canvas.drawLine(at(-0.4f, 0.24f), at(-0.02f, 0.24f), color);
     }
 
     void drawRigidBody(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
@@ -307,6 +330,12 @@ namespace vlx::editor::icons
 
         if(entity.get<components::LightProbes>())
             return drawLightProbes;
+
+        if(entity.get<components::Fog>())
+            return drawFog;
+
+        if(entity.get<components::Wind>())
+            return drawWind;
 
         if(entity.get<components::RigidBody>())
             return drawRigidBody;

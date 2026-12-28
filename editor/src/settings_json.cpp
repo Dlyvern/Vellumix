@@ -17,7 +17,7 @@ namespace vlx::editor
 {
     namespace
     {
-        constexpr std::array<std::string_view, 12> k_views{"lit", "base_color", "normal", "roughness", "metallic", "occlusion", "cascades", "light_count", "emissive", "motion", "reflections", "mirror_rays"};
+        constexpr std::array<std::string_view, 14> k_views{"lit", "base_color", "normal", "roughness", "metallic", "occlusion", "cascades", "light_count", "emissive", "motion", "reflections", "mirror_rays", "bounced_light", "contact_shadows"};
         constexpr std::array<std::string_view, 3> k_curves{"agx", "pbr_neutral", "clamp"};
         constexpr std::array<std::string_view, 3> k_antiAliasings{"off", "fxaa", "taa"};
         constexpr std::array<std::string_view, 4> k_upscalings{"off", "quality", "balanced", "performance"};
@@ -80,6 +80,8 @@ namespace vlx::editor
             {"reflections", settings.reflections.enabled},
             {"reflection_quality", k_qualities[static_cast<size_t>(settings.reflections.quality)]},
             {"reflection_roughness_limit", toNumber(settings.reflections.roughnessLimit)},
+            {"bounced_light", settings.bouncedLight.enabled},
+            {"bounced_light_quality", k_qualities[static_cast<size_t>(settings.bouncedLight.quality)]},
             {"bloom", settings.bloom.enabled},
             {"bloom_strength", toNumber(settings.bloom.strength)},
             {"bloom_radius", toNumber(settings.bloom.radius)},
@@ -93,9 +95,17 @@ namespace vlx::editor
             {"shadow_split_lambda", toNumber(settings.shadows.splitLambda)},
             {"shadow_normal_bias", toNumber(settings.shadows.normalBias)},
             {"shadow_filter_radius", toNumber(settings.shadows.filterRadius)},
+            {"soft_sun_shadows", settings.shadows.softSun},
+            {"soft_sun_shadow_quality", k_qualities[static_cast<size_t>(settings.shadows.softSunQuality)]},
+            {"contact_shadows", settings.contactShadows.enabled},
+            {"contact_shadow_quality", k_qualities[static_cast<size_t>(settings.contactShadows.quality)]},
+            {"contact_shadow_length", toNumber(settings.contactShadows.length)},
+            {"fog_quality", k_qualities[static_cast<size_t>(settings.fog.quality)]},
+            {"wind_shadow_quality", k_qualities[static_cast<size_t>(settings.shadows.windQuality)]},
             {"local_shadows", settings.shadows.localLights},
             {"local_shadow_resolution", settings.shadows.localResolution},
             {"probes", settings.probes.enabled},
+            {"probe_detail", k_details[static_cast<size_t>(settings.probes.detail)]},
             {"probe_area_width", toNumber(settings.probes.areaWidth)},
             {"probe_area_height", toNumber(settings.probes.areaHeight)},
             {"probe_coarse_grid", settings.probes.coarseGrid},
@@ -151,6 +161,16 @@ namespace vlx::editor
         readEnum(values, "reflection_quality", k_qualities, reflections.quality);
         readClamped(values, "reflection_roughness_limit", engine::ReflectionSettings::k_minRoughnessLimit, engine::ReflectionSettings::k_maxRoughnessLimit, reflections.roughnessLimit);
 
+        settings.bouncedLight.enabled = values.value("bounced_light", settings.bouncedLight.enabled);
+        readEnum(values, "bounced_light_quality", k_qualities, settings.bouncedLight.quality);
+
+        engine::ContactShadowSettings& contactShadows = settings.contactShadows;
+        contactShadows.enabled = values.value("contact_shadows", contactShadows.enabled);
+        readEnum(values, "contact_shadow_quality", k_qualities, contactShadows.quality);
+        readClamped(values, "contact_shadow_length", engine::ContactShadowSettings::k_minLength, engine::ContactShadowSettings::k_maxLength, contactShadows.length);
+
+        readEnum(values, "fog_quality", k_qualities, settings.fog.quality);
+
         settings.bloom.enabled = values.value("bloom", settings.bloom.enabled);
         readClamped(values, "bloom_strength", 0.0f, 0.5f, settings.bloom.strength);
         readClamped(values, "bloom_radius", 0.0f, 1.0f, settings.bloom.radius);
@@ -170,6 +190,9 @@ namespace vlx::editor
         readClamped(values, "shadow_split_lambda", 0.0f, 1.0f, shadows.splitLambda);
         readClamped(values, "shadow_normal_bias", 0.0f, 10.0f, shadows.normalBias);
         readClamped(values, "shadow_filter_radius", 0.0f, 4.0f, shadows.filterRadius);
+        shadows.softSun = values.value("soft_sun_shadows", shadows.softSun);
+        readEnum(values, "soft_sun_shadow_quality", k_qualities, shadows.softSunQuality);
+        readEnum(values, "wind_shadow_quality", k_qualities, shadows.windQuality);
 
         shadows.localLights = values.value("local_shadows", shadows.localLights);
         read(values, "local_shadow_resolution", shadows.localResolution);
@@ -179,6 +202,7 @@ namespace vlx::editor
 
         engine::ProbeSettings& probes = settings.probes;
         probes.enabled = values.value("probes", probes.enabled);
+        readEnum(values, "probe_detail", k_details, probes.detail);
         readClamped(values, "probe_area_width", 2.0f, 512.0f, probes.areaWidth);
         readClamped(values, "probe_area_height", 2.0f, 256.0f, probes.areaHeight);
         probes.coarseGrid = values.value("probe_coarse_grid", probes.coarseGrid);

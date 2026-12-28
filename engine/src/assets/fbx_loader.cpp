@@ -122,15 +122,14 @@ namespace vlx::engine::assets
 {
     static_assert(sizeof(MeshVertex) == 32, "MeshVertex must have no padding for ufbx_generate_indices");
 
-    bool loadFbx(const std::filesystem::path& path, ModelData& out, const std::function<void(float)>& onProgress)
+    bool loadFbx(const std::filesystem::path& path, ModelData& out, const std::function<bool(float)>& onProgress)
     {
         constexpr float k_fileShare = 0.6f;
         constexpr uint64_t k_progressBytes = 1024 * 1024;
 
-        std::function<void(float)> reportFile = [&onProgress](float fraction)
+        std::function<bool(float)> reportFile = [&onProgress](float fraction)
         {
-            if(onProgress)
-                onProgress(fraction * k_fileShare);
+            return !onProgress || onProgress(fraction * k_fileShare);
         };
 
         ufbx_load_opts opts{};
@@ -138,10 +137,8 @@ namespace vlx::engine::assets
         opts.progress_cb.user = &reportFile;
         opts.progress_cb.fn = [](void* user, const ufbx_progress* progress)
         {
-            if(progress->bytes_total > 0)
-                (*static_cast<std::function<void(float)>*>(user))(static_cast<float>(progress->bytes_read) / static_cast<float>(progress->bytes_total));
-
-            return UFBX_PROGRESS_CONTINUE;
+            const float fraction = progress->bytes_total > 0 ? static_cast<float>(progress->bytes_read) / static_cast<float>(progress->bytes_total) : 0.0f;
+            return (*static_cast<std::function<bool(float)>*>(user))(fraction) ? UFBX_PROGRESS_CONTINUE : UFBX_PROGRESS_CANCEL;
         };
         opts.target_axes = ufbx_axes_right_handed_y_up;
         opts.target_unit_meters = 1.0f;
@@ -162,7 +159,9 @@ namespace vlx::engine::assets
 
         if(!scene)
         {
-            VLX_ERROR("Failed to load {} model: {}", utf8Path, formatError(error));
+            if(error.type != UFBX_ERROR_CANCELLED)
+                VLX_ERROR("Failed to load {} model: {}", utf8Path, formatError(error));
+
             return false;
         }
 
@@ -268,8 +267,8 @@ namespace vlx::engine::assets
         {
             const ufbx_mesh* mesh = scene->meshes.data[i];
 
-            if(onProgress)
-                onProgress(k_fileShare + (1.0f - k_fileShare) * static_cast<float>(i) / static_cast<float>(scene->meshes.count));
+            if(onProgress && !onProgress(k_fileShare + (1.0f - k_fileShare) * static_cast<float>(i) / static_cast<float>(scene->meshes.count)))
+                return false;
 
             std::string meshName = toString(mesh->name);
             if(meshName.empty() && mesh->instances.count > 0)

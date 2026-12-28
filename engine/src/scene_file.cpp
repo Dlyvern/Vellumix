@@ -1,6 +1,9 @@
 #include "engine/scene_file.hpp"
 
+#include "json_number.hpp"
+
 #include "engine/components/camera.hpp"
+#include "engine/components/fog.hpp"
 #include "engine/components/light.hpp"
 #include "engine/components/light_probes.hpp"
 #include "engine/components/missing_mesh.hpp"
@@ -9,6 +12,7 @@
 #include "engine/components/scripts.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
+#include "engine/components/wind.hpp"
 
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
@@ -16,7 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
-#include <charconv>
+#include <chrono>
 #include <exception>
 #include <fstream>
 #include <optional>
@@ -24,7 +28,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -60,16 +63,6 @@ namespace vlx::engine
             }
 
             throw std::invalid_argument("unknown primitive " + std::string(text));
-        }
-
-        double toNumber(float value)
-        {
-            std::array<char, 64> text;
-            const auto [end, error] = std::to_chars(text.data(), text.data() + text.size(), value);
-
-            double number = value;
-            std::from_chars(text.data(), end, number);
-            return number;
         }
 
         nlohmann::json toJson(const math::Vec3& value)
@@ -206,6 +199,33 @@ namespace vlx::engine
             read(json, "glowStrength", probes.glowStrength);
             read(json, "leakProtection", probes.leakProtection);
             read(json, "reactionSpeed", probes.reactionSpeed);
+        }
+
+        nlohmann::json toJson(const components::Fog& fog)
+        {
+            return {{"color", toJson(fog.color)}, {"density", toNumber(fog.density)}, {"height", toNumber(fog.height)},
+                {"fade", toNumber(fog.fade)}, {"sunGlow", toNumber(fog.sunGlow)}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::Fog& fog)
+        {
+            read(json, "color", fog.color);
+            read(json, "density", fog.density);
+            read(json, "height", fog.height);
+            read(json, "fade", fog.fade);
+            read(json, "sunGlow", fog.sunGlow);
+        }
+
+        nlohmann::json toJson(const components::Wind& wind)
+        {
+            return {{"direction", toNumber(wind.direction)}, {"strength", toNumber(wind.strength)}, {"gusts", toNumber(wind.gusts)}};
+        }
+
+        void fromJson(const nlohmann::json& json, components::Wind& wind)
+        {
+            read(json, "direction", wind.direction);
+            read(json, "strength", wind.strength);
+            read(json, "gusts", wind.gusts);
         }
 
         nlohmann::json toJson(const components::RigidBody& body)
@@ -359,6 +379,8 @@ namespace vlx::engine
                 loadComponent<components::SpotLight>(entityJson, "spotLight", entity);
                 loadComponent<components::Sky>(entityJson, "sky", entity);
                 loadComponent<components::LightProbes>(entityJson, "lightProbes", entity);
+                loadComponent<components::Fog>(entityJson, "fog", entity);
+                loadComponent<components::Wind>(entityJson, "wind", entity);
                 loadComponent<components::RigidBody>(entityJson, "rigidBody", entity);
                 loadComponent<components::BoxCollider>(entityJson, "boxCollider", entity);
                 loadComponent<components::SphereCollider>(entityJson, "sphereCollider", entity);
@@ -372,34 +394,24 @@ namespace vlx::engine
 
         void loadMissingMeshes(Scene& scene, ModelLoader& models)
         {
-            std::vector<Entity> entities;
-            scene.each<components::MissingMesh>([&entities](Entity entity, components::MissingMesh&) { entities.push_back(entity); });
-
             std::vector<assets::AssetId> ids;
-            std::unordered_map<assets::AssetId, size_t> indices;
+            std::unordered_set<assets::AssetId> known;
 
-            for(Entity entity : entities)
+            scene.each<components::MissingMesh>([&](Entity, const components::MissingMesh& missing)
             {
-                const assets::AssetId id = entity.get<components::MissingMesh>()->asset;
+                if(known.insert(missing.asset).second)
+                    ids.push_back(missing.asset);
+            });
 
-                if(indices.try_emplace(id, ids.size()).second)
-                    ids.push_back(id);
-            }
+            models.loadInBackground(ids);
+        }
 
-            const std::vector<const Model*> loaded = models.load(ids);
+        nlohmann::json describeMesh(components::MissingMesh reference, const assets::AssetDatabase& database)
+        {
+            if(const auto source = database.findPath(reference.asset))
+                reference.lastPath = core::toUtf8(source->lexically_relative(database.getRoot()).generic_u8string());
 
-            for(Entity entity : entities)
-            {
-                const components::MissingMesh& missing = *entity.get<components::MissingMesh>();
-                const Model* model = loaded[indices.at(missing.asset)];
-                const MeshId mesh = model ? models.findMesh(*model, missing.mesh) : MeshId{};
-
-                if(!mesh.valid())
-                    continue;
-
-                entity.remove<components::MissingMesh>();
-                entity.add<components::StaticMesh>(components::StaticMesh{mesh});
-            }
+            return toJson(reference);
         }
 
         std::string toText(Scene& scene, const AssetStore& assets, const assets::AssetDatabase& database, uint32_t& skippedMeshes)
@@ -420,7 +432,8 @@ namespace vlx::engine
                 if(const auto* name = entity.get<components::Name>())
                     json["name"] = name->value;
 
-                saveComponent<components::MissingMesh>(json, "staticMesh", entity);
+                if(const auto* missing = entity.get<components::MissingMesh>())
+                    json["staticMesh"] = describeMesh(*missing, database);
 
                 if(const auto* staticMesh = entity.get<components::StaticMesh>())
                 {
@@ -432,12 +445,7 @@ namespace vlx::engine
                     }
                     else if(mesh && mesh->source.isValid())
                     {
-                        components::MissingMesh reference{mesh->source, mesh->name, {}};
-
-                        if(const auto source = database.findPath(mesh->source))
-                            reference.lastPath = core::toUtf8(source->lexically_relative(database.getRoot()).generic_u8string());
-
-                        json["staticMesh"] = toJson(reference);
+                        json["staticMesh"] = describeMesh({mesh->source, mesh->name, {}}, database);
                     }
                     else
                     {
@@ -451,6 +459,8 @@ namespace vlx::engine
                 saveComponent<components::SpotLight>(json, "spotLight", entity);
                 saveComponent<components::Sky>(json, "sky", entity);
                 saveComponent<components::LightProbes>(json, "lightProbes", entity);
+                saveComponent<components::Fog>(json, "fog", entity);
+                saveComponent<components::Wind>(json, "wind", entity);
                 saveComponent<components::RigidBody>(json, "rigidBody", entity);
                 saveComponent<components::BoxCollider>(json, "boxCollider", entity);
                 saveComponent<components::SphereCollider>(json, "sphereCollider", entity);
@@ -528,6 +538,7 @@ namespace vlx::engine
 
     bool loadScene(const std::filesystem::path& path, Scene& scene, ModelLoader& models)
     {
+        const auto start = std::chrono::steady_clock::now();
         std::ifstream stream(path);
 
         if(!stream)
@@ -550,19 +561,12 @@ namespace vlx::engine
             Scene check("Check");
             loadEntities(json, check, models);
 
+            models.cancelLoading();
             scene.clear();
             loadEntities(json, scene, models);
             loadMissingMeshes(scene, models);
 
-            std::unordered_set<assets::AssetId> missingAssets;
-
-            scene.each<components::MissingMesh>([&missingAssets](Entity, components::MissingMesh& missing)
-            {
-                if(missingAssets.insert(missing.asset).second)
-                    VLX_WARN("Asset {} is missing or incomplete, last seen at {}", missing.asset.toString(), missing.lastPath);
-            });
-
-            VLX_INFO("Loaded {} entities from {}", scene.getEntityCount(), core::toUtf8(path));
+            VLX_INFO("Loaded {} entities from {} in {:.1f} ms", scene.getEntityCount(), core::toUtf8(path), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
             return true;
         }
         catch(const std::exception& error)

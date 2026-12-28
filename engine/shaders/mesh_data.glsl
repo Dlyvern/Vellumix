@@ -1,11 +1,24 @@
 #ifndef VLX_MESH_DATA_GLSL
 #define VLX_MESH_DATA_GLSL
 
+#include "wind.glsl"
+
 struct ObjectData
 {
     mat4 model;
-    mat3 normalMatrix;
+    vec3 normalX;
+    float sway;
+    vec3 normalY;
+    float foot;
+    vec3 normalZ;
+    float height;
+    vec4 vertexGrid;
 };
+
+Plant getPlant(ObjectData object, vec3 position)
+{
+    return makePlant(object.model[3].xz, position.xz, object.sway, object.foot, object.height);
+}
 
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Objects
 {

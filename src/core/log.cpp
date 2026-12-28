@@ -1,12 +1,16 @@
 #include "vellumix/core/log.hpp"
+#include "vellumix/core/log_receiver.hpp"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 #ifdef _WIN32
 #   ifndef NOMINMAX
@@ -25,7 +29,9 @@ namespace vlx::core
     namespace
     {
         std::mutex g_mutex;
-        LogSink g_sink;
+        std::vector<LogReceiver*> g_receivers;
+        std::atomic<bool> g_logsToStderr{true};
+        thread_local bool t_isDelivering = false;
 
         bool detectColourSupport()
         {
@@ -42,19 +48,6 @@ namespace vlx::core
 #endif
         }
 
-        const char* levelName(LogLevel level)
-        {
-            switch (level)
-            {
-                case LogLevel::Trace: return "trace";
-                case LogLevel::Info: return "info";
-                case LogLevel::Warn: return "warn";
-                case LogLevel::Error: return "error";
-            }
-
-            return "?????";
-        }
-
         const char* levelColour(LogLevel level)
         {
             switch (level)
@@ -68,31 +61,59 @@ namespace vlx::core
             return "";
         }
 
-        void defaultSink(LogLevel level, std::string_view message)
+        void writeToStderr(LogLevel level, std::string_view message)
         {
+            if (!g_logsToStderr)
+                return;
+
             static const bool useColour = detectColourSupport();
 
+            const char* const name = getLogLevelName(level).data();
             const int length = static_cast<int>(message.size());
 
             if (!useColour)
             {
-                std::fprintf(stderr, "[%s] %.*s\n", levelName(level), length, message.data());
+                std::fprintf(stderr, "[%s] %.*s\n", name, length, message.data());
                 return;
             }
 
             const char* const reset = "\x1b[0m";
 
             if (level == LogLevel::Warn || level == LogLevel::Error)
-                std::fprintf(stderr, "%s[%s] %.*s%s\n", levelColour(level), levelName(level), length, message.data(), reset);
+                std::fprintf(stderr, "%s[%s] %.*s%s\n", levelColour(level), name, length, message.data(), reset);
             else
-                std::fprintf(stderr, "%s[%s]%s %.*s\n", levelColour(level), levelName(level), reset, length, message.data());
+                std::fprintf(stderr, "%s[%s]%s %.*s\n", levelColour(level), name, reset, length, message.data());
         }
     }
 
-    void setLogSink(LogSink sink)
+    std::string_view getLogLevelName(LogLevel level)
+    {
+        switch (level)
+        {
+            case LogLevel::Trace: return "trace";
+            case LogLevel::Info: return "info";
+            case LogLevel::Warn: return "warn";
+            case LogLevel::Error: return "error";
+        }
+
+        return "?????";
+    }
+
+    LogReceiver::LogReceiver(Function function) : m_function(std::move(function))
     {
         std::lock_guard lock(g_mutex);
-        g_sink = std::move(sink);
+        g_receivers.push_back(this);
+    }
+
+    LogReceiver::~LogReceiver()
+    {
+        std::lock_guard lock(g_mutex);
+        std::erase(g_receivers, this);
+    }
+
+    void setLogToStderr(bool enabled)
+    {
+        g_logsToStderr = enabled;
     }
 
     void logMessage(LogLevel level, std::string_view message)
@@ -109,6 +130,12 @@ namespace vlx::core
         constexpr std::chrono::seconds k_repeatInterval{5};
 
         static std::array<PrintedMessage, k_rememberedMessages> printedMessages;
+
+        if (t_isDelivering)
+        {
+            writeToStderr(level, message);
+            return;
+        }
 
         std::lock_guard lock(g_mutex);
         std::string messageWithCount;
@@ -136,9 +163,15 @@ namespace vlx::core
             printed = {level, hash, now, 0};
         }
 
-        if (g_sink)
-            g_sink(level, message);
-        else
-            defaultSink(level, message);
+        writeToStderr(level, message);
+
+        const LogMessage delivered{std::chrono::system_clock::now(), level, message};
+
+        t_isDelivering = true;
+
+        for (LogReceiver* receiver : g_receivers)
+            receiver->m_function(delivered);
+
+        t_isDelivering = false;
     }
 } //namespace vlx::core

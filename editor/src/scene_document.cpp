@@ -6,6 +6,7 @@
 
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
+#include "vellumix/platform/diagnostics.hpp"
 
 #include <algorithm>
 #include <format>
@@ -56,7 +57,7 @@ namespace vlx::editor
     void SceneDocument::setScene(engine::Scene* scene)
     {
         m_scene = scene;
-        m_path.clear();
+        setPath({});
         rememberSaved();
     }
 
@@ -283,10 +284,11 @@ namespace vlx::editor
 
     void SceneDocument::newScene()
     {
+        m_models.cancelLoading();
         m_scene->clear();
         createDefaultScene(*m_scene);
 
-        m_path.clear();
+        setPath({});
         m_replaced = true;
         rememberSaved();
     }
@@ -299,7 +301,7 @@ namespace vlx::editor
             return;
         }
 
-        m_path = path;
+        setPath(path);
         m_replaced = true;
         rememberSaved();
     }
@@ -322,7 +324,7 @@ namespace vlx::editor
         if(!engine::saveScene(target, *m_scene, m_assets, m_database))
             return false;
 
-        m_path = target;
+        setPath(target);
         m_database.scan(m_project->getAssetsDirectory());
         rememberSaved();
 
@@ -414,6 +416,14 @@ namespace vlx::editor
         std::filesystem::path path = m_project->getAssetsDirectory() / "scenes" / core::fromUtf8(name);
         path += engine::k_sceneExtension;
         return path;
+    }
+
+    void SceneDocument::setPath(const std::filesystem::path& path)
+    {
+        m_path = path;
+
+        const std::filesystem::path shown = m_project && !path.empty() ? path.lexically_proximate(m_project->getRoot()) : path;
+        platform::Diagnostics::setLine("Scene", shown.empty() ? "not saved yet" : core::toUtf8(shown.generic_u8string()));
     }
 
     void SceneDocument::rememberSaved()

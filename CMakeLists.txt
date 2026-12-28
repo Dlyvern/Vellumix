@@ -9,6 +9,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 include(cmake/CompileShaders.cmake)
 include(cmake/Dlss.cmake)
 
+if(MSVC)
+    add_compile_options($<$<CONFIG:Release>:/Z7>)
+    add_link_options($<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF> $<$<CONFIG:Release>:/PDBALTPATH:$<TARGET_PROPERTY:NAME>.pdb>)
+endif()
+
 add_subdirectory(vendor SYSTEM)
 
 add_subdirectory(src)
@@ -30,3 +35,5 @@ add_subdirectory(project)
 add_subdirectory(ui)
 
 add_subdirectory(hub)
+
+add_subdirectory(tests)

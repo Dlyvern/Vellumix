@@ -4,6 +4,8 @@ if(NOT GLSLC)
     message(FATAL_ERROR "glslc not found. Install the Vulkan SDK, or pass -DGLSLC=<path to glslc>.")
 endif()
 
+option(VLX_SHADER_DEBUG_INFO "Keep the GLSL source inside Release shaders, so NVIDIA Nsight can point to source lines" OFF)
+
 set(VLX_SHADER_INCLUDE_DIR ${CMAKE_CURRENT_LIST_DIR}/../shaders)
 cmake_path(ABSOLUTE_PATH VLX_SHADER_INCLUDE_DIR NORMALIZE)
 
@@ -29,7 +31,7 @@ function(vlx_compile_shaders target)
 
         add_custom_command(
             OUTPUT  ${output}
-            COMMAND ${GLSLC} --target-env=vulkan1.3 $<$<CONFIG:Debug>:-g> ${include_options} -MD -MF ${output}.d -o ${output} ${source}
+            COMMAND ${GLSLC} --target-env=vulkan1.3 $<$<OR:$<CONFIG:Debug>,$<BOOL:${VLX_SHADER_DEBUG_INFO}>>:-g> ${include_options} -MD -MF ${output}.d -o ${output} ${source}
             DEPENDS ${source}
             DEPFILE ${output}.d
             COMMENT "Compiling shader ${name}"

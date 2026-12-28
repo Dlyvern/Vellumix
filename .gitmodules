@@ -31,3 +31,6 @@
 [submodule "vendor/jolt"]
 	path = vendor/jolt
 	url = https://github.com/jrouwe/JoltPhysics.git
+[submodule "vendor/doctest"]
+	path = vendor/doctest
+	url = https://github.com/doctest/doctest.git

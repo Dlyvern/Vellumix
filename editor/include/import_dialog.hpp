@@ -7,9 +7,11 @@
 
 #include "vellumix/ui/button.hpp"
 #include "vellumix/ui/checkbox.hpp"
+#include "vellumix/ui/color_picker.hpp"
 #include "vellumix/ui/combo_box.hpp"
 #include "vellumix/ui/dialog.hpp"
 #include "vellumix/ui/label.hpp"
+#include "vellumix/ui/slider.hpp"
 #include "vellumix/ui/tab_bar.hpp"
 #include "vellumix/ui/text_field.hpp"
 #include "vellumix/ui/tree_view.hpp"
@@ -33,16 +35,28 @@ namespace vlx::editor
     private:
         using MaterialGuess = engine::ModelImport::MaterialGuess;
 
+        struct SliderRow
+        {
+            ui::Widget* row{nullptr};
+            ui::Slider* slider{nullptr};
+            ui::Label* value{nullptr};
+        };
+
         void addSummary(ui::Widget& parent);
         void addLists(ui::Widget& parent);
         void addMaterialOptions(ui::Widget& parent);
         void addMeshOptions(ui::Widget& parent);
         static ui::Widget& addRow(ui::Widget& parent, std::string_view name);
+        static SliderRow addSliderRow(ui::Widget& parent, std::string_view name, const std::string& tooltip);
 
         void showSummary();
         void showList();
         void showNames();
         void showOptions();
+        void showMaterialSliders(const std::vector<size_t>& selection);
+        void showSway(const std::vector<size_t>& selection);
+        template<typename GetValue>
+        static void showSlider(const SliderRow& row, const std::vector<size_t>& selection, const GetValue& getValue);
         static void showChoice(ui::ComboBox& box, std::vector<std::string> choices, std::optional<size_t> selected);
 
         bool showsMaterials() const;
@@ -59,7 +73,10 @@ namespace vlx::editor
         void changeSurface(size_t choice);
         void changeSides(bool doubleSided);
         void changeCompression(size_t choice);
+        void changeMaterials(float engine::assets::MaterialSettings::* setting, float value);
+        void changeSubsurfaceColor(ui::Color color);
         void changeDetail(size_t choice);
+        void changeSway(float sway);
         void apply();
 
         engine::ModelLoader& m_models;
@@ -81,8 +98,13 @@ namespace vlx::editor
         ui::Checkbox* m_doubleSided{nullptr};
         ui::Widget* m_textureOptions{nullptr};
         ui::ComboBox* m_compression{nullptr};
+        SliderRow m_subsurface;
+        ui::Widget* m_subsurfaceColorOptions{nullptr};
+        ui::ColorPicker* m_subsurfaceColor{nullptr};
+        SliderRow m_flutter;
         ui::Widget* m_meshOptions{nullptr};
         ui::ComboBox* m_detail{nullptr};
+        SliderRow m_sway;
 
         ui::Button* m_apply{nullptr};
     };

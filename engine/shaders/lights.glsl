@@ -17,14 +17,19 @@ LightCluster findCluster(SceneData scene, vec2 fragCoord, vec3 position)
     return scene.lightClusters.items[(cluster.z * k_clusterCounts.y + cluster.y) * k_clusterCounts.x + cluster.x];
 }
 
-vec3 lightIlluminance(Light light, vec3 toLight, vec3 l)
+float lightShare(Light light, float distanceSquared, vec3 l)
 {
-    float distanceSquared = dot(toLight, toLight);
     float ratio = distanceSquared / (light.range * light.range);
     float window = clamp(1.0 - ratio * ratio, 0.0, 1.0);
     float cone = clamp(dot(-l, light.direction) * light.coneScale + light.coneOffset, 0.0, 1.0);
 
-    return light.intensity * window * window * cone * cone / max(distanceSquared, k_minLightDistance * k_minLightDistance);
+    return window * window * cone * cone;
+}
+
+vec3 lightIlluminance(Light light, vec3 toLight, vec3 l)
+{
+    float distanceSquared = dot(toLight, toLight);
+    return light.intensity * lightShare(light, distanceSquared, l) / max(distanceSquared, k_minLightDistance * k_minLightDistance);
 }
 
 #endif

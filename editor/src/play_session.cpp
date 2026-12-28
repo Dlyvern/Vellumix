@@ -1,5 +1,7 @@
 #include "play_session.hpp"
 
+#include "vellumix/platform/diagnostics.hpp"
+
 #include <utility>
 
 namespace vlx::editor
@@ -16,6 +18,7 @@ namespace vlx::editor
 
         m_paused = false;
         m_stepRequested = false;
+        platform::Diagnostics::setLine("Play mode", "running");
 
         m_copy = &m_world.copyScene(m_edited);
         m_models.setOpenScenes({&m_edited, m_copy});
@@ -32,12 +35,16 @@ namespace vlx::editor
         m_simulation.stop();
         m_models.setOpenScenes({&m_edited});
         m_world.destroyScene(*std::exchange(m_copy, nullptr));
+        platform::Diagnostics::removeLine("Play mode");
     }
 
     void PlaySession::togglePause()
     {
-        if(m_copy)
-            m_paused = !m_paused;
+        if(!m_copy)
+            return;
+
+        m_paused = !m_paused;
+        platform::Diagnostics::setLine("Play mode", m_paused ? "paused" : "running");
     }
 
     void PlaySession::step()
@@ -47,6 +54,7 @@ namespace vlx::editor
 
         m_paused = true;
         m_stepRequested = true;
+        platform::Diagnostics::setLine("Play mode", "paused");
     }
 
     void PlaySession::update(float deltaTime, const platform::Input& input)

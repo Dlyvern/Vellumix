@@ -34,7 +34,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Pr
     uint reflectionSkyTexture;
     uint gridCount;
     float leakProtection;
-    uint columns;
+    uint columnBits;
     ProbeFades fades;
 };
 

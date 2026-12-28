@@ -28,6 +28,12 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Oc
     uint levels[k_occlusionLevels];
 };
 
+struct PixelToView
+{
+    vec2 scale;
+    vec2 offset;
+};
+
 vec3 encodeTilt(vec3 tilt)
 {
     return tilt / k_tiltRange + k_tiltCentre;
@@ -43,13 +49,18 @@ float loadDepth(OcclusionData data, uint level, ivec2 texel)
     return texelFetch(sampler2D(textures[nonuniformEXT(data.levels[level])], samplers[k_samplerNearestClamp]), texel, 0).r;
 }
 
-vec3 viewPosition(OcclusionData data, vec2 pixel, float depth)
+PixelToView pixelToView(OcclusionData data)
 {
-    vec2 ndc = pixel / vec2(data.size) * 2.0 - 1.0;
-    return vec3(ndc * depth / data.projectionScale, depth);
+    vec2 edge = 1.0 / data.projectionScale;
+    return PixelToView(2.0 * edge / vec2(data.size), -edge);
 }
 
-vec3 surfaceStep(OcclusionData data, ivec2 pixel, vec3 position, ivec2 axis)
+vec3 viewPosition(PixelToView toView, vec2 pixel, float depth)
+{
+    return vec3((pixel * toView.scale + toView.offset) * depth, depth);
+}
+
+vec3 surfaceStep(OcclusionData data, PixelToView toView, ivec2 pixel, vec3 position, ivec2 axis)
 {
     ivec2 last = data.size - 1;
     float before = loadDepth(data, 0u, max(pixel - axis, ivec2(0)));
@@ -67,15 +78,15 @@ vec3 surfaceStep(OcclusionData data, ivec2 pixel, vec3 position, ivec2 axis)
         errorAfter = k_unusableStep;
 
     if(errorBefore < errorAfter)
-        return position - viewPosition(data, vec2(pixel - axis) + 0.5, before);
+        return position - viewPosition(toView, vec2(pixel - axis) + 0.5, before);
 
-    return viewPosition(data, vec2(pixel + axis) + 0.5, after) - position;
+    return viewPosition(toView, vec2(pixel + axis) + 0.5, after) - position;
 }
 
-vec3 viewNormal(OcclusionData data, ivec2 pixel, vec3 position)
+vec3 viewNormal(OcclusionData data, PixelToView toView, ivec2 pixel, vec3 position)
 {
-    vec3 across = surfaceStep(data, pixel, position, ivec2(1, 0));
-    vec3 along = surfaceStep(data, pixel, position, ivec2(0, 1));
+    vec3 across = surfaceStep(data, toView, pixel, position, ivec2(1, 0));
+    vec3 along = surfaceStep(data, toView, pixel, position, ivec2(0, 1));
     vec3 normal = normalize(cross(across, along));
 
     return dot(normal, position) > 0.0 ? -normal : normal;

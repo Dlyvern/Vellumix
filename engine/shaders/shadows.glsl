@@ -40,7 +40,7 @@ float filterShadow(uint textureIndex, vec2 uv, float depth, vec2 spacing)
     return lit / 9.0;
 }
 
-float sampleCascade(SceneData scene, uint cascade, vec3 position, vec3 normal)
+float sampleCascade(SceneData scene, uint cascade, vec3 position, vec3 normal, bool onlyNear)
 {
     vec3 offsetPosition = position + normal * scene.shadows.normalBias * scene.shadows.cascadeTexelSizes[cascade];
     vec4 projected = scene.shadows.cascadeMatrices[cascade] * vec4(offsetPosition, 1.0);
@@ -54,10 +54,16 @@ float sampleCascade(SceneData scene, uint cascade, vec3 position, vec3 normal)
 
     vec2 atlasUv = (uv + vec2(cascade & 1u, cascade >> 1u)) * 0.5;
 
-    return filterShadow(scene.shadows.sunTexture, atlasUv, projected.z, vec2(scene.shadows.filterRadius * scene.shadows.sunTexelSize));
+    vec2 spacing = vec2(scene.shadows.filterRadius * scene.shadows.sunTexelSize);
+    float lit = filterShadow(scene.shadows.sunTexture, atlasUv, projected.z, spacing);
+
+    if(!onlyNear || lit >= 1.0)
+        return lit;
+
+    return 1.0 + lit - filterShadow(scene.shadows.sunTexture, atlasUv, projected.z - scene.shadows.cascadeNearBlockers[cascade], spacing);
 }
 
-float sunShadow(SceneData scene, vec3 position, vec3 normal)
+float sunShadow(SceneData scene, vec3 position, vec3 normal, bool onlyNear)
 {
     if(scene.shadows.sunTexture == k_noTexture)
         return 1.0;
@@ -67,7 +73,7 @@ float sunShadow(SceneData scene, vec3 position, vec3 normal)
     if(cascade >= k_cascadeCount)
         return 1.0;
 
-    float lit = sampleCascade(scene, cascade, position, normal);
+    float lit = sampleCascade(scene, cascade, position, normal, onlyNear);
 
     float viewDepth = viewDepthOf(scene, position);
     float splitFar = scene.shadows.cascadeSplits[cascade];
@@ -76,7 +82,7 @@ float sunShadow(SceneData scene, vec3 position, vec3 normal)
 
     if(blend < 1.0)
     {
-        float next = cascade + 1u < k_cascadeCount ? sampleCascade(scene, cascade + 1u, position, normal) : 1.0;
+        float next = cascade + 1u < k_cascadeCount ? sampleCascade(scene, cascade + 1u, position, normal, onlyNear) : 1.0;
         lit = mix(next, lit, blend);
     }
 
@@ -113,17 +119,22 @@ uint selectCubeFace(vec3 direction)
     return direction.z >= 0.0 ? 4u : 5u;
 }
 
-float localShadow(SceneData scene, Light light, vec3 position, vec3 normal)
+ShadowTile findLocalTile(SceneData scene, Light light, vec3 position)
 {
-    if(light.shadowTileCount == 0u)
-        return 1.0;
-
     uint index = light.shadowTile;
 
     if(light.shadowTileCount > 1u)
         index += selectCubeFace(position - light.position);
 
-    ShadowTile tile = scene.shadows.localTiles.items[index];
+    return scene.shadows.localTiles.items[index];
+}
+
+float localShadow(SceneData scene, Light light, vec3 position, vec3 normal)
+{
+    if(light.shadowTileCount == 0u)
+        return 1.0;
+
+    ShadowTile tile = findLocalTile(scene, light, position);
 
     float lightDepth = (tile.matrix * vec4(position, 1.0)).w;
     vec3 offsetPosition = position + normal * (scene.shadows.normalBias * tile.texelPerMetre * lightDepth);

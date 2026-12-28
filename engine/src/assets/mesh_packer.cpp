@@ -1,0 +1,167 @@
+#include "assets/mesh_packer.hpp"
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <utility>
+
+namespace vlx::engine::assets
+{
+    namespace
+    {
+        constexpr uint32_t k_positionBits = 24;
+        constexpr uint32_t k_normalBits = 12;
+        constexpr float k_normalMiddle = 2047.0f;
+        constexpr size_t k_maxShortVertices = 65536;
+    } //namespace
+
+    MeshPacker::MeshPacker(MeshData& mesh) : m_mesh(mesh), m_grid(makeGrid(getBounds()))
+    {
+
+    }
+
+    void MeshPacker::snapPositions()
+    {
+        for(MeshVertex& vertex : m_mesh.vertices)
+        {
+            const std::array<uint32_t, 3> steps = getSteps(vertex.position);
+            vertex.position = m_grid.origin + math::Vec3(steps[0], steps[1], steps[2]) * m_grid.step;
+        }
+    }
+
+    PackedMesh MeshPacker::pack()
+    {
+        constexpr uint32_t k_byte = 0xFF;
+
+        PackedMesh packed;
+        packed.grid = m_grid;
+        packed.bounds = getBounds();
+        packed.hasShortIndices = m_mesh.vertices.size() <= k_maxShortVertices;
+        packed.indexWords = packed.hasShortIndices ? packIndices() : std::move(m_mesh.indices);
+        packed.vertices.reserve(m_mesh.vertices.size());
+
+        for(const MeshVertex& vertex : m_mesh.vertices)
+        {
+            PackedVertex& target = packed.vertices.emplace_back();
+            target.positionAndNormal = getSteps(vertex.position);
+            target.uv = vertex.uv;
+
+            const uint32_t normal = packNormal(vertex.normal);
+
+            for(uint32_t i = 0; i < 3; ++i)
+                target.positionAndNormal[i] |= (normal >> (i * 8) & k_byte) << k_positionBits;
+        }
+
+        packed.name = std::move(m_mesh.name);
+        packed.groups = std::move(m_mesh.groups);
+        packed.parts = std::move(m_mesh.parts);
+        return packed;
+    }
+
+    VertexGrid MeshPacker::makeGrid(const math::AABB& bounds)
+    {
+        constexpr double k_smallestExtent = 1e-6;
+        constexpr double k_maxSteps = (1u << k_positionBits) - 2;
+
+        double extent = k_smallestExtent;
+
+        for(int axis = 0; axis < 3; ++axis)
+            extent = std::max(extent, static_cast<double>(bounds.max[axis]) - bounds.min[axis]);
+
+        int exponent = 0;
+        std::frexp(extent / k_maxSteps, &exponent);
+
+        VertexGrid grid;
+        grid.step = std::ldexp(1.0f, exponent);
+
+        for(int axis = 0; axis < 3; ++axis)
+            grid.origin[axis] = static_cast<float>(std::floor(static_cast<double>(bounds.min[axis]) / grid.step) * grid.step);
+
+        return grid;
+    }
+
+    uint32_t MeshPacker::packNormal(const math::Vec3& normal)
+    {
+        const float sum = std::abs(normal.x) + std::abs(normal.y) + std::abs(normal.z);
+        float x = sum > 0.0f ? normal.x / sum : 0.0f;
+        float z = sum > 0.0f ? normal.z / sum : 0.0f;
+
+        if(normal.y < 0.0f)
+        {
+            const float foldedX = std::copysign(1.0f - std::abs(z), x);
+            z = std::copysign(1.0f - std::abs(x), z);
+            x = foldedX;
+        }
+
+        const math::Vec3 wanted = sum > 0.0f ? math::normalize(normal) : math::Vec3(0.0f, 1.0f, 0.0f);
+        const float lowX = std::floor(x * k_normalMiddle + k_normalMiddle);
+        const float lowZ = std::floor(z * k_normalMiddle + k_normalMiddle);
+
+        uint32_t best = 0;
+        float smallestError = FLT_MAX;
+
+        for(const float candidateX : {lowX, std::min(lowX + 1.0f, 2.0f * k_normalMiddle)})
+        {
+            for(const float candidateZ : {lowZ, std::min(lowZ + 1.0f, 2.0f * k_normalMiddle)})
+            {
+                const math::Vec3 difference = unpackNormal(candidateX, candidateZ) - wanted;
+                const float error = math::dot(difference, difference);
+
+                if(error < smallestError)
+                {
+                    smallestError = error;
+                    best = static_cast<uint32_t>(candidateX) | static_cast<uint32_t>(candidateZ) << k_normalBits;
+                }
+            }
+        }
+
+        return best;
+    }
+
+    math::Vec3 MeshPacker::unpackNormal(float x, float z)
+    {
+        x = x / k_normalMiddle - 1.0f;
+        z = z / k_normalMiddle - 1.0f;
+
+        const float y = 1.0f - std::abs(x) - std::abs(z);
+        const float fold = std::max(-y, 0.0f);
+
+        return math::normalize(math::Vec3(x + (x >= 0.0f ? -fold : fold), y, z + (z >= 0.0f ? -fold : fold)));
+    }
+
+    math::AABB MeshPacker::getBounds() const
+    {
+        if(m_mesh.vertices.empty())
+            return {};
+
+        math::AABB bounds{m_mesh.vertices.front().position, m_mesh.vertices.front().position};
+
+        for(const MeshVertex& vertex : m_mesh.vertices)
+        {
+            bounds.min = math::min(bounds.min, vertex.position);
+            bounds.max = math::max(bounds.max, vertex.position);
+        }
+
+        return bounds;
+    }
+
+    std::array<uint32_t, 3> MeshPacker::getSteps(const math::Vec3& position) const
+    {
+        std::array<uint32_t, 3> steps{};
+
+        for(int axis = 0; axis < 3; ++axis)
+            steps[axis] = static_cast<uint32_t>(std::round((static_cast<double>(position[axis]) - m_grid.origin[axis]) / m_grid.step));
+
+        return steps;
+    }
+
+    std::vector<uint32_t> MeshPacker::packIndices() const
+    {
+        std::vector<uint32_t> words((m_mesh.indices.size() + 1) / 2, 0);
+
+        for(size_t i = 0; i < m_mesh.indices.size(); ++i)
+            words[i / 2] |= m_mesh.indices[i] << (i % 2 * 16);
+
+        return words;
+    }
+} //namespace vlx::engine::assets

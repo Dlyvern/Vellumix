@@ -7,9 +7,11 @@
 #include "engine/upload.hpp"
 
 #include "assets/mesh_optimizer.hpp"
+#include "assets/mesh_packer.hpp"
 #include "assets/model_cache.hpp"
-#include "assets/shared_corners.hpp"
 #include "assets/texture_cache.hpp"
+#include "load_budget.hpp"
+#include "model_reader.hpp"
 #include "model_textures.hpp"
 
 #include "vellumix/core/log.hpp"
@@ -18,8 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <format>
-#include <future>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -29,23 +30,57 @@ namespace vlx::engine
 {
     namespace
     {
-        constexpr GeometrySize k_minGeometry{.vertices = 64 * 1024, .indices = 256 * 1024, .groups = 2 * 1024};
-        constexpr GeometrySize k_maxGeometry{.vertices = 8 * 1024 * 1024, .indices = 64 * 1024 * 1024, .groups = 512 * 1024};
-
-        template<typename T>
-        void makeNamesUnique(std::vector<T>& items)
-        {
-            std::unordered_set<std::string> names;
-
-            for(T& item : items)
-            {
-                const std::string original = item.name;
-
-                for(int number = 2; !names.insert(item.name).second; ++number)
-                    item.name = std::format("{}#{}", original, number);
-            }
-        }
+        constexpr GeometrySize k_minGeometry{.vertices = 64 * 1024, .indexWords = 128 * 1024, .groups = 2 * 1024};
+        constexpr GeometrySize k_maxGeometry{.vertices = 8 * 1024 * 1024, .indexWords = 64 * 1024 * 1024, .groups = 512 * 1024};
     } //namespace
+
+    struct ModelLoader::LoadingModel
+    {
+        std::filesystem::path path;
+        assets::AssetId source;
+        uint64_t sourceBytes{0};
+        std::vector<LoadedCallback> onLoaded;
+
+        std::unique_ptr<ModelReader> reader;
+        std::optional<ModelReader::Result> read;
+
+        assets::ImportSettings settings;
+        LoadedModel loaded;
+        MeshUpload upload;
+        bool hasSmallTextures{false};
+        Clock::duration uploadTime{0};
+
+        bool isStarted() const
+        {
+            return reader || read;
+        }
+
+        float getFraction() const
+        {
+            constexpr float k_readShare = 0.8f;
+
+            if(reader)
+                return reader->getFraction() * k_readShare;
+
+            if(!read || read->model.packedMeshes.empty())
+                return 0.0f;
+
+            return k_readShare + (1.0f - k_readShare) * static_cast<float>(upload.meshes.size()) / static_cast<float>(read->model.packedMeshes.size());
+        }
+
+        std::string getStep() const
+        {
+            const std::string name = core::toUtf8(path.stem());
+
+            if(reader && reader->getStep() == ModelReader::Step::Importing)
+                return "Importing " + name;
+
+            if(reader && reader->getStep() == ModelReader::Step::MakingLevels)
+                return "Making detail levels of " + name;
+
+            return "Loading " + name;
+        }
+    };
 
     ModelLoader::ModelLoader(gpu::Device& device, AssetStore& assets, const assets::AssetDatabase& database, core::ThreadPool& threadPool) : m_device(device), m_assets(assets), m_database(database), m_threadPool(threadPool)
     {
@@ -56,97 +91,345 @@ namespace vlx::engine
 
     const Model* ModelLoader::load(const std::filesystem::path& path)
     {
-        startProgress(LoadProgress::Phase::Scene);
-
-        const Model* model = loadFile(path);
-
-        report(1.0f);
-        return model;
-    }
-
-    const Model* ModelLoader::load(assets::AssetId id)
-    {
-        return load(std::span(&id, 1)).front();
-    }
-
-    std::vector<const Model*> ModelLoader::load(std::span<const assets::AssetId> ids)
-    {
-        struct WantedModel
-        {
-            std::optional<std::filesystem::path> path;
-            uint64_t bytes{0};
-        };
-
-        std::vector<WantedModel> wanted;
-        wanted.reserve(ids.size());
-
-        uint64_t totalBytes = 0;
-
-        for(const assets::AssetId id : ids)
-        {
-            WantedModel& model = wanted.emplace_back();
-            model.path = m_database.findPath(id);
-
-            if(!model.path)
-                continue;
-
-            if(const std::optional<assets::FileStamp> stamp = assets::readFileStamp(*model.path))
-                model.bytes = stamp->size;
-
-            totalBytes += model.bytes;
-        }
-
-        startProgress(LoadProgress::Phase::Scene);
-
-        for(const WantedModel& model : wanted)
-        {
-            m_modelShare = totalBytes > 0 ? static_cast<float>(static_cast<double>(model.bytes) / static_cast<double>(totalBytes)) : 0.0f;
-
-            if(model.path)
-                loadFile(*model.path);
-
-            m_modelStart += m_modelShare;
-        }
-
-        report(1.0f);
-
-        std::vector<const Model*> models;
-        models.reserve(wanted.size());
-
-        for(const WantedModel& model : wanted)
-        {
-            const auto found = model.path ? m_models.find(model.path->lexically_normal()) : m_models.end();
-            models.push_back(found != m_models.end() ? &found->second.model : nullptr);
-        }
-
-        return models;
-    }
-
-    const Model* ModelLoader::loadFile(const std::filesystem::path& path)
-    {
         const std::filesystem::path key = path.lexically_normal();
-        auto found = m_models.find(key);
+
+        if(!m_models.contains(key))
+        {
+            request(key);
+
+            const auto place = findLoading(key);
+            const std::unique_ptr<LoadingModel> loading = std::move(*place);
+            m_loadingModels.erase(place);
+
+            LoadBudget budget = LoadBudget::unlimited();
+            complete(*loading, advance(*loading, budget));
+        }
+
+        const auto found = m_models.find(key);
 
         if(found == m_models.end())
-        {
-            LoadedModel loaded;
-
-            if(!upload(key, loaded))
-            {
-                remove(loaded.model);
-                return nullptr;
-            }
-
-            if(loaded.textures->isComplete())
-                warnIfFull();
-            else
-                m_loading.push_back(key);
-
-            found = m_models.emplace(key, std::move(loaded)).first;
-        }
+            return nullptr;
 
         found->second.lastUse = ++m_useCounter;
         return &found->second.model;
+    }
+
+    void ModelLoader::loadInBackground(const std::filesystem::path& path, LoadedCallback onLoaded)
+    {
+        const std::filesystem::path key = path.lexically_normal();
+
+        if(const auto found = m_models.find(key); found != m_models.end())
+        {
+            found->second.lastUse = ++m_useCounter;
+
+            if(onLoaded)
+                onLoaded(found->second.model);
+
+            return;
+        }
+
+        LoadingModel& loading = request(key);
+
+        if(onLoaded)
+            loading.onLoaded.push_back(std::move(onLoaded));
+    }
+
+    void ModelLoader::loadInBackground(std::span<const assets::AssetId> ids)
+    {
+        for(const assets::AssetId id : ids)
+        {
+            if(const std::optional<std::filesystem::path> path = m_database.findPath(id))
+                loadInBackground(*path);
+        }
+
+        m_placesMeshes = true;
+        m_reportsMissing = true;
+    }
+
+    ModelLoader::LoadingModels::iterator ModelLoader::findLoading(const std::filesystem::path& key)
+    {
+        return std::ranges::find_if(m_loadingModels, [&key](const std::unique_ptr<LoadingModel>& loading) { return loading->path == key; });
+    }
+
+    const ModelLoader::LoadedModel* ModelLoader::findLoaded(assets::AssetId id) const
+    {
+        const std::optional<std::filesystem::path> path = m_database.findPath(id);
+        const auto found = path ? m_models.find(path->lexically_normal()) : m_models.end();
+        return found != m_models.end() ? &found->second : nullptr;
+    }
+
+    ModelLoader::LoadingModel& ModelLoader::request(const std::filesystem::path& key)
+    {
+        if(const auto existing = findLoading(key); existing != m_loadingModels.end())
+            return **existing;
+
+        LoadingModel& loading = *m_loadingModels.emplace_back(std::make_unique<LoadingModel>());
+        loading.path = key;
+        loading.source = m_database.findId(key).value_or(assets::AssetId{});
+
+        if(const std::optional<assets::FileStamp> stamp = assets::readFileStamp(key))
+            loading.sourceBytes = stamp->size;
+
+        if(!loading.source.isValid())
+            VLX_WARN("{} is not a project asset, scenes can not save its meshes", core::toUtf8(key));
+
+        return loading;
+    }
+
+    void ModelLoader::startReading()
+    {
+        constexpr size_t k_maxModels = 8;
+        constexpr uint64_t k_maxSourceBytes = 512 * 1024 * 1024;
+
+        size_t models = 0;
+        uint64_t sourceBytes = 0;
+
+        for(const std::unique_ptr<LoadingModel>& loading : m_loadingModels)
+        {
+            sourceBytes += loading->sourceBytes;
+
+            if(++models > k_maxModels || (models > 1 && sourceBytes > k_maxSourceBytes))
+                return;
+
+            startReading(*loading);
+        }
+    }
+
+    void ModelLoader::startReading(LoadingModel& loading)
+    {
+        if(!loading.isStarted())
+            loading.reader = std::make_unique<ModelReader>(m_threadPool, ModelReader::Source{loading.path, loading.source, m_database.getCacheDirectory()});
+    }
+
+    void ModelLoader::loadModels(LoadBudget& budget)
+    {
+        startReading();
+
+        for(size_t i = 0; i < m_loadingModels.size() && m_loadingModels[i]->isStarted() && !budget.isSpent();)
+        {
+            const LoadState state = advance(*m_loadingModels[i], budget);
+
+            if(state == LoadState::Waiting)
+            {
+                ++i;
+                continue;
+            }
+
+            const std::unique_ptr<LoadingModel> loading = std::move(m_loadingModels[i]);
+            m_loadingModels.erase(m_loadingModels.begin() + static_cast<std::ptrdiff_t>(i));
+            m_finishedModelBytes += loading->sourceBytes;
+
+            complete(*loading, state);
+            startReading();
+            i = 0;
+        }
+    }
+
+    ModelLoader::LoadState ModelLoader::advance(LoadingModel& loading, LoadBudget& budget)
+    {
+        constexpr std::chrono::milliseconds k_reportInterval{30};
+
+        if(!loading.read)
+        {
+            startReading(loading);
+
+            while(!loading.reader->waitFor(budget.isUnlimited() ? k_reportInterval : std::chrono::milliseconds(0)))
+            {
+                if(!budget.isUnlimited())
+                    return LoadState::Waiting;
+
+                reportModels();
+            }
+
+            loading.read = loading.reader->take();
+            loading.reader.reset();
+
+            if(!loading.read)
+                return LoadState::Failed;
+
+            prepareUpload(loading);
+        }
+
+        const Clock::time_point start = Clock::now();
+        const std::vector<assets::PackedMesh>& meshes = loading.read->model.packedMeshes;
+        LoadState state = LoadState::Loaded;
+
+        if(!loading.hasSmallTextures)
+        {
+            loading.hasSmallTextures = loading.loaded.textures->addSmallVersions(loading.loaded.model, budget);
+
+            if(!loading.hasSmallTextures)
+                state = LoadState::Waiting;
+        }
+
+        while(state == LoadState::Loaded && loading.upload.meshes.size() < meshes.size())
+        {
+            const assets::PackedMesh& mesh = meshes[loading.upload.meshes.size()];
+
+            if(budget.isSpent())
+                state = LoadState::Waiting;
+            else if(uploadNextMesh(mesh, loading.loaded.model.materials, m_modelGeometry, loading.upload))
+                budget.spend(GeometrySize::of(mesh).getBytes());
+            else
+                state = LoadState::Failed;
+        }
+
+        loading.uploadTime += Clock::now() - start;
+        return state;
+    }
+
+    void ModelLoader::prepareUpload(LoadingModel& loading)
+    {
+        assets::AssetMeta meta;
+
+        if(loading.source.isValid())
+            assets::loadAssetMeta(assets::getMetaPath(loading.path), meta);
+
+        loading.settings = std::move(meta.importSettings);
+
+        const assets::TextureCache cache(m_database.getCacheDirectory(), m_database.getRoot());
+        loading.loaded.textures = std::make_unique<ModelTextures>(m_device, m_assets, m_threadPool, cache, loading.read->model, loading.settings);
+
+        if(m_loadingTextures.empty())
+            loading.loaded.textures->startReading();
+
+        for(const assets::PackedMesh& mesh : loading.read->model.packedMeshes)
+            loading.upload.waiting += GeometrySize::of(mesh);
+
+        loading.upload.meshes.reserve(loading.read->model.packedMeshes.size());
+    }
+
+    void ModelLoader::complete(LoadingModel& loading, LoadState state)
+    {
+        if(state == LoadState::Loaded)
+        {
+            addLoaded(loading);
+            return;
+        }
+
+        VLX_ERROR("Failed to import {}", core::toUtf8(loading.path));
+        remove(loading.loaded.model);
+    }
+
+    void ModelLoader::addLoaded(LoadingModel& loading)
+    {
+        assets::ModelData& source = loading.read->model;
+        LoadedModel& loaded = loading.loaded;
+
+        GeometrySize geometry;
+        uint64_t levelBytes = 0;
+
+        for(const assets::PackedMesh& mesh : source.packedMeshes)
+        {
+            geometry += GeometrySize::of(mesh);
+
+            for(const assets::MeshPart& part : mesh.parts)
+            {
+                for(const assets::MeshLevel& level : part.levels)
+                    levelBytes += level.indexCount * sizeof(uint32_t) / mesh.getIndicesPerWord();
+            }
+        }
+
+        loaded.model.meshes.reserve(loading.upload.meshes.size());
+        loaded.meshesByName.reserve(loading.upload.meshes.size());
+
+        for(Mesh& mesh : loading.upload.meshes)
+        {
+            const assets::MeshSettings settings = loading.settings.getMesh(mesh.name);
+
+            mesh.source = loading.source;
+            mesh.detail = settings.detail;
+            mesh.sway = settings.sway;
+
+            std::string name = mesh.name;
+            const MeshId id = m_assets.add(std::move(mesh));
+
+            loaded.model.meshes.push_back(id);
+            loaded.meshesByName.emplace(std::move(name), id);
+        }
+
+        VLX_INFO("Loaded {} from {}: {} meshes, {} instances, {} tris, load {:.1f} ms, upload {:.1f} ms",
+            core::toUtf8(loading.path.filename()), loading.read->cached ? "the import cache" : "its source", source.packedMeshes.size(), source.instances.size(), source.getTriangleCount(), source.loadMs, std::chrono::duration<double, std::milli>(loading.uploadTime).count());
+        VLX_INFO("Meshes: {:.1f} MB, {:.1f} MB of it for detail levels, {} triangle groups, made in {:.1f} ms",
+            geometry.getBytes() / (1024.0 * 1024.0), levelBytes / (1024.0 * 1024.0), geometry.groups, loading.read->levelMs);
+        VLX_INFO("Asset store: {} meshes, {} materials, {} textures", m_assets.getMeshCount(), m_assets.getMaterialCount(), m_assets.getTextureCount());
+
+        loaded.model.instances = source.instances;
+
+        m_threadPool.submit([cache = assets::ModelCache(m_database.getCacheDirectory()), path = loading.path, read = std::move(*loading.read)]
+        {
+            if(read.cacheKey && !read.cached)
+                cache.save(*read.cacheKey, path, read.model);
+        });
+
+        if(loaded.textures->isComplete())
+            warnIfFull();
+        else
+            m_loadingTextures.push_back(loading.path);
+
+        loaded.lastUse = ++m_useCounter;
+
+        const Model& model = m_models.emplace(loading.path, std::move(loaded)).first->second.model;
+        m_placesMeshes = true;
+
+        for(const LoadedCallback& onLoaded : loading.onLoaded)
+            onLoaded(model);
+    }
+
+    void ModelLoader::placeMeshes()
+    {
+        constexpr std::chrono::milliseconds k_interval{250};
+
+        if(!m_placesMeshes || (!m_loadingModels.empty() && Clock::now() - m_lastPlaced < k_interval))
+            return;
+
+        std::unordered_map<assets::AssetId, const LoadedModel*> models;
+        std::vector<std::pair<Entity, MeshId>> places;
+
+        for(Scene* scene : m_openScenes)
+        {
+            scene->each<components::MissingMesh>([&](Entity entity, const components::MissingMesh& missing)
+            {
+                const auto [model, isNew] = models.try_emplace(missing.asset);
+
+                if(isNew)
+                    model->second = findLoaded(missing.asset);
+
+                if(!model->second)
+                    return;
+
+                if(const auto mesh = model->second->meshesByName.find(missing.mesh); mesh != model->second->meshesByName.end())
+                    places.emplace_back(entity, mesh->second);
+            });
+        }
+
+        for(auto& [entity, mesh] : places)
+        {
+            entity.remove<components::MissingMesh>();
+            entity.add<components::StaticMesh>(components::StaticMesh{mesh});
+        }
+
+        m_placesMeshes = false;
+        m_lastPlaced = Clock::now();
+    }
+
+    void ModelLoader::reportMissingMeshes()
+    {
+        if(!m_reportsMissing || m_placesMeshes || !m_loadingModels.empty())
+            return;
+
+        std::unordered_set<assets::AssetId> reported;
+
+        for(Scene* scene : m_openScenes)
+        {
+            scene->each<components::MissingMesh>([&reported](Entity, const components::MissingMesh& missing)
+            {
+                if(reported.insert(missing.asset).second)
+                    VLX_WARN("Asset {} is missing or incomplete, last seen at {}", missing.asset.toString(), missing.lastPath);
+            });
+        }
+
+        m_reportsMissing = false;
     }
 
     MeshId ModelLoader::loadPrimitive(Primitive primitive)
@@ -167,18 +450,24 @@ namespace vlx::engine
         material.name = "Default";
         material.baseColorFactor = math::Vec4(0.8f, 0.8f, 0.8f, 1.0f);
 
+        assets::MeshPacker packer(data);
+        packer.snapPositions();
+
         assets::MeshOptimizer optimizer(data);
         optimizer.addLevels();
         optimizer.reorder();
 
+        const assets::PackedMesh packed = packer.pack();
         const std::array<MaterialId, 1> materials{m_assets.add(std::move(material))};
-        std::vector<Mesh> meshes;
 
-        if(!uploadMeshes(std::span(&data, 1), materials, m_primitiveGeometry, meshes))
+        MeshUpload upload;
+        upload.waiting = GeometrySize::of(packed);
+
+        if(!uploadNextMesh(packed, materials, m_primitiveGeometry, upload))
             return {};
 
-        meshes.front().primitive = primitive;
-        return m_primitives.emplace(primitive, m_assets.add(std::move(meshes.front()))).first->second;
+        upload.meshes.front().primitive = primitive;
+        return m_primitives.emplace(primitive, m_assets.add(std::move(upload.meshes.front()))).first->second;
     }
 
     std::optional<ModelImport> ModelLoader::readImport(const std::filesystem::path& path)
@@ -245,6 +534,9 @@ namespace vlx::engine
         if(!assets::saveAssetMeta(assets::getMetaPath(key), {*id, settings}))
             return false;
 
+        if(findLoading(key) != m_loadingModels.end())
+            load(key);
+
         const auto found = m_models.find(key);
 
         if(found == m_models.end())
@@ -253,18 +545,15 @@ namespace vlx::engine
         LoadedModel& loaded = found->second;
 
         for(const MeshId mesh : loaded.model.meshes)
-            m_assets.setDetail(mesh, settings.getMesh(m_assets.get(mesh)->name).detail);
+            m_assets.setSettings(mesh, settings.getMesh(m_assets.get(mesh)->name));
 
         const bool wasLoading = !loaded.textures->isComplete();
         loaded.textures->changeSettings(settings, loaded.model);
 
         if(!wasLoading && !loaded.textures->isComplete())
         {
-            if(!isLoading())
-                startProgress(LoadProgress::Phase::Textures);
-
             loaded.hasRoom = true;
-            m_loading.push_back(key);
+            m_loadingTextures.push_back(key);
         }
 
         return true;
@@ -272,54 +561,114 @@ namespace vlx::engine
 
     void ModelLoader::update()
     {
-        constexpr std::chrono::milliseconds k_loadTime{4};
-        constexpr uint64_t k_loadBytes = 16 * 1024 * 1024;
+        std::erase_if(m_cancelledReaders, [](const std::unique_ptr<ModelReader>& reader) { return reader->waitFor(std::chrono::milliseconds(0)); });
 
         if(!isLoading())
             return;
 
-        const auto deadline = std::chrono::steady_clock::now() + k_loadTime;
-        uint64_t loadedBytes = 0;
+        countFrame();
 
-        while(isLoading() && loadedBytes < k_loadBytes && std::chrono::steady_clock::now() < deadline)
+        LoadBudget budget = LoadBudget::ofOneFrame();
+        loadModels(budget);
+        placeMeshes();
+        reportMissingMeshes();
+
+        while(!m_loadingTextures.empty() && !budget.isSpent())
         {
             const std::optional<uint64_t> size = loadNextTexture(false);
 
             if(!size)
                 break;
 
-            loadedBytes += *size;
+            budget.spend(*size);
         }
 
-        reportTextures();
+        if(m_loadingModels.empty())
+            reportTextures();
+        else
+            reportModels();
     }
 
     bool ModelLoader::isLoading() const
     {
-        return !m_loading.empty();
+        return !m_loadingModels.empty() || !m_loadingTextures.empty() || m_placesMeshes || m_reportsMissing || m_times;
     }
 
     bool ModelLoader::hasMissingTextures() const
     {
-        return std::ranges::any_of(m_loading, [this](const std::filesystem::path& path)
+        return std::ranges::any_of(m_loadingTextures, [this](const std::filesystem::path& path)
         {
             const LoadedModel& loaded = m_models.at(path);
             return loaded.textures->hasMissing(loaded.model);
         });
     }
 
+    void ModelLoader::finishModels()
+    {
+        LoadBudget budget = LoadBudget::unlimited();
+        loadModels(budget);
+        placeMeshes();
+        reportMissingMeshes();
+    }
+
     void ModelLoader::finishLoading()
     {
-        while(isLoading())
+        finishModels();
+
+        while(!m_loadingTextures.empty())
         {
             loadNextTexture(true);
             reportTextures();
         }
+
+        m_times.reset();
+    }
+
+    void ModelLoader::cancelLoading()
+    {
+        for(const std::unique_ptr<LoadingModel>& loading : m_loadingModels)
+        {
+            if(loading->reader)
+            {
+                loading->reader->cancel();
+                m_cancelledReaders.push_back(std::move(loading->reader));
+            }
+
+            remove(loading->loaded.model);
+        }
+
+        m_loadingModels.clear();
+        m_finishedModelBytes = 0;
+        m_placesMeshes = false;
+        m_reportsMissing = false;
+    }
+
+    void ModelLoader::countFrame()
+    {
+        const Clock::time_point now = Clock::now();
+
+        if(!m_times)
+        {
+            m_times = LoadTimes{now, now};
+            return;
+        }
+
+        m_times->longestFrame = std::max(m_times->longestFrame, now - m_times->lastFrame);
+        m_times->lastFrame = now;
+        ++m_times->frameCount;
+
+        if(!m_loadingModels.empty() || !m_loadingTextures.empty() || m_placesMeshes)
+            return;
+
+        VLX_INFO("Everything is loaded after {:.2f} s and {} frames, the longest frame took {:.1f} ms",
+            std::chrono::duration<double>(now - m_times->start).count(), m_times->frameCount, std::chrono::duration<double, std::milli>(m_times->longestFrame).count());
+
+        m_times.reset();
     }
 
     std::optional<uint64_t> ModelLoader::loadNextTexture(bool wait)
     {
-        const std::filesystem::path path = m_loading.front();
+        const std::filesystem::path path = m_loadingTextures.front();
         LoadedModel& loaded = m_models.at(path);
 
         const std::optional<uint64_t> size = loaded.textures->takeNext(wait);
@@ -345,37 +694,44 @@ namespace vlx::engine
         {
             m_finishedTextureBytes += loaded.textures->getTotalBytes();
             loaded.textures->logResult(path);
-            m_loading.pop_front();
+            m_loadingTextures.pop_front();
             warnIfFull();
         }
 
         return size;
     }
 
-    void ModelLoader::startProgress(LoadProgress::Phase phase)
+    void ModelLoader::setPhase(LoadProgress::Phase phase)
     {
-        m_progress = {phase, {}, 0.0f};
-        m_modelStart = 0.0f;
-        m_modelShare = 1.0f;
+        if(m_progress.phase != phase || m_progress.fraction >= 1.0f)
+            m_progress = {phase, {}, 0.0f};
     }
 
-    void ModelLoader::reportStep(std::string step, float modelFraction)
+    void ModelLoader::reportModels()
     {
-        m_progress.step = std::move(step);
-        reportModel(modelFraction);
-    }
+        if(m_loadingModels.empty())
+            return;
 
-    void ModelLoader::reportModel(float fraction)
-    {
-        report(m_modelStart + m_modelShare * fraction);
+        double totalBytes = static_cast<double>(m_finishedModelBytes);
+        double readBytes = totalBytes;
+
+        for(const std::unique_ptr<LoadingModel>& loading : m_loadingModels)
+        {
+            totalBytes += static_cast<double>(loading->sourceBytes);
+            readBytes += static_cast<double>(loading->sourceBytes) * loading->getFraction();
+        }
+
+        setPhase(LoadProgress::Phase::Scene);
+        m_progress.step = m_loadingModels.front()->getStep();
+        report(totalBytes > 0.0 ? static_cast<float>(readBytes / totalBytes) : 0.0f);
     }
 
     void ModelLoader::reportTextures()
     {
-        if(m_progress.phase != LoadProgress::Phase::Textures)
-            startProgress(LoadProgress::Phase::Textures);
+        m_finishedModelBytes = 0;
+        setPhase(LoadProgress::Phase::Textures);
 
-        if(!isLoading())
+        if(m_loadingTextures.empty())
         {
             m_finishedTextureBytes = 0;
             report(1.0f);
@@ -385,14 +741,14 @@ namespace vlx::engine
         uint64_t totalBytes = m_finishedTextureBytes;
         uint64_t readBytes = m_finishedTextureBytes;
 
-        for(const std::filesystem::path& path : m_loading)
+        for(const std::filesystem::path& path : m_loadingTextures)
         {
             const ModelTextures& textures = *m_models.at(path).textures;
             totalBytes += textures.getTotalBytes();
             readBytes += textures.getReadBytes();
         }
 
-        m_progress.step = "Textures of " + core::toUtf8(m_loading.front().stem());
+        m_progress.step = "Textures of " + core::toUtf8(m_loadingTextures.front().stem());
         report(totalBytes > 0 ? static_cast<float>(static_cast<double>(readBytes) / static_cast<double>(totalBytes)) : 0.0f);
     }
 
@@ -418,7 +774,8 @@ namespace vlx::engine
     {
         const bool wasLoading = isLoading();
 
-        m_loading.clear();
+        cancelLoading();
+        m_loadingTextures.clear();
         m_models.clear();
         m_primitives.clear();
         m_assets.clear();
@@ -482,7 +839,7 @@ namespace vlx::engine
             VLX_INFO("Video memory is running low, freed {}: no open scene uses it", core::toUtf8(oldest->first.filename()));
 
             remove(oldest->second.model);
-            std::erase(m_loading, oldest->first);
+            std::erase(m_loadingTextures, oldest->first);
             m_models.erase(oldest);
             m_device.waitIdle();
         }
@@ -534,232 +891,30 @@ namespace vlx::engine
             m_assets.remove(texture);
     }
 
-    MeshId ModelLoader::findMesh(const Model& model, std::string_view name) const
+    bool ModelLoader::uploadNextMesh(const assets::PackedMesh& mesh, std::span<const MaterialId> materials, GeometryBuffers& buffers, MeshUpload& upload)
     {
-        for(const MeshId id : model.meshes)
+        const GeometrySize size = GeometrySize::of(mesh);
+        std::optional<GeometryRange> range;
+
+        if(upload.buffer)
+            range = upload.buffer->allocate(size);
+
+        if(!range)
         {
-            const Mesh* mesh = m_assets.get(id);
+            std::optional<GeometryPlace> place = findPlace(mesh, upload.waiting, buffers);
 
-            if(mesh && mesh->name == name)
-                return id;
-        }
-
-        return {};
-    }
-
-    std::vector<std::vector<uint32_t>> ModelLoader::findSharedCorners(const assets::ModelData& model)
-    {
-        std::vector<std::future<std::vector<assets::OpenCorner>>> searching;
-        searching.reserve(model.meshes.size());
-
-        for(const assets::MeshData& mesh : model.meshes)
-            searching.push_back(m_threadPool.submit([&mesh] { return assets::findOpenCorners(mesh); }));
-
-        std::vector<std::vector<assets::OpenCorner>> openCorners;
-        openCorners.reserve(searching.size());
-
-        for(std::future<std::vector<assets::OpenCorner>>& search : searching)
-            openCorners.push_back(search.get());
-
-        return assets::findSharedCorners(model, openCorners);
-    }
-
-    std::vector<std::future<ModelLoader::PreparedMesh>> ModelLoader::prepareMeshes(assets::ModelData& model)
-    {
-        std::vector<std::vector<uint32_t>> sharedCorners = findSharedCorners(model);
-
-        std::vector<std::future<PreparedMesh>> preparing;
-        preparing.reserve(model.meshes.size());
-
-        for(size_t i = 0; i < model.meshes.size(); ++i)
-        {
-            preparing.push_back(m_threadPool.submit([mesh = std::move(model.meshes[i]), corners = std::move(sharedCorners[i])]() mutable
-            {
-                PreparedMesh prepared;
-                prepared.mesh = std::move(mesh);
-
-                assets::MeshOptimizer optimizer(prepared.mesh);
-                optimizer.addLevels(corners);
-                prepared.keptSurface = optimizer.getKeptSurface();
-                optimizer.reorder();
-                return prepared;
-            }));
-        }
-
-        return preparing;
-    }
-
-    std::vector<assets::MeshData> ModelLoader::collectMeshes(std::vector<std::future<PreparedMesh>> preparing, const std::filesystem::path& path, const assets::ImportSettings& settings, const std::function<void(float)>& onCollected) const
-    {
-        constexpr float k_minKeptSurface = 0.6f;
-        constexpr size_t k_maxNames = 5;
-
-        std::vector<assets::MeshData> meshes;
-        meshes.reserve(preparing.size());
-
-        std::string names;
-        size_t thinned = 0;
-
-        for(std::future<PreparedMesh>& future : preparing)
-        {
-            PreparedMesh prepared = future.get();
-            const bool usesLevels = settings.getMesh(prepared.mesh.name).detail != DetailLevel::Full;
-
-            if(usesLevels && prepared.keptSurface < k_minKeptSurface && ++thinned <= k_maxNames)
-                names += std::format("{}{} ({:.0f}%)", names.empty() ? "" : ", ", prepared.mesh.name, prepared.keptSurface * 100.0f);
-
-            meshes.push_back(std::move(prepared.mesh));
-            onCollected(static_cast<float>(meshes.size()) / static_cast<float>(preparing.size()));
-        }
-
-        if(thinned > 0)
-            VLX_WARN("Meshes of {} that keep little of their surface when they are far away ({}): {}{}. Set their detail to Full in the import settings to always draw them in full",
-                core::toUtf8(path.filename()), thinned, names, thinned > k_maxNames ? ", ..." : "");
-
-        return meshes;
-    }
-
-    bool ModelLoader::upload(const std::filesystem::path& path, LoadedModel& out)
-    {
-        constexpr float k_readShare = 0.5f;
-        constexpr float k_uploadStart = 0.8f;
-
-        const std::string name = core::toUtf8(path.stem());
-        const assets::AssetId source = m_database.findId(path).value_or(assets::AssetId{});
-        assets::AssetMeta meta;
-
-        if(source.isValid())
-            assets::loadAssetMeta(assets::getMetaPath(path), meta);
-        else
-            VLX_WARN("{} is not a project asset, scenes can not save its meshes", core::toUtf8(path));
-
-        const assets::ModelCache cache(m_database.getCacheDirectory());
-        const std::optional<assets::ModelCacheKey> cacheKey = assets::ModelCache::makeKey(source, path);
-
-        assets::ModelData model;
-        std::vector<std::future<PreparedMesh>> preparing;
-
-        reportStep("Loading " + name, 0.0f);
-
-        const bool cached = cacheKey && cache.load(*cacheKey, path, model, [this](float fraction) { reportModel(fraction * k_uploadStart); });
-
-        if(!cached)
-        {
-            reportStep("Importing " + name, 0.0f);
-
-            if(!assets::loadModel(path, model, [this](float fraction) { reportModel(fraction * k_readShare); }))
+            if(!place)
                 return false;
 
-            reportStep("Making detail levels of " + name, k_readShare);
-            makeNamesUnique(model.meshes);
-            makeNamesUnique(model.materialsData);
-            preparing = prepareMeshes(model);
+            upload.buffer = std::move(place->buffer);
+            range = std::move(place->range);
         }
 
-        const assets::TextureCache textureCache(m_database.getCacheDirectory(), m_database.getRoot());
-        auto textures = std::make_unique<ModelTextures>(m_device, m_assets, m_threadPool, textureCache, model, meta.importSettings);
-
-        if(m_loading.empty())
-            textures->startReading();
-
-        const auto waitStart = std::chrono::steady_clock::now();
-
-        if(!cached)
-            model.meshes = collectMeshes(std::move(preparing), path, meta.importSettings, [this](float fraction) { reportModel(k_readShare + (k_uploadStart - k_readShare) * fraction); });
-
-        const auto uploadStart = std::chrono::steady_clock::now();
-        const double waitMs = std::chrono::duration<double, std::milli>(uploadStart - waitStart).count();
-
-        reportStep("Loading " + name, k_uploadStart);
-        textures->addSmallVersions(out.model);
-        out.textures = std::move(textures);
-
-        uint64_t levelIndices = 0;
-        uint64_t triangleGroups = 0;
-
-        for(const assets::MeshData& mesh : model.meshes)
-        {
-            triangleGroups += mesh.groups.size();
-
-            for(const assets::MeshPart& part : mesh.parts)
-            {
-                for(const assets::MeshLevel& level : part.levels)
-                    levelIndices += level.indexCount;
-            }
-        }
-
-        std::vector<Mesh> meshes;
-
-        if(!uploadMeshes(model.meshes, out.model.materials, m_modelGeometry, meshes))
-        {
-            VLX_ERROR("Failed to import {}", core::toUtf8(path));
-            return false;
-        }
-
-        out.model.meshes.reserve(meshes.size());
-
-        for(Mesh& mesh : meshes)
-        {
-            mesh.source = source;
-            mesh.detail = meta.importSettings.getMesh(mesh.name).detail;
-            out.model.meshes.push_back(m_assets.add(std::move(mesh)));
-        }
-
-        const double uploadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStart).count();
-
-        VLX_INFO("Loaded {} from {}: {} meshes, {} instances, {} tris, load {:.1f} ms, upload {:.1f} ms",
-            core::toUtf8(path.filename()), cached ? "the import cache" : "its source", model.meshes.size(), model.instances.size(), model.getTriangleCount(), model.loadMs, uploadMs);
-        VLX_INFO("Detail levels: {:.1f} MB of indices, {} triangle groups ({:.1f} MB), waited {:.1f} ms for them",
-            levelIndices * sizeof(uint32_t) / (1024.0 * 1024.0), triangleGroups, triangleGroups * sizeof(assets::TriangleGroup) / (1024.0 * 1024.0), waitMs);
-        VLX_INFO("Asset store: {} meshes, {} materials, {} textures", m_assets.getMeshCount(), m_assets.getMaterialCount(), m_assets.getTextureCount());
-
-        out.model.instances = model.instances;
-
-        if(cacheKey && !cached)
-            m_threadPool.submit([cache, key = *cacheKey, path, model = std::move(model)] { cache.save(key, path, model); });
-
-        return true;
+        upload.waiting -= size;
+        return uploadMesh(upload.buffer, std::move(*range), mesh, materials, upload.meshes.emplace_back());
     }
 
-    bool ModelLoader::uploadMeshes(std::span<const assets::MeshData> meshes, std::span<const MaterialId> materials, GeometryBuffers& buffers, std::vector<Mesh>& out)
-    {
-        GeometrySize waiting;
-
-        for(const assets::MeshData& mesh : meshes)
-            waiting += GeometrySize::of(mesh);
-
-        out.reserve(meshes.size());
-
-        std::shared_ptr<GeometryBuffer> buffer;
-
-        for(const assets::MeshData& mesh : meshes)
-        {
-            std::optional<GeometryRange> range;
-
-            if(buffer)
-                range = buffer->allocate(GeometrySize::of(mesh));
-
-            if(!range)
-            {
-                std::optional<GeometryPlace> place = findPlace(mesh, waiting, buffers);
-
-                if(!place)
-                    return false;
-
-                buffer = std::move(place->buffer);
-                range = std::move(place->range);
-            }
-
-            if(!uploadMesh(buffer, std::move(*range), mesh, materials, out.emplace_back()))
-                return false;
-
-            waiting -= GeometrySize::of(mesh);
-        }
-
-        return true;
-    }
-
-    std::optional<ModelLoader::GeometryPlace> ModelLoader::findPlace(const assets::MeshData& mesh, const GeometrySize& waiting, GeometryBuffers& buffers)
+    std::optional<ModelLoader::GeometryPlace> ModelLoader::findPlace(const assets::PackedMesh& mesh, const GeometrySize& waiting, GeometryBuffers& buffers)
     {
         const GeometrySize size = GeometrySize::of(mesh);
 
@@ -778,7 +933,7 @@ namespace vlx::engine
 
         GeometrySize room = waiting.clamp(k_minGeometry, k_maxGeometry);
         room.vertices = std::max(room.vertices, size.vertices);
-        room.indices = std::max(room.indices, size.indices);
+        room.indexWords = std::max(room.indexWords, size.indexWords);
         room.groups = std::max(room.groups, size.groups);
 
         makeRoom(room.getBytes());

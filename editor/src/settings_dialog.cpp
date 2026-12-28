@@ -36,10 +36,10 @@ namespace vlx::editor
     } //namespace
 
     const std::array<SettingsDialog::Preset, 4> SettingsDialog::k_presets{{
-        {"Low", engine::Upscaling::Performance, 1024, 512, engine::AmbientOcclusionQuality::Low, engine::ReflectionQuality::Low, engine::CloudQuality::Low, engine::DetailLevel::Low},
-        {"Medium", engine::Upscaling::Quality, 2048, 512, engine::AmbientOcclusionQuality::Medium, engine::ReflectionQuality::Medium, engine::CloudQuality::Medium, engine::DetailLevel::Normal},
-        {"High", engine::Upscaling::Off, 2048, 1024, engine::AmbientOcclusionQuality::High, engine::ReflectionQuality::High, engine::CloudQuality::High, engine::DetailLevel::High},
-        {"Ultra", engine::Upscaling::Off, 4096, 2048, engine::AmbientOcclusionQuality::High, engine::ReflectionQuality::High, engine::CloudQuality::High, engine::DetailLevel::Full}}};
+        {"Low", engine::Upscaling::Performance, 1024, 512, engine::SoftSunQuality::Low, engine::ContactShadowQuality::Low, engine::AmbientOcclusionQuality::Low, engine::ReflectionQuality::Low, engine::BouncedLightQuality::Low, engine::CloudQuality::Low, engine::FogQuality::Low, engine::WindShadowQuality::Low, engine::DetailLevel::Low},
+        {"Medium", engine::Upscaling::Quality, 2048, 512, engine::SoftSunQuality::Medium, engine::ContactShadowQuality::Medium, engine::AmbientOcclusionQuality::Medium, engine::ReflectionQuality::Medium, engine::BouncedLightQuality::Medium, engine::CloudQuality::Medium, engine::FogQuality::Medium, engine::WindShadowQuality::Medium, engine::DetailLevel::Normal},
+        {"High", engine::Upscaling::Off, 2048, 1024, engine::SoftSunQuality::High, engine::ContactShadowQuality::High, engine::AmbientOcclusionQuality::High, engine::ReflectionQuality::High, engine::BouncedLightQuality::High, engine::CloudQuality::High, engine::FogQuality::High, engine::WindShadowQuality::High, engine::DetailLevel::High},
+        {"Ultra", engine::Upscaling::Off, 4096, 2048, engine::SoftSunQuality::High, engine::ContactShadowQuality::High, engine::AmbientOcclusionQuality::High, engine::ReflectionQuality::High, engine::BouncedLightQuality::High, engine::CloudQuality::High, engine::FogQuality::High, engine::WindShadowQuality::High, engine::DetailLevel::Full}}};
 
     SettingsDialog::SettingsDialog(EditorSettings& settings, const gpu::Device& device, const gpu::Swapchain& swapchain, const ui::Font& font, const ui::Font& titleFont) : ui::Dialog("Settings"), m_settings(settings), m_device(device), m_swapchain(swapchain), m_font(font)
     {
@@ -166,7 +166,7 @@ namespace vlx::editor
 
         m_presetBar = &parent.add<ui::Widget>();
         m_presetBar->setLayout({ui::Direction::Row, k_buttonGap, {}, ui::Align::Center});
-        m_presetBar->setTooltip("Sets upscaling, model and shadow detail, both shadow resolutions, ambient occlusion quality, reflection quality and cloud quality at once. It does not switch reflections on or off.\nEvery value can still be changed afterwards.");
+        m_presetBar->setTooltip("Sets upscaling, model and shadow detail, both shadow resolutions, soft shadow quality, contact shadow quality, ambient occlusion quality, reflection quality, bounced light quality, cloud quality, fog quality and wind shadow quality at once. It does not switch soft sun shadows, contact shadows, reflections or bounced light on or off.\nEvery value can still be changed afterwards.");
         m_presetBar->add<ui::Label>("Overall quality").setStyle(ui::TextStyle::Dim);
 
         for(size_t i = 0; i < k_presets.size(); ++i)
@@ -254,6 +254,8 @@ namespace vlx::editor
         const auto needsShadows = [this]() -> std::string { return m_settings.shadows.enabled || m_settings.shadows.localLights ? "" : "Off, because Sun shadows and Lamp shadows are off."; };
         const auto needsOcclusion = [this]() -> std::string { return m_settings.ambientOcclusion.enabled ? "" : "Off, because Ambient occlusion is off."; };
         const auto needsReflections = [this]() -> std::string { return m_settings.reflections.enabled ? "" : "Off, because Reflections is off."; };
+        const auto needsSoftSun = [this]() -> std::string { return m_settings.shadows.softSun && m_settings.shadows.enabled ? "" : "Off, because Soft sun shadows or Sun shadows is off."; };
+        const auto needsContactShadows = [this]() -> std::string { return m_settings.contactShadows.enabled && m_settings.shadows.enabled ? "" : "Off, because Contact shadows or Sun shadows is off."; };
 
         addOptions<engine::Upscaling>(Page::Quality, "Upscaling", "Draws the scene with fewer pixels and builds the full picture from the last frames. Faster, most of all at 4K. At 1080p the scene is drawn with 720 lines (Quality), 635 (Balanced) or 540 (Performance).", {"Off", "Quality", "Balanced", "Performance"}, [](S& s) -> engine::Upscaling& { return s.upscaling; });
         addOptions<engine::UpscalingMethod>(Page::Quality, "Upscaler", "What builds the full picture. FSR 3.1 is from AMD and works on every graphics card. DLSS is from NVIDIA and needs an RTX card: if it can not start, this goes back to FSR and the console says why.", {"FSR 3.1", "DLSS"}, [](S& s) -> engine::UpscalingMethod& { return s.upscalingMethod; })
@@ -262,7 +264,7 @@ namespace vlx::editor
             .blockIf([this]() -> std::string { return m_settings.upscaling == engine::Upscaling::Off ? "" : "Not used while Upscaling is on: it smooths the edges itself."; });
         addNumber<float>(Page::Quality, "Sharpness", "Makes the picture crisp again after TAA or Upscaling. 0 = off, 0.3 is natural, 1 is too much for most scenes.", {.min = 0.0f, .max = 1.0f, .speed = 0.005f}, [](S& s) -> float& { return s.sharpness; })
             .blockIf([this]() -> std::string { return m_settings.antiAliasing == engine::AntiAliasing::Taa || m_settings.upscaling != engine::Upscaling::Off ? "" : "Only used with TAA or Upscaling."; });
-        addOptions<engine::DetailLevel>(Page::Quality, "Model detail", "When far away models switch to simpler versions. Full = never, every triangle is drawn: can be very slow in big scenes. High, Normal, Low = a simpler version may differ by half a pixel, one pixel or two pixels on the screen. The light probes use the same choice. Single meshes can be changed in the import settings of their model.", {"Full", "High", "Normal", "Low"}, [](S& s) -> engine::DetailLevel& { return s.modelDetail; });
+        addOptions<engine::DetailLevel>(Page::Quality, "Model detail", "When far away models switch to simpler versions. Full = never, every triangle is drawn: can be very slow in big scenes. High, Normal, Low = a simpler version may differ by half a pixel, one pixel or two pixels on the screen. Shadows and light probes have their own choice. Single meshes can be changed in the import settings of their model.", {"Full", "High", "Normal", "Low"}, [](S& s) -> engine::DetailLevel& { return s.modelDetail; });
 
         addToggle(Page::Quality, "Sun shadows", "Shadows of the sun.", [](S& s) -> bool& { return s.shadows.enabled; });
         addChoice<uint32_t>(Page::Quality, "Sun shadow resolution", "Sharper shadow edges. The sun has 4 shadow maps of this size: 2048 takes 64 MB of video memory, 4096 takes 256 MB.", {512, 1024, 2048, 4096}, "", [](S& s) -> uint32_t& { return s.shadows.resolution; })
@@ -271,9 +273,18 @@ namespace vlx::editor
             .blockIf(needsShadows);
         addNumber<float>(Page::Quality, "Sun shadow distance", "Things farther away than this have no sun shadow.", {.min = 1.0f, .max = 2000.0f, .speed = 1.0f, .decimals = 0, .suffix = " m"}, [](S& s) -> float& { return s.shadows.distance; })
             .blockIf(needsSun);
+        addToggle(Page::Quality, "Soft sun shadows", "The farther away the thing that casts a sun shadow, the softer the edge, as in reality: sharp under a chair, blurry below a roof or a tree. How soft depends on \"Sun size\" on the Sky component. For the sun, not for lamps.", [](S& s) -> bool& { return s.shadows.softSun; })
+            .blockIf(needsSun);
+        addOptions<engine::SoftSunQuality>(Page::Quality, "Soft shadow quality", "Places looked at in the shadow map for every pixel in a soft edge: 24, 48 or 96. Fewer is faster, but wide edges get grainy.", {"Low", "Medium", "High"}, [](S& s) -> engine::SoftSunQuality& { return s.shadows.softSunQuality; })
+            .blockIf(needsSoftSun);
+        addToggle(Page::Quality, "Contact shadows", "Fine sun shadows right where things touch: under pebbles, bolts, leaves and the edge of a box. The normal sun shadow is too coarse for them and starts a little beside the object. Only what is on the screen can cast them. For the sun, not for lamps.", [](S& s) -> bool& { return s.contactShadows.enabled; })
+            .blockIf(needsSun);
+        addOptions<engine::ContactShadowQuality>(Page::Quality, "Contact shadow quality", "Places looked at on the way to the sun, for every pixel: at most 16, 32 or 64. Fewer is faster, but thin things close to the camera lose their shadow.", {"Low", "Medium", "High"}, [](S& s) -> engine::ContactShadowQuality& { return s.contactShadows.quality; })
+            .blockIf(needsContactShadows);
         addToggle(Page::Quality, "Lamp shadows", "Shadows of spot and point lights. All of them share 32 tiles: a spot takes 1, a point light 6. Lights that are large and close to the camera come first, the rest shine without shadows.", [](S& s) -> bool& { return s.shadows.localLights; });
         addChoice<uint32_t>(Page::Quality, "Lamp shadow resolution", "Per tile. 512 takes 32 MB of video memory, 1024 takes 128 MB, 2048 takes 512 MB. Nothing is allocated until a light needs it.", {512, 1024, 2048}, "", [](S& s) -> uint32_t& { return s.shadows.localResolution; })
             .blockIf([this]() -> std::string { return m_settings.shadows.localLights ? "" : "Off, because Lamp shadows is off."; });
+        addOptions<engine::WindShadowQuality>(Page::Quality, "Wind shadow quality", "How often the shadows of lamps, and of the sun in the fog, are drawn again while the wind moves the plants in them: every fourth frame, every second or every frame. Less often is faster, but those shadows move in small steps. The sun shadows on the ground always move in every frame. Costs nothing without wind.", {"Low", "Medium", "High"}, [](S& s) -> engine::WindShadowQuality& { return s.shadows.windQuality; });
 
         addToggle(Page::Quality, "Ambient occlusion", "Darkens corners, gaps and the ground under things, where little light from around gets in. Only the light of the sky, the light probes and the flat ambient light gets darker, never the light of the sun or a lamp.", [](S& s) -> bool& { return s.ambientOcclusion.enabled; });
         addOptions<engine::AmbientOcclusionQuality>(Page::Quality, "Ambient occlusion quality", "Places looked at around every pixel: 16, 36 or 64. Lower is faster and more noisy.", {"Low", "Medium", "High"}, [](S& s) -> engine::AmbientOcclusionQuality& { return s.ambientOcclusion.quality; })
@@ -285,8 +296,13 @@ namespace vlx::editor
         addOptions<engine::ReflectionQuality>(Page::Quality, "Reflection quality", "High follows one ray for every pixel. Medium follows one ray for every four pixels and still smooths every pixel: small bumps in metal look smoother. Low does everything for every fourth pixel: fastest and takes the least video memory, but thin lines in shiny surfaces get stairs.", {"Low", "Medium", "High"}, [](S& s) -> engine::ReflectionQuality& { return s.reflections.quality; })
             .blockIf(needsReflections);
 
+        addToggle(Page::Quality, "Bounced light", "Screen-space bounced light (SSGI). Things that are close together light and colour each other: a red wall gives the floor a red glow, a lamp strip lights the wall beside it. Finer than the light probes. Only what is on the screen can do that, elsewhere the light of the probes and the sky stays. Seen in the Lit view.", [](S& s) -> bool& { return s.bouncedLight.enabled; });
+        addOptions<engine::BouncedLightQuality>(Page::Quality, "Bounced light quality", "High follows one ray for every pixel. Medium follows one ray for every four pixels, Low for every sixteen, and both smooth only every fourth pixel: faster, less video memory, softer in small corners.", {"Low", "Medium", "High"}, [](S& s) -> engine::BouncedLightQuality& { return s.bouncedLight.quality; })
+            .blockIf([this]() -> std::string { return m_settings.bouncedLight.enabled ? "" : "Off, because Bounced light is off."; });
+
         addOptions<engine::CloudQuality>(Page::Quality, "Cloud quality", "Steps through the cloud layer per pixel: 32, 56 or 96. Only matters in a scene with a Sky.", {"Low", "Medium", "High"}, [](S& s) -> engine::CloudQuality& { return s.sky.cloudQuality; });
-        addToggle(Page::Quality, "Aerial perspective", "Far geometry fades into the colour of the air. Needs a Sky in the scene.", [](S& s) -> bool& { return s.sky.aerialPerspective; });
+        addOptions<engine::FogQuality>(Page::Quality, "Fog quality", "How fine the light in the fog is worked out. Medium and Low are faster and need less video memory, sun rays and lamp cones get softer edges. Only matters in a scene with a Fog.", {"Low", "Medium", "High"}, [](S& s) -> engine::FogQuality& { return s.fog.quality; });
+        addToggle(Page::Quality, "Aerial perspective","Far geometry fades into the colour of the air. Needs a Sky in the scene.", [](S& s) -> bool& { return s.sky.aerialPerspective; });
 
         addNumber<float>(Page::Quality, "Shadow detail near the camera", "0 spreads the shadow detail evenly over the distance, 1 puts most of it close to the camera. Old name: Split lambda.", {.min = 0.0f, .max = 1.0f, .speed = 0.005f}, [](S& s) -> float& { return s.shadows.splitLambda; })
             .setAdvanced().blockIf(needsSun);
@@ -294,6 +310,8 @@ namespace vlx::editor
             .setAdvanced().blockIf(needsShadows);
         addNumber<float>(Page::Quality, "Shadow softness", "How wide the edge of a shadow is blurred. Old name: Filter radius.", {.min = 0.0f, .max = 4.0f, .speed = 0.05f, .suffix = " texels"}, [](S& s) -> float& { return s.shadows.filterRadius; })
             .setAdvanced().blockIf(needsShadows);
+        addNumber<float>(Page::Quality, "Contact shadow length", "How long a contact shadow can get. Longer also fills larger gaps, but costs more and can put shadows behind things that do not cast any.", {.min = engine::ContactShadowSettings::k_minLength, .max = engine::ContactShadowSettings::k_maxLength, .speed = 0.005f, .suffix = " m"}, [](S& s) -> float& { return s.contactShadows.length; })
+            .setAdvanced().blockIf(needsContactShadows);
         addNumber<float>(Page::Quality, "Ambient occlusion radius", "How far away things can still darken a surface. Small = thin dark lines in corners, large = soft wide shade.", {.min = Occlusion::k_minRadius, .max = Occlusion::k_maxRadius, .speed = 0.01f, .suffix = " m"}, [](S& s) -> float& { return s.ambientOcclusion.radius; })
             .setAdvanced().blockIf(needsOcclusion);
         addNumber<float>(Page::Quality, "Reflection roughness limit", "Surfaces rougher than this keep only the soft reflection of the sky and the light probes. 1 = every surface sends rays: the full picture, but slow in every scene. 0.6 leaves out dull surfaces, where the difference is small.", {.min = Mirrors::k_minRoughnessLimit, .max = Mirrors::k_maxRoughnessLimit, .speed = 0.005f}, [](S& s) -> float& { return s.reflections.roughnessLimit; })
@@ -340,6 +358,8 @@ namespace vlx::editor
 
         addToggle(Page::LightProbes, "Light probes", "Off = every scene looks as if it had no Light Probes component, the sky lights everything evenly.", [](S& s) -> bool& { return s.probes.enabled; });
         addStatus(Page::LightProbes, "Probes in this scene", "To add light probes select any entity and press Add Component > Light Probes.", [this] { return describeProbes(); });
+        addOptions<engine::DetailLevel>(Page::LightProbes, "Light probe detail", "When models switch to simpler versions in the small pictures the probes take of their surroundings. Full = never, every triangle is drawn: the light looks nearly the same, and in big scenes the probes take very long to get ready. High, Normal, Low = a simpler version may differ by half a pixel, one pixel or two pixels of such a picture. A change starts all probes again.", {"Full", "High", "Normal", "Low"}, [](S& s) -> engine::DetailLevel& { return s.probes.detail; })
+            .blockIf(needsProbes);
         addChoice<float>(Page::LightProbes, "Area width", "How far the probes reach, with the camera in the middle. Outside of it the far area takes over. At most 64 probes a side and 16384 in all, then the area gets smaller.", {16.0f, 24.0f, 32.0f, 36.0f, 48.0f, 64.0f}, " m", [](S& s) -> float& { return s.probes.areaWidth; })
             .blockIf(needsProbes);
         addChoice<float>(Page::LightProbes, "Area height", "How far the probes reach up and down.", {4.0f, 8.0f, 9.0f, 12.0f, 16.0f}, " m", [](S& s) -> float& { return s.probes.areaHeight; })
@@ -351,7 +371,7 @@ namespace vlx::editor
         addToggle(Page::LightProbes, "Reflections", "Shiny things reflect the room around them, softly. Off = they reflect only the sky, so metal is black in rooms.", [](S& s) -> bool& { return s.probes.reflections; })
             .blockIf(needsProbes);
 
-        addChoice<uint32_t>(Page::LightProbes, "Probe updates per frame", "Probes that take new pictures each frame. This is the slow part, mostly on the CPU: more fills the area sooner. Old name: Looks per frame.", {1, 2, 4, 8, 16, 32}, "", [](S& s) -> uint32_t& { return s.probes.looksPerFrame; })
+        addChoice<uint32_t>(Page::LightProbes, "Probe updates per frame", "The most probes that take new pictures in one frame. This is the slow part: more fills the area sooner. When the graphics card needs too long for them, fewer are taken. Old name: Looks per frame.", {1, 2, 4, 8, 16, 32}, "", [](S& s) -> uint32_t& { return s.probes.looksPerFrame; })
             .setAdvanced().blockIf(needsProbes);
         addChoice<uint32_t>(Page::LightProbes, "Relights per frame", "Probes that work out their light again each frame from what they remember. The cheap part.", {128, 256, 512, 1024, 2048, 4096}, "", [](S& s) -> uint32_t& { return s.probes.relightsPerFrame; })
             .setAdvanced().blockIf(needsProbes);
@@ -566,9 +586,14 @@ namespace vlx::editor
         m_settings.upscaling = preset.upscaling;
         m_settings.shadows.resolution = preset.shadowResolution;
         m_settings.shadows.localResolution = preset.localShadowResolution;
+        m_settings.shadows.softSunQuality = preset.softSun;
+        m_settings.contactShadows.quality = preset.contactShadows;
         m_settings.ambientOcclusion.quality = preset.occlusion;
         m_settings.reflections.quality = preset.reflections;
+        m_settings.bouncedLight.quality = preset.bouncedLight;
         m_settings.sky.cloudQuality = preset.clouds;
+        m_settings.fog.quality = preset.fog;
+        m_settings.shadows.windQuality = preset.windShadows;
         m_settings.modelDetail = preset.detail;
         m_settings.shadows.detail = preset.detail;
         reportChange();
@@ -577,8 +602,8 @@ namespace vlx::editor
     bool SettingsDialog::isCurrent(const Preset& preset) const
     {
         return m_settings.upscaling == preset.upscaling && m_settings.shadows.resolution == preset.shadowResolution && m_settings.shadows.localResolution == preset.localShadowResolution
-            && m_settings.ambientOcclusion.quality == preset.occlusion && m_settings.reflections.quality == preset.reflections && m_settings.sky.cloudQuality == preset.clouds
-            && m_settings.modelDetail == preset.detail && m_settings.shadows.detail == preset.detail;
+            && m_settings.ambientOcclusion.quality == preset.occlusion && m_settings.reflections.quality == preset.reflections && m_settings.bouncedLight.quality == preset.bouncedLight
+            && m_settings.shadows.softSunQuality == preset.softSun && m_settings.contactShadows.quality == preset.contactShadows && m_settings.sky.cloudQuality == preset.clouds && m_settings.fog.quality == preset.fog && m_settings.shadows.windQuality == preset.windShadows && m_settings.modelDetail == preset.detail && m_settings.shadows.detail == preset.detail;
     }
 
     void SettingsDialog::reportChange()

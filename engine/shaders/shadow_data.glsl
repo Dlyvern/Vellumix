@@ -32,6 +32,13 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Sh
     uint wideSunTexture;
     float wideSunTexelSize;
     mat4 wideSunMatrix;
+    vec4 cascadeRanges;
+    vec4 cascadeNearBlockers;
+    vec4 cascadeWidestRadii;
+    float sunTangent;
+    uint fogSunTexture;
+    float fogSunRadius;
+    mat4 fogSunMatrix;
 };
 
 #endif

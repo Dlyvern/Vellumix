@@ -25,13 +25,14 @@ bool isInView(vec3 center, float radius)
 bool facesAway(TriangleGroup group, vec3 center, Object object)
 {
     vec4 facing = unpackSnorm4x8(group.facing);
+    vec4 eye = pc.cull.views.values[pc.view].eye;
+    bool drawsBothSides = eye == vec4(0.0);
 
-    if(facing.w >= 1.0)
+    if(drawsBothSides || facing.w >= 1.0)
         return false;
 
-    vec4 eye = pc.cull.views.values[pc.view].eye;
     vec3 toEye = eye.xyz - object.model[3].xyz * eye.w;
-    vec3 localEye = vec3(dot(object.normalMatrix[0].xyz, toEye), dot(object.normalMatrix[1].xyz, toEye), dot(object.normalMatrix[2].xyz, toEye));
+    vec3 localEye = vec3(dot(object.normalX, toEye), dot(object.normalY, toEye), dot(object.normalZ, toEye));
     vec3 view = center * eye.w - localEye;
 
     return dot(view, facing.xyz) >= facing.w * length(view) + group.radius * eye.w;
@@ -44,18 +45,40 @@ bool isVisible(VisibleItem visibleItem, uint place)
 
     uint index = pc.cull.levels.values[visibleItem.level].firstTriangleGroup + place;
     TriangleGroup group = pc.cull.batches.values[pc.batch].triangleGroups.values[index];
-    Object object = pc.cull.objects.values[pc.cull.instances.values[visibleItem.item].objectIndex];
+    uint objectIndex = pc.cull.instances.values[visibleItem.item].objectIndex;
+    Object object = pc.cull.objects.values[objectIndex];
+    Item item = pc.cull.items.values[visibleItem.item];
     vec3 center = vec3(group.center[0], group.center[1], group.center[2]);
 
     vec3 worldCenter = (object.model * vec4(center, 1.0)).xyz;
     float worldRadius = group.radius * getScale(mat3(object.model));
 
+    if(sways(item))
+    {
+        const float k_mostStretch = 2.2;
+
+        Plant plant = getPlant(objectIndex);
+
+        if(plant.isField)
+        {
+            worldRadius += 1.1 * getFarthestTip(plant) + k_farthestFlutter;
+        }
+        else
+        {
+            Wind wind = pc.cull.wind;
+            vec2 tip = getLean(wind, objectIndex, plant).tip;
+
+            worldCenter = bend(worldCenter, plant, tip);
+            worldRadius = worldRadius * (1.0 + k_mostStretch * length(tip) / plant.height) + k_farthestFlutter;
+        }
+    }
+
     if(!isInView(worldCenter, worldRadius))
         return false;
 
-    bool isDoubleSided = (pc.cull.items.values[visibleItem.item].flags & k_doubleSided) != 0u;
+    bool isDoubleSided = (item.flags & k_doubleSided) != 0u;
 
-    if(!isDoubleSided && facesAway(group, center, object))
+    if(!isDoubleSided && !sways(item) && facesAway(group, center, object))
         return false;
 
     return isShadowSeen(pc.view, worldCenter, worldRadius);

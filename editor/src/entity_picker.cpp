@@ -1,6 +1,5 @@
 #include "entity_picker.hpp"
 
-#include "engine/assets/model_data.hpp"
 #include "engine/components/static_mesh.hpp"
 
 #include "vellumix/core/log.hpp"
@@ -9,24 +8,13 @@
 #include "vellumix/graph/render_graph.hpp"
 #include "vellumix/math/frustum.hpp"
 
-#include <cstddef>
 #include <cstdint>
+#include <utility>
 
 namespace vlx::editor
 {
     namespace
     {
-        constexpr uint32_t k_noTexture = 0xFFFFFFFFu;
-        constexpr uint32_t k_alphaMaskConstant = 0;
-
-        struct PushConstants
-        {
-            math::Mat4 modelViewProjection;
-            uint32_t baseColorTexture;
-            float alphaCutoff;
-            uint32_t entityValue;
-        };
-
         math::Mat4 makePickMatrix(uint32_t x, uint32_t y, gpu::Extent2D extent)
         {
             const float width = static_cast<float>(extent.width);
@@ -43,45 +31,23 @@ namespace vlx::editor
         }
     } //namespace
 
-    std::unique_ptr<EntityPicker> EntityPicker::create(gpu::Device& device, engine::AssetStore& assets)
+    std::unique_ptr<EntityPicker> EntityPicker::create(gpu::Device& device, const engine::AssetStore& assets, const engine::SceneRenderer& renderer)
     {
-        using Vertex = engine::assets::MeshVertex;
+        gpu::GraphicsPipelineDesc pipeline;
+        pipeline.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/entity_id.frag.spv");
+        pipeline.colorFormat = gpu::Format::R32Uint;
+        pipeline.depthFormat = graph::RenderGraph::k_depthFormat;
 
-        gpu::GraphicsPipelineDesc opaque;
-        opaque.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/selection_mask.vert.spv");
-        opaque.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/entity_id.frag.spv");
-
-        if(opaque.vertexShader.empty() || opaque.fragmentShader.empty())
-            return nullptr;
-
-        opaque.colorFormat = gpu::Format::R32Uint;
-        opaque.depthFormat = graph::RenderGraph::k_depthFormat;
-        opaque.cullMode = gpu::CullMode::Back;
-        opaque.vertexStride = sizeof(Vertex);
-        opaque.vertexAttributes =
-        {
-            {0, gpu::VertexFormat::Float3, offsetof(Vertex, position)},
-            {2, gpu::VertexFormat::Float2, offsetof(Vertex, uv)},
-        };
-
-        gpu::GraphicsPipelineDesc masked = opaque;
-        masked.constants = {{k_alphaMaskConstant, 1}};
-
+        auto drawer = EntityDrawer::create(assets, renderer, std::move(pipeline));
         auto readback = gpu::Buffer::create(device, {gpu::BufferUsage::Readback, nullptr, sizeof(uint32_t)});
 
-        if(!readback)
+        if(!drawer || !readback)
             return nullptr;
 
-        auto picker = std::unique_ptr<EntityPicker>(new EntityPicker(assets));
-        picker->m_opaquePipeline = std::move(opaque);
-        picker->m_maskedPipeline = std::move(masked);
+        auto picker = std::unique_ptr<EntityPicker>(new EntityPicker());
+        picker->m_drawer = std::move(drawer);
         picker->m_readback = std::move(readback);
         return picker;
-    }
-
-    EntityPicker::EntityPicker(engine::AssetStore& assets) : m_assets(assets)
-    {
-
     }
 
     void EntityPicker::addPasses(graph::RenderGraph& graph, graph::TargetHandle viewport)
@@ -188,65 +154,15 @@ namespace vlx::editor
         m_drawnEntities.clear();
         m_drawnScene = m_scene;
 
-        const engine::Mesh* boundMesh = nullptr;
-        int boundPipeline = -1;
-        bool boundMirrored = false;
-
-        m_scene->each<engine::components::StaticMesh>([&](engine::Entity entity, engine::components::StaticMesh& staticMesh)
+        m_scene->each<engine::components::StaticMesh>([&](engine::Entity entity, const engine::components::StaticMesh&)
         {
-            const engine::Mesh* mesh = m_assets.get(staticMesh.mesh);
+            const std::optional<EntityDrawer::Shape> shape = m_drawer->findShape(entity);
 
-            if(!mesh)
-                return;
-
-            const math::Mat4 model = entity.getWorldMatrix();
-
-            if(!math::intersects(frustum, math::transform(mesh->bounds, model)))
+            if(!shape || !math::intersects(frustum, shape->bounds))
                 return;
 
             m_drawnEntities.push_back(entity.getId());
-
-            const bool isMirrored = math::isMirrored(model);
-
-            if(isMirrored != boundMirrored)
-            {
-                commands.setFrontFace(isMirrored ? gpu::FrontFace::Clockwise : gpu::FrontFace::CounterClockwise);
-                boundMirrored = isMirrored;
-            }
-
-            PushConstants push;
-            push.modelViewProjection = viewProjection * model;
-            push.entityValue = static_cast<uint32_t>(m_drawnEntities.size());
-
-            for(const engine::MeshSection& section : mesh->sections)
-            {
-                const engine::Material* material = m_assets.get(section.material);
-                const bool isMasked = material && material->alphaMode == engine::assets::AlphaMode::Mask;
-                const int pipeline = isMasked ? 1 : 0;
-
-                if(pipeline != boundPipeline)
-                {
-                    commands.bindPipeline(isMasked ? m_maskedPipeline : m_opaquePipeline);
-                    boundPipeline = pipeline;
-                    boundMesh = nullptr;
-                }
-
-                if(mesh != boundMesh)
-                {
-                    mesh->geometry->bind(commands);
-                    boundMesh = mesh;
-                }
-
-                commands.setCullMode(material && material->doubleSided ? gpu::CullMode::None : gpu::CullMode::Back);
-
-                const gpu::Texture* baseColor = isMasked ? m_assets.get(material->baseColor) : nullptr;
-
-                push.baseColorTexture = baseColor ? baseColor->getIndex() : k_noTexture;
-                push.alphaCutoff = material ? material->alphaCutoff : 0.5f;
-
-                commands.pushConstants(&push, sizeof(push));
-                commands.drawIndexed(section.indexCount, section.firstIndex, static_cast<int32_t>(mesh->firstVertex));
-            }
+            m_drawer->draw(commands, viewProjection, *shape, static_cast<uint32_t>(m_drawnEntities.size()));
         });
 
         m_inFlight = true;

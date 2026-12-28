@@ -4,8 +4,10 @@
 #include "draw_counters.hpp"
 #include "draw_list.hpp"
 #include "gpu_draw_list.hpp"
+#include "kept_shadow.hpp"
 #include "render_scene.hpp"
 #include "shadow_receivers.hpp"
+#include "wide_sun_shadow.hpp"
 
 #include "engine/camera.hpp"
 #include "engine/shadow_settings.hpp"
@@ -51,27 +53,36 @@ namespace vlx::engine
             uint32_t count{0};
         };
 
+        struct WideSunNeed
+        {
+            float probeRadius{0.0f};
+            float fogRadius{0.0f};
+            bool plantsMove{false};
+        };
+
         static std::unique_ptr<ShadowRenderer> create(gpu::Device& device);
 
         void createTargets(graph::RenderGraph& graph);
         graph::TargetHandle getSunAtlas() const;
         graph::TargetHandle getLocalAtlas() const;
-        graph::TargetHandle getWideSunMap() const;
+        std::array<graph::TargetHandle, 2> getWideSunMaps() const;
 
         void setSettings(const ShadowSettings& settings);
         const ShadowSettings& getSettings() const;
 
-        bool hasDrawnTiles() const;
-        void markChanged(std::span<const math::AABB> sceneChanges);
+        bool keepsShadows() const;
+        void markChanged(const RenderScene& scene, std::span<const math::AABB> sceneChanges);
 
-        void update(const Camera& camera, const RenderSun& sun, std::span<const RenderLight> lights, size_t visibleLights, float wideSunRadius);
+        void update(const Camera& camera, const RenderSun& sun, std::span<const RenderLight> lights, size_t visibleLights, const WideSunNeed& wideSun);
         void findReceivers(gpu::CommandList& commands, const Camera& camera, const SceneDepth& depth, uint64_t shadowData);
-        void addSunViews(GpuDrawList& drawList, const DrawCounters& counters, const math::Vec3& sunDirection);
+        void addSunViews(GpuDrawList& drawList, const DrawCounters& counters, const RenderScene& scene);
         void renderSun(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList);
         void renderWideSun(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList);
         void renderLocal(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, const DrawCounters& counters);
         uint64_t writeData(gpu::CommandList& commands) const;
 
+        bool hasSoftSun() const;
+        bool hasFogSun() const;
         TileRange getTiles(size_t light) const;
 
         const Stats& getStats() const;
@@ -101,7 +112,7 @@ namespace vlx::engine
             TileKey key;
             math::Mat4 matrix{1.0f};
             uint64_t lastUsed{0};
-            bool drawn{false};
+            KeptShadow shadow;
         };
 
         ShadowRenderer() = default;
@@ -112,18 +123,20 @@ namespace vlx::engine
         void assignTiles(const Camera& camera, std::span<const RenderLight> lights, size_t visibleLights);
         void addTile(const RenderLight& light, uint32_t face, const math::Vec3& direction, float halfAngle, const math::Frustum& view);
         void assignSlots();
-        bool isOutdated(const Tile& tile) const;
+        uint32_t getWindInterval() const;
+        bool isOutdated(const Tile& tile, const RenderScene& scene);
         bool renderTiles(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, std::span<const Tile> tiles, uint64_t counter);
         void forgetTiles();
         gpu::Rect2D getLocalRect(uint32_t slot) const;
         void updateCascades(const Camera& camera, const math::Vec3& sunDirection);
         math::Frustum makeCascadeSlice(const Camera& camera, uint32_t cascade) const;
-        void updateWideSun(const Camera& camera, const RenderSun& sun, float radius);
+        void updateWideSun(const Camera& camera, const RenderSun& sun, const WideSunNeed& need);
+        void forgetWideSun();
+        const WideSunShadow& getFogSun() const;
 
         graph::RenderGraph* m_graph{nullptr};
         graph::TargetHandle m_sunAtlas;
         graph::TargetHandle m_localAtlas;
-        graph::TargetHandle m_wideSunMap;
         MeshPipelines m_sunPipelines;
         MeshPipelines m_localPipelines;
         ShadowSettings m_settings;
@@ -134,18 +147,21 @@ namespace vlx::engine
         std::array<uint32_t, k_cascadeCount> m_cascadeViews{};
         math::Vec4 m_cascadeSplits{0.0f};
         math::Vec4 m_cascadeTexelSizes{0.0f};
+        math::Vec4 m_cascadeRanges{1.0f};
+        math::Vec4 m_cascadeWidestRadii{0.0f};
+        float m_sunTangent{0.0f};
+        bool m_softSunActive{false};
         bool m_sunActive{false};
         std::unique_ptr<ShadowReceivers> m_receivers;
         bool m_receiversFound{false};
 
-        math::Mat4 m_wideSunMatrix{1.0f};
-        float m_wideSunTexelSize{0.0f};
-        uint32_t m_wideSunView{0};
-        bool m_wideSunActive{false};
+        WideSunShadow m_wideSun{WideSunShadow::Coverage::AllAround};
+        WideSunShadow m_windySun{WideSunShadow::Coverage::VisibleAir};
 
         std::array<TileSlot, k_localTileCount> m_slots{};
         gpu::TextureHandle m_drawnAtlas;
         uint64_t m_frame{0};
+        uint64_t m_plantRevision{0};
         std::vector<Tile> m_tiles;
         std::vector<Tile> m_outdatedTiles;
         std::vector<TileRange> m_lightTiles;

@@ -34,8 +34,21 @@ layout(push_constant) uniform PushConstants
 } pc;
 
 const float k_roundingTexels = 0.25;
+const uint k_tilesPerRow = 8u;
+const uint k_tilesBefore = 3u;
+const uint k_middle = 27u;
 
-void addReceiver(uint cascade, vec3 position, float error)
+struct TileBox
+{
+    uvec2 first;
+    uvec2 last;
+    uint depth;
+};
+
+shared uvec2 groupCorner;
+shared uint groupTiles[k_tilesPerRow * k_tilesPerRow];
+
+TileBox getTiles(uint cascade, vec3 position, float error)
 {
     ShadowData shadows = pc.receivers.shadows;
     float resolution = 0.5 / shadows.sunTexelSize;
@@ -44,36 +57,32 @@ void addReceiver(uint cascade, vec3 position, float error)
 
     vec4 projected = shadows.cascadeMatrices[cascade] * vec4(position, 1.0);
     vec2 texel = (projected.xy * 0.5 + 0.5) * resolution;
-    uvec2 first = uvec2(clamp(texel - reach, vec2(border), vec2(resolution - border)) - border) / k_texelsPerReceiverTile;
-    uvec2 last = uvec2(clamp(texel + reach, vec2(border), vec2(resolution - border)) + border) / k_texelsPerReceiverTile;
-    last = min(last, uvec2(pc.receivers.tilesPerSide - 1u));
 
-    uint depth = floatBitsToUint(clamp(projected.z + reach / resolution, k_nearestReceiver, 1.0));
+    TileBox box;
+    box.first = uvec2(clamp(texel - reach, vec2(border), vec2(resolution - border)) - border) / k_texelsPerReceiverTile;
+    box.last = uvec2(clamp(texel + reach, vec2(border), vec2(resolution - border)) + border) / k_texelsPerReceiverTile;
+    box.last = min(box.last, uvec2(pc.receivers.tilesPerSide - 1u));
+    box.depth = floatBitsToUint(clamp(projected.z + reach / resolution, k_nearestReceiver, 1.0));
+    return box;
+}
 
-    for(uint y = first.y; y <= last.y; ++y)
-    {
-        for(uint x = first.x; x <= last.x; ++x)
-        {
-            uint tile = cascade * pc.receivers.tilesPerCascade + y * pc.receivers.tilesPerSide + x;
+void addReceiver(uint cascade, uvec2 place, uint depth)
+{
+    uint tile = cascade * pc.receivers.tilesPerCascade + place.y * pc.receivers.tilesPerSide + place.x;
 
-            if(pc.receivers.tiles.farthest[tile] < depth)
-                atomicMax(pc.receivers.tiles.farthest[tile], depth);
-        }
-    }
+    if(pc.receivers.tiles.farthest[tile] < depth)
+        atomicMax(pc.receivers.tiles.farthest[tile], depth);
 }
 
 void main()
 {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    float depth = 1.0;
 
-    if(any(greaterThanEqual(pixel, pc.receivers.size)))
-        return;
+    if(all(lessThan(pixel, pc.receivers.size)))
+        depth = texelFetch(sampler2D(textures[pc.receivers.depthTexture], samplers[k_samplerNearestClamp]), pixel, 0).r;
 
-    float depth = texelFetch(sampler2D(textures[pc.receivers.depthTexture], samplers[k_samplerNearestClamp]), pixel, 0).r;
-
-    if(depth >= 1.0)
-        return;
-
+    bool hasSurface = depth < 1.0;
     float viewDepth = pc.receivers.projectionDepth.y / (depth + pc.receivers.projectionDepth.x);
     float error = viewDepth * viewDepth * pc.receivers.depthError;
     vec2 ndc = (vec2(pixel) + 0.5) / vec2(pc.receivers.size) * 2.0 - 1.0 - pc.receivers.jitter;
@@ -86,12 +95,43 @@ void main()
     for(uint cascade = 0u; cascade < k_cascadeCount; ++cascade)
     {
         float splitFar = pc.receivers.shadows.cascadeSplits[cascade];
+        bool receives = hasSurface && viewDepth + error >= blendStart && viewDepth - error < splitFar;
+        TileBox box;
 
-        if(viewDepth + error < blendStart)
-            return;
+        groupTiles[gl_LocalInvocationIndex] = 0u;
 
-        if(viewDepth - error < splitFar)
-            addReceiver(cascade, position, error);
+        if(receives)
+            box = getTiles(cascade, position, error);
+
+        if(gl_LocalInvocationIndex == k_middle)
+            groupCorner = receives ? max(box.first, uvec2(k_tilesBefore)) - k_tilesBefore : uvec2(0u);
+
+        barrier();
+
+        uvec2 corner = groupCorner;
+
+        if(receives)
+        {
+            bool fits = all(greaterThanEqual(box.first, corner)) && all(lessThan(box.last, corner + k_tilesPerRow));
+
+            for(uint y = box.first.y; y <= box.last.y; ++y)
+            {
+                for(uint x = box.first.x; x <= box.last.x; ++x)
+                {
+                    if(fits)
+                        atomicMax(groupTiles[(y - corner.y) * k_tilesPerRow + x - corner.x], box.depth);
+                    else
+                        addReceiver(cascade, uvec2(x, y), box.depth);
+                }
+            }
+        }
+
+        barrier();
+
+        uint farthest = groupTiles[gl_LocalInvocationIndex];
+
+        if(farthest != 0u)
+            addReceiver(cascade, corner + uvec2(gl_LocalInvocationIndex % k_tilesPerRow, gl_LocalInvocationIndex / k_tilesPerRow), farthest);
 
         blendStart = splitFar - (splitFar - splitNear) * k_cascadeBlend;
         splitNear = splitFar;

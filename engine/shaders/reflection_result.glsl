@@ -1,6 +1,7 @@
 #ifndef VLX_REFLECTION_RESULT_GLSL
 #define VLX_REFLECTION_RESULT_GLSL
 
+#include "brdf.glsl"
 #include "reflection_data.glsl"
 
 const float k_resultPlaneTolerance = 0.01;
@@ -8,10 +9,18 @@ const float k_resultSharpness = 32.0;
 const float k_resultLeastShare = 0.001;
 const float k_resultLeastWeight = 1e-5;
 
-vec4 loadReflected(ReflectionData data, ivec2 pixel)
+vec3 loadMirrorShare(ScreenRayData data, ivec2 pixel)
+{
+    MirrorSurface surface = loadSurface(data, pixel);
+    vec3 color = loadPixel(data.mirrorTexture, pixel).rgb;
+
+    return findMirrorShare(color * color, surface.roughness, surface.normal, surface.view);
+}
+
+vec4 loadReflected(ScreenRayData data, ivec2 pixel)
 {
     if(data.workStep == 1)
-        return loadPixel(data.reflectedTexture, pixel);
+        return loadPixel(data.resultTexture, pixel);
 
     MirrorSurface surface = loadSurface(data, pixel);
 
@@ -37,7 +46,7 @@ vec4 loadReflected(ReflectionData data, ivec2 pixel)
         float away = dot(surface.normal, other.position - surface.position) / (k_resultPlaneTolerance * surface.position.z);
         float weight = (shares.x * shares.y + k_resultLeastShare) * exp(-away * away) * pow(clamp(dot(surface.normal, other.normal), 0.0, 1.0), k_resultSharpness);
 
-        sum += loadPixel(data.reflectedTexture, texel) * weight;
+        sum += loadPixel(data.resultTexture, texel) * weight;
         weightSum += weight;
     }
 

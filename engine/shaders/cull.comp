@@ -32,6 +32,22 @@ bool hasMoved(uint object)
     return object < pc.cull.trackedObjectCount && pc.cull.objects.values[object].model != pc.cull.previousObjects.values[object].model;
 }
 
+Bounds bendBounds(Bounds bounds, uint object)
+{
+    Plant plant = getPlant(object);
+    Wind wind = pc.cull.wind;
+    vec2 tip = plant.isField ? vec2(0.0) : getLean(wind, object, plant).tip;
+    float reach = k_farthestFlutter + (plant.isField ? getFarthestTip(plant) : 0.0);
+
+    bounds.minimum[0] += min(tip.x, 0.0) - reach;
+    bounds.maximum[0] += max(tip.x, 0.0) + reach;
+    bounds.minimum[1] -= k_farthestFlutter;
+    bounds.maximum[1] += k_farthestFlutter;
+    bounds.minimum[2] += min(tip.y, 0.0) - reach;
+    bounds.maximum[2] += max(tip.y, 0.0) + reach;
+    return bounds;
+}
+
 void main()
 {
     uint group = gl_WorkGroupID.x;
@@ -54,7 +70,10 @@ void main()
     uint drawFilter = pc.cull.views.values[view].drawFilter;
     Bounds bounds = pc.cull.bounds.values[object];
 
-    if(item.levelCount > 0u && isVisible(view, bounds) && isShadowSeen(view, bounds) && (drawFilter != k_onlyMovedObjects || hasMoved(object)))
+    if(sways(item))
+        bounds = bendBounds(bounds, object);
+
+    if(item.levelCount > 0u && isVisible(view, bounds) && isShadowSeen(view, bounds) && (drawFilter != k_onlyMovedObjects || sways(item) || hasMoved(object)))
     {
         bool skipped = drawFilter == k_onlyLightBlockers && (item.flags & k_transparent) != 0u;
 
@@ -62,13 +81,11 @@ void main()
             atomicAdd(s_objects, 1u);
 
         if(!skipped)
-            atomicOr(s_mask[slot / 32u], 1u << (slot % 32u));
-
-        if(!skipped && pc.cull.splitsItems != 0u)
         {
             uint level = chooseLevel(view, item, object);
 
             pc.cull.itemLevels.values[view * pc.cull.itemCount + index] = level;
+            atomicOr(s_mask[slot / 32u], 1u << (slot % 32u));
             atomicAdd(s_slots, max(pc.cull.levels.values[level].triangleGroupCount, 1u));
         }
     }
@@ -79,9 +96,7 @@ void main()
         return;
 
     pc.cull.masks.values[view * pc.cull.groupCount + group] = uvec2(s_mask[0], s_mask[1]);
-
-    if(pc.cull.splitsItems != 0u)
-        pc.cull.slotsPerItemGroup.values[view * pc.cull.groupCount + group] = s_slots;
+    pc.cull.slotsPerItemGroup.values[view * pc.cull.groupCount + group] = s_slots;
 
     if(s_objects > 0u)
         atomicAdd(pc.cull.views.values[view].counter.objects, s_objects);

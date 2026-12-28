@@ -5,6 +5,8 @@
 #include "engine/assets/material_data.hpp"
 #include "engine/detail_level.hpp"
 
+#include "vellumix/math/math.hpp"
+
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -24,6 +26,7 @@ namespace vlx::engine::assets
     struct MeshSettings
     {
         DetailLevel detail{DetailLevel::Normal};
+        float sway{0.0f};
     };
 
     struct MaterialSettings
@@ -31,6 +34,9 @@ namespace vlx::engine::assets
         std::optional<AlphaMode> alphaMode;
         std::optional<bool> doubleSided;
         bool compressTextures{true};
+        float subsurface{0.0f};
+        math::Vec3 subsurfaceColor{1.0f};
+        float flutter{0.0f};
     };
 
     struct ImportSettings

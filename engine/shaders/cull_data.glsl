@@ -4,6 +4,7 @@
 #extension GL_EXT_buffer_reference : require
 
 #include "shadow_receivers.glsl"
+#include "wind.glsl"
 
 const uint k_itemsPerGroup = 64u;
 const uint k_maxPlanes = 12u;
@@ -11,6 +12,7 @@ const uint k_maxPlanes = 12u;
 const uint k_startsObject = 1u;
 const uint k_transparent = 2u;
 const uint k_doubleSided = 4u;
+const uint k_sways = 8u;
 
 const uint k_slotsPerGroup = 64u;
 
@@ -26,7 +28,13 @@ struct Bounds
 struct Object
 {
     mat4 model;
-    vec4 normalMatrix[3];
+    vec3 normalX;
+    float sway;
+    vec3 normalY;
+    float foot;
+    vec3 normalZ;
+    float height;
+    vec4 vertexGrid;
 };
 
 struct Item
@@ -133,6 +141,7 @@ struct View
     vec4 toReceivers[3];
     ReceiverTiles receivers;
     uint receiverTilesPerSide;
+    float receiverSpread;
 };
 
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Views
@@ -236,7 +245,8 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Cu
     Numbers commandsPerSlotGroup;
     uint commandsPerView;
     uint slotGroupsPerView;
-    uint splitsItems;
+    uint hasWind;
+    Wind wind;
 };
 
 layout(push_constant) uniform PushConstants
@@ -262,6 +272,18 @@ uvec2 maskBelow(uint bit)
 float getScale(mat3 model)
 {
     return max(max(length(model[0]), length(model[1])), length(model[2]));
+}
+
+bool sways(Item item)
+{
+    return pc.cull.hasWind != 0u && (item.flags & k_sways) != 0u;
+}
+
+Plant getPlant(uint object)
+{
+    Object found = pc.cull.objects.values[object];
+
+    return makePlant(found.model[3].xz, found.model[3].xz, found.sway, found.foot, found.height);
 }
 
 void addTriangles(uint view, uint triangles)

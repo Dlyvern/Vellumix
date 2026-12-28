@@ -1,5 +1,7 @@
 #include "shadow_renderer.hpp"
 
+#include "sun_projection.hpp"
+
 #include "vellumix/gpu/shader_file.hpp"
 #include "vellumix/graph/render_graph.hpp"
 
@@ -19,8 +21,9 @@ namespace vlx::engine
         constexpr uint32_t k_minLocalResolution = 128;
         constexpr uint32_t k_maxLocalResolution = 2048;
         constexpr float k_localNearPlane = 0.05f;
-        constexpr uint32_t k_wideSunResolution = 2048;
         constexpr float k_cascadeBlend = 0.1f;
+        constexpr float k_farthestSunBlocker = 200.0f;
+        constexpr float k_widestSunRadiusShare = 0.125f;
 
         const std::array<math::Vec3, 6> k_cubeDirections
         {
@@ -45,9 +48,17 @@ namespace vlx::engine
             uint32_t wideSunTexture{k_noTexture};
             float wideSunTexelSize{0.0f};
             math::Mat4 wideSunMatrix{1.0f};
+            math::Vec4 cascadeRanges{1.0f};
+            math::Vec4 cascadeNearBlockers{0.0f};
+            math::Vec4 cascadeWidestRadii{0.0f};
+            float sunTangent{0.0f};
+            uint32_t fogSunTexture{k_noTexture};
+            float fogSunRadius{0.0f};
+            float padding{0.0f};
+            math::Mat4 fogSunMatrix{1.0f};
         };
 
-        static_assert(offsetof(ShadowGpuData, cascadeSplits) == 16 && offsetof(ShadowGpuData, cascadeMatrices) == 48 && offsetof(ShadowGpuData, localTexture) == 304 && offsetof(ShadowGpuData, localTiles) == 320 && offsetof(ShadowGpuData, wideSunMatrix) == 336,"ShadowGpuData must match the shader ShadowData block");
+        static_assert(offsetof(ShadowGpuData, cascadeSplits) == 16 && offsetof(ShadowGpuData, cascadeMatrices) == 48 && offsetof(ShadowGpuData, localTexture) == 304 && offsetof(ShadowGpuData, localTiles) == 320 && offsetof(ShadowGpuData, wideSunMatrix) == 336 && offsetof(ShadowGpuData, cascadeRanges) == 400 && offsetof(ShadowGpuData, sunTangent) == 448 && offsetof(ShadowGpuData, fogSunMatrix) == 464, "ShadowGpuData must match the shader ShadowData block");
 
         struct ShadowTileGpuData
         {
@@ -58,46 +69,6 @@ namespace vlx::engine
         };
 
         static_assert(sizeof(ShadowTileGpuData) == 80, "ShadowTileGpuData must match the shader ShadowTile struct");
-
-        math::Vec3 getUpFor(const math::Vec3& direction)
-        {
-            return std::abs(direction.y) > 0.99f ? math::Vec3(0.0f, 0.0f, 1.0f) : math::Vec3(0.0f, 1.0f, 0.0f);
-        }
-
-        math::Mat4 makeSunMatrix(const math::Vec3& center, float radius, const math::Vec3& sunDirection, uint32_t resolution)
-        {
-            const float texelsPerUnit = static_cast<float>(resolution) * 0.5f;
-            const math::Mat4 view = math::lookAt(center + sunDirection * radius, center, getUpFor(sunDirection));
-            math::Mat4 projection = math::ortho(-radius, radius, -radius, radius, 0.0f, radius * 2.0f);
-
-            const math::Vec4 origin = projection * view * math::Vec4(0.0f, 0.0f, 0.0f, 1.0f);
-            projection[3][0] += std::round(origin.x * texelsPerUnit) / texelsPerUnit - origin.x;
-            projection[3][1] += std::round(origin.y * texelsPerUnit) / texelsPerUnit - origin.y;
-
-            return projection * view;
-        }
-
-        math::Frustum makeSunFrustum(const math::Mat4& matrix)
-        {
-            math::Frustum frustum = math::makeFrustum(matrix);
-            frustum.planes[4] = {math::Vec3(0.0f), 1.0f};
-            return frustum;
-        }
-
-        math::Frustum makeCasterFrustum(const math::Frustum& slice, const math::Vec3& sunDirection, float padding)
-        {
-            math::Frustum frustum = slice;
-
-            for(math::Plane& plane : frustum.planes)
-            {
-                if(math::dot(plane.normal, sunDirection) < 0.0f)
-                    plane = {math::Vec3(0.0f), 1.0f};
-                else
-                    plane.distance += padding;
-            }
-
-            return frustum;
-        }
 
         math::AABB makeLightConeBounds(const math::Mat4& lightView, float extent, float range)
         {
@@ -142,7 +113,9 @@ namespace vlx::engine
         renderer->m_localPipelines = pipelines;
         renderer->m_localPipelines.opaque.depthClamp = false;
         renderer->m_localPipelines.masked.depthClamp = false;
+        renderer->m_localPipelines.addSwaying();
         renderer->m_sunPipelines = std::move(pipelines);
+        renderer->m_sunPipelines.addSwaying();
         return renderer;
     }
 
@@ -153,7 +126,8 @@ namespace vlx::engine
         const uint32_t sunSize = getSunAtlasSize();
         m_sunAtlas = graph.createTarget({"Sun shadows", graph::RenderGraph::k_depthFormat, {sunSize, sunSize}});
         m_localAtlas = graph.createTarget({"Local shadows", graph::RenderGraph::k_depthFormat, getLocalAtlasExtent()});
-        m_wideSunMap = graph.createTarget({"Wide sun shadows", graph::RenderGraph::k_depthFormat, {1, 1}});
+        m_wideSun.createTarget(graph);
+        m_windySun.createTarget(graph);
     }
 
     graph::TargetHandle ShadowRenderer::getSunAtlas() const
@@ -166,15 +140,18 @@ namespace vlx::engine
         return m_localAtlas;
     }
 
-    graph::TargetHandle ShadowRenderer::getWideSunMap() const
+    std::array<graph::TargetHandle, 2> ShadowRenderer::getWideSunMaps() const
     {
-        return m_wideSunMap;
+        return {m_wideSun.getTarget(), m_windySun.getTarget()};
     }
 
     void ShadowRenderer::setSettings(const ShadowSettings& settings)
     {
         if(settings.detail != m_settings.detail)
+        {
             forgetTiles();
+            forgetWideSun();
+        }
 
         m_settings = settings;
         m_settings.resolution = std::clamp(settings.resolution, k_minResolution, k_maxResolution);
@@ -221,67 +198,102 @@ namespace vlx::engine
         return m_settings.normalBias * std::max(1.5f * m_settings.filterRadius - 0.5f, 1.0f);
     }
 
+    bool ShadowRenderer::hasSoftSun() const
+    {
+        return m_softSunActive;
+    }
+
+    bool ShadowRenderer::hasFogSun() const
+    {
+        return getFogSun().isActive();
+    }
+
+    const WideSunShadow& ShadowRenderer::getFogSun() const
+    {
+        return m_windySun.isActive() ? m_windySun : m_wideSun;
+    }
+
     ShadowRenderer::TileRange ShadowRenderer::getTiles(size_t light) const
     {
         return light < m_lightTiles.size() ? m_lightTiles[light] : TileRange{};
     }
 
-    bool ShadowRenderer::hasDrawnTiles() const
+    bool ShadowRenderer::keepsShadows() const
     {
-        return std::any_of(m_slots.begin(), m_slots.end(), [](const TileSlot& slot) { return slot.drawn; });
+        return m_wideSun.isKept() || m_windySun.isKept() || std::ranges::any_of(m_slots, [](const TileSlot& slot) { return slot.shadow.isDrawn(); });
     }
 
-    void ShadowRenderer::markChanged(std::span<const math::AABB> sceneChanges)
+    void ShadowRenderer::markChanged(const RenderScene& scene, std::span<const math::AABB> sceneChanges)
     {
+        if(scene.getPlantRevision() != m_plantRevision)
+        {
+            forgetTiles();
+            forgetWideSun();
+            m_plantRevision = scene.getPlantRevision();
+        }
+
+        if(sceneChanges.empty())
+            return;
+
         for(TileSlot& slot : m_slots)
         {
-            if(!slot.drawn)
-                continue;
+            const bool isTouched = slot.shadow.isDrawn() && std::ranges::any_of(sceneChanges, [area = math::makeFrustum(slot.matrix)](const math::AABB& bounds) { return math::intersects(area, bounds); });
 
-            const math::Frustum frustum = math::makeFrustum(slot.matrix);
-            slot.drawn = std::none_of(sceneChanges.begin(), sceneChanges.end(), [&](const math::AABB& bounds) { return math::intersects(frustum, bounds); });
+            if(isTouched)
+                slot.shadow.forget();
         }
+
+        m_wideSun.markChanged(sceneChanges);
+        m_windySun.markChanged(sceneChanges);
     }
 
     void ShadowRenderer::forgetTiles()
     {
         for(TileSlot& slot : m_slots)
-            slot.drawn = false;
+            slot.shadow.forget();
     }
 
-    void ShadowRenderer::update(const Camera& camera, const RenderSun& sun, std::span<const RenderLight> lights, size_t visibleLights, float wideSunRadius)
+    void ShadowRenderer::forgetWideSun()
+    {
+        m_wideSun.forget();
+        m_windySun.forget();
+    }
+
+    uint32_t ShadowRenderer::getWindInterval() const
+    {
+        switch(m_settings.windQuality)
+        {
+            case WindShadowQuality::Low: return 4;
+            case WindShadowQuality::Medium: return 2;
+            case WindShadowQuality::High: return 1;
+        }
+
+        return 1;
+    }
+
+    void ShadowRenderer::update(const Camera& camera, const RenderSun& sun, std::span<const RenderLight> lights, size_t visibleLights, const WideSunNeed& wideSun)
     {
         ++m_frame;
         m_stats = {};
         m_receiversFound = false;
         m_sunActive =m_settings.enabled && sun.castShadow && m_graph && m_graph->getTexture(m_sunAtlas).valid();
+        m_softSunActive = m_sunActive && m_settings.softSun && camera.getProjectionMode() == Camera::ProjectionMode::Perspective;
+        m_sunTangent = std::tan(math::radians(sun.diskSize) * 0.5f);
 
         if(m_sunActive)
             updateCascades(camera, sun.direction);
 
-        updateWideSun(camera, sun, wideSunRadius);
+        updateWideSun(camera, sun, wideSun);
         assignTiles(camera, lights, visibleLights);
     }
 
-    void ShadowRenderer::updateWideSun(const Camera& camera, const RenderSun& sun, float radius)
+    void ShadowRenderer::updateWideSun(const Camera& camera, const RenderSun& sun, const WideSunNeed& need)
     {
-        m_wideSunActive = false;
+        const float fogRadius = m_settings.enabled ? need.fogRadius : 0.0f;
+        const float probeRadius = m_settings.enabled ? need.probeRadius : 0.0f;
 
-        if(!m_graph)
-            return;
-
-        const bool needed = m_settings.enabled && radius > 0.0f;
-        const uint32_t size = needed ? k_wideSunResolution : 1;
-
-        if(m_graph->getExtent(m_wideSunMap).width != size)
-            m_graph->resizeTarget(m_wideSunMap, {size, size});
-
-        if(!needed || !sun.castShadow || !m_graph->getTexture(m_wideSunMap).valid())
-            return;
-
-        m_wideSunMatrix = makeSunMatrix(camera.getPosition(), radius, sun.direction, k_wideSunResolution);
-        m_wideSunTexelSize = radius * 2.0f / static_cast<float>(k_wideSunResolution);
-        m_wideSunActive = true;
+        m_wideSun.update(camera, sun, need.plantsMove ? probeRadius : std::max(probeRadius, fogRadius), getWindInterval());
+        m_windySun.update(camera, sun, need.plantsMove ? fogRadius : 0.0f, getWindInterval());
     }
 
     void ShadowRenderer::assignTiles(const Camera& camera, std::span<const RenderLight> lights, size_t visibleLights)
@@ -387,22 +399,28 @@ namespace vlx::engine
                 slot = std::min_element(m_slots.begin(), m_slots.end(), [](const TileSlot& a, const TileSlot& b) { return a.lastUsed < b.lastUsed; });
                 slot->key = tile.key;
                 slot->lastUsed = m_frame;
-                slot->drawn = false;
+                slot->shadow.forget();
             }
 
             if(slot->matrix != tile.matrix)
             {
                 slot->matrix = tile.matrix;
-                slot->drawn = false;
+                slot->shadow.forget();
             }
 
             tile.slot = static_cast<uint32_t>(slot - m_slots.begin());
         }
     }
 
-    bool ShadowRenderer::isOutdated(const Tile& tile) const
+    bool ShadowRenderer::isOutdated(const Tile& tile, const RenderScene& scene)
     {
-        return tile.needed && !m_slots[tile.slot].drawn;
+        if(!tile.needed)
+            return false;
+
+        KeptShadow& shadow = m_slots[tile.slot].shadow;
+        const bool isItsTurn = (m_frame + tile.slot) % getWindInterval() == 0;
+
+        return !shadow.isDrawn() || (isItsTurn && shadow.hasOutdatedPlants(scene, math::makeFrustum(tile.matrix)));
     }
 
     gpu::Rect2D ShadowRenderer::getLocalRect(uint32_t slot) const
@@ -441,9 +459,9 @@ namespace vlx::engine
             m_receiversFound = m_receivers->find(commands, camera, depth, shadowData, m_settings.resolution, k_cascadeCount);
     }
 
-    void ShadowRenderer::addSunViews(GpuDrawList& drawList, const DrawCounters& counters, const math::Vec3& sunDirection)
+    void ShadowRenderer::addSunViews(GpuDrawList& drawList, const DrawCounters& counters, const RenderScene& scene)
     {
-        const math::Vec4 eye(sunDirection, 0.0f);
+        const math::Vec4 eye(scene.getSun().direction, 0.0f);
 
         if(m_sunActive)
         {
@@ -454,15 +472,12 @@ namespace vlx::engine
                 m_cascadeViews[cascade] = drawList.addView(frustums, detail.at(m_settings.detail), DrawFilter::LightBlockers, counters.getAddress(DrawGroup::SunShadows), eye);
 
                 if(m_receiversFound)
-                    drawList.setReceivers(m_cascadeViews[cascade], m_receivers->getMap(cascade, m_cascadeMatrices[cascade]));
+                    drawList.setReceivers(m_cascadeViews[cascade], m_receivers->getMap(cascade, m_cascadeMatrices[cascade], m_cascadeWidestRadii[cascade]));
             }
         }
 
-        if(m_wideSunActive)
-        {
-            const DetailLimit detail{.error = m_wideSunTexelSize};
-            m_wideSunView = drawList.addView(makeSunFrustum(m_wideSunMatrix), detail.at(m_settings.detail), DrawFilter::LightBlockers, counters.getAddress(DrawGroup::WideSunShadows), eye);
-        }
+        m_wideSun.addViews(drawList, counters, scene, m_settings.detail);
+        m_windySun.addViews(drawList, counters, scene, m_settings.detail);
     }
 
     void ShadowRenderer::renderSun(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList)
@@ -488,14 +503,14 @@ namespace vlx::engine
 
     void ShadowRenderer::renderWideSun(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList)
     {
-        if(m_wideSunActive)
-            drawList.record(commands, scene, m_wideSunView, m_wideSunMatrix, m_sunPipelines);
+        m_wideSun.render(commands, scene, drawList, m_sunPipelines);
+        m_windySun.render(commands, scene, drawList, m_sunPipelines);
     }
 
     void ShadowRenderer::renderLocal(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, const DrawCounters& counters)
     {
         m_outdatedTiles.clear();
-        std::copy_if(m_tiles.begin(), m_tiles.end(), std::back_inserter(m_outdatedTiles), [this](const Tile& tile) { return isOutdated(tile); });
+        std::copy_if(m_tiles.begin(), m_tiles.end(), std::back_inserter(m_outdatedTiles), [&](const Tile& tile) { return isOutdated(tile, scene); });
 
         std::span<const Tile> waiting(m_outdatedTiles);
 
@@ -516,8 +531,9 @@ namespace vlx::engine
 
         for(const Tile& tile : tiles)
         {
+            const math::Vec4 eye(tile.position, 1.0f);
             const DetailLimit detail{.viewer = tile.position, .errorPerMetre = tile.texelPerMetre};
-            drawList.addView(math::makeFrustum(tile.matrix), detail.at(m_settings.detail), DrawFilter::LightBlockers, counter);
+            drawList.addView(math::makeFrustum(tile.matrix), detail.at(m_settings.detail), DrawFilter::LightBlockers, counter, eye);
         }
 
         if(!drawList.cull(commands, scene))
@@ -539,7 +555,8 @@ namespace vlx::engine
             commands.setScissor(rect);
             commands.clearDepth(rect);
 
-            m_slots[tiles[i].slot].drawn = drawList.record(commands, scene, i, tiles[i].matrix, m_localPipelines);
+            const bool succeeded = drawList.record(commands, scene, i, tiles[i].matrix, m_localPipelines);
+            m_slots[tiles[i].slot].shadow.finishDrawing(succeeded, scene.getWindRevision());
             ++m_stats.redrawnTiles;
         }
 
@@ -565,13 +582,28 @@ namespace vlx::engine
             data.cascadeSplits = m_cascadeSplits;
             data.cascadeTexelSizes = m_cascadeTexelSizes;
             data.cascadeMatrices = m_cascadeMatrices;
+            data.cascadeRanges = m_cascadeRanges;
         }
 
-        if(m_wideSunActive)
+        if(m_softSunActive)
         {
-            data.wideSunTexture = m_graph->getTextureIndex(m_wideSunMap);
-            data.wideSunTexelSize = m_wideSunTexelSize;
-            data.wideSunMatrix = m_wideSunMatrix;
+            data.cascadeNearBlockers = m_cascadeTexelSizes * (m_settings.filterRadius + 0.5f) / (m_cascadeRanges * m_sunTangent);
+            data.cascadeWidestRadii = m_cascadeWidestRadii;
+            data.sunTangent = m_sunTangent;
+        }
+
+        if(m_wideSun.isActive())
+        {
+            data.wideSunTexture = m_wideSun.getTextureIndex();
+            data.wideSunTexelSize = m_wideSun.getTexelSize();
+            data.wideSunMatrix = m_wideSun.getMatrix();
+        }
+
+        if(hasFogSun())
+        {
+            data.fogSunTexture = getFogSun().getTextureIndex();
+            data.fogSunRadius = getFogSun().getRadius();
+            data.fogSunMatrix = getFogSun().getMatrix();
         }
 
         if(!m_tiles.empty())
@@ -614,6 +646,7 @@ namespace vlx::engine
         const float lambda = m_settings.splitLambda;
         const float texelsPerUnit = static_cast<float>(m_settings.resolution) * 0.5f;
         const float paddingTexels = getNormalBias() + 2.0f * (m_settings.filterRadius + 1.0f);
+        const float extraRange = m_softSunActive ? k_farthestSunBlocker : 0.0f;
         const bool orthographic = camera.getProjectionMode() == Camera::ProjectionMode::Orthographic;
         const float orthographicHalfHeight = camera.getOrthographicSize() * 0.5f;
         const float orthographicHalfWidth = orthographicHalfHeight * aspect;
@@ -652,10 +685,15 @@ namespace vlx::engine
 
             const math::Vec3 center = camera.getPosition() + camera.getForward() * centerDistance;
 
-            m_cascadeMatrices[cascade] = makeSunMatrix(center, radius, sunDirection, m_settings.resolution);
+            const float texelSize = radius / texelsPerUnit;
+            const float widestRadius = std::min(extraRange * m_sunTangent / texelSize, static_cast<float>(m_settings.resolution) * k_widestSunRadiusShare);
+
+            m_cascadeMatrices[cascade] = makeSunMatrix(center, radius, sunDirection, m_settings.resolution, extraRange);
             m_cascadeSplits[cascade] = splitFar;
-            m_cascadeTexelSizes[cascade] = radius / texelsPerUnit;
-            m_cascadeCasterFrustums[cascade] = makeCasterFrustum(makeCascadeSlice(camera, cascade), sunDirection, paddingTexels * m_cascadeTexelSizes[cascade]);
+            m_cascadeTexelSizes[cascade] = texelSize;
+            m_cascadeRanges[cascade] = radius * 2.0f + extraRange;
+            m_cascadeWidestRadii[cascade] = widestRadius;
+            m_cascadeCasterFrustums[cascade] = makeCasterFrustum(makeCascadeSlice(camera, cascade), sunDirection, (paddingTexels + widestRadius) * texelSize);
 
             splitNear = splitFar;
         }

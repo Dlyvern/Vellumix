@@ -1,7 +1,6 @@
 #ifndef VLX_STATIC_MESH_GLSL
 #define VLX_STATIC_MESH_GLSL
 
-#include "ambient_occlusion.glsl"
 #include "bindless.glsl"
 #include "cutout.glsl"
 #include "lighting.glsl"
@@ -10,6 +9,7 @@
 #include "shadows.glsl"
 
 layout(constant_id = 0) const bool k_alphaMask = false;
+layout(constant_id = 1) const bool k_subsurface = false;
 
 layout(location = 0) in vec2 inUv;
 layout(location = 1) in vec3 inNormal;
@@ -22,25 +22,12 @@ layout(push_constant) uniform PushConstants
     layout(offset = 80) SceneData scene;
 } pc;
 
-const uint k_debugBaseColor = 1u;
-const uint k_debugNormal = 2u;
-const uint k_debugRoughness = 3u;
-const uint k_debugMetallic = 4u;
-const uint k_debugOcclusion = 5u;
-const uint k_debugCascades = 6u;
-const uint k_debugLightCount = 7u;
-const uint k_debugEmissive = 8u;
-
-const float k_maxHeatLights = 16.0;
 const float k_maxColor = 65000.0;
-const float k_debugEmissiveWhite = 1000.0;
 
-struct MeshPixel
+struct MeshSurface
 {
-    vec3 color;
-    vec2 normal;
-    vec4 mirror;
-    vec3 softReflection;
+    Surface surface;
+    vec3 emissive;
 };
 
 vec4 sampleMaterialTexture(uint index, vec2 uv)
@@ -69,29 +56,37 @@ vec3 applyNormalMap(vec3 n, vec3 sampled)
     return normalize(mat3(t * scale, b * scale, n) * sampled);
 }
 
-vec3 cascadeColor(uint cascade)
+float contactShadow()
 {
-    const vec3 colors[5] = vec3[5](
-        vec3(1.0, 0.3, 0.3),
-        vec3(0.3, 1.0, 0.3),
-        vec3(0.3, 0.5, 1.0),
-        vec3(1.0, 1.0, 0.3),
-        vec3(1.0));
+    if(pc.scene.contactShadowTexture == k_noTexture)
+        return 1.0;
 
-    return colors[min(cascade, 4u)];
+    return texelFetch(sampler2D(textures[pc.scene.contactShadowTexture], samplers[k_samplerNearestClamp]), ivec2(gl_FragCoord.xy), 0).r;
 }
 
-vec3 lightCountColor(uint count)
+float sunShadowHere(vec3 normal)
 {
-    float heat = clamp(float(count) / k_maxHeatLights, 0.0, 1.0);
+    float farLit = 2.0;
 
-    if(count == 0u)
-        return vec3(0.05);
+    if(pc.scene.softSunTexture != k_noTexture)
+        farLit = texelFetch(sampler2D(textures[pc.scene.softSunTexture], samplers[k_samplerNearestClamp]), ivec2(gl_FragCoord.xy), 0).r;
 
-    return clamp(vec3(heat * 2.0 - 0.5, 1.5 - abs(heat * 4.0 - 2.0), 1.0 - heat * 2.5), 0.0, 1.0);
+    if(farLit <= 0.0)
+        return 0.0;
+
+    bool hasFarBlockers = farLit <= 1.0;
+    float lit = sunShadow(pc.scene, inWorldPosition, normal, hasFarBlockers);
+
+    return hasFarBlockers ? lit * farLit : lit;
 }
 
-MeshPixel shadeMesh()
+float sunShadowOn(Surface surface)
+{
+    bool sunShinesThrough = surface.shinesThrough && dot(surface.geometricNormal, pc.scene.sunDirection) < 0.0;
+    return min(sunShadowHere(sunShinesThrough ? -surface.geometricNormal : surface.geometricNormal), contactShadow());
+}
+
+MeshSurface loadMeshSurface()
 {
     MaterialData material = pc.materials.items[inMaterialIndex];
 
@@ -131,6 +126,8 @@ MeshPixel shadeMesh()
 
     Surface surface;
     surface.albedo = baseColor;
+    surface.shinesThrough = k_subsurface;
+    surface.subsurface = material.subsurfaceColor * material.subsurface;
     surface.normal = n;
     surface.geometricNormal = geometricNormal;
     surface.position = inWorldPosition;
@@ -139,59 +136,12 @@ MeshPixel shadeMesh()
     surface.occlusion = occlusion;
     surface.openDirection = n;
 
-    if(pc.scene.occlusionTexture != k_noTexture)
-    {
-        vec4 screenOcclusion = texelFetch(sampler2D(textures[pc.scene.occlusionTexture], samplers[k_samplerNearestClamp]), ivec2(gl_FragCoord.xy), 0);
-        surface.occlusion = min(occlusion, screenOcclusion.a);
-        surface.openDirection = normalize(n + decodeTilt(screenOcclusion.rgb));
-    }
-
     vec3 emissive = material.emissive;
 
     if(material.emissiveTexture != k_noTexture)
         emissive *= sampleMaterialTexture(material.emissiveTexture, inUv).rgb;
 
-    MeshPixel pixel;
-    pixel.normal = octahedralEncode(n) * 2.0 - 1.0;
-    pixel.mirror = vec4(0.0, 0.0, 0.0, surface.roughness);
-    pixel.softReflection = vec3(0.0);
-
-    uint debugView = pc.scene.debugView;
-
-    if(debugView == k_debugBaseColor)
-        pixel.color = surface.albedo;
-    else if(debugView == k_debugNormal)
-        pixel.color = n * 0.5 + 0.5;
-    else if(debugView == k_debugRoughness)
-        pixel.color = vec3(surface.roughness);
-    else if(debugView == k_debugMetallic)
-        pixel.color = vec3(surface.metallic);
-    else if(debugView == k_debugOcclusion)
-        pixel.color = vec3(surface.occlusion);
-    else if(debugView == k_debugEmissive)
-        pixel.color = min(emissive / k_debugEmissiveWhite, vec3(1.0));
-    else
-    {
-        float shadow = sunShadow(pc.scene, inWorldPosition, geometricNormal);
-        SurfaceLight light = evaluateLighting(surface, pc.scene, shadow, gl_FragCoord.xy);
-        vec3 lit = (light.total + emissive) * pc.scene.exposure;
-
-        pixel.mirror.rgb = light.mirrorShare;
-        pixel.softReflection = min(light.softReflection * pc.scene.exposure, vec3(k_maxColor));
-
-        if(debugView == k_debugCascades)
-            lit = mix(lit, cascadeColor(selectCascade(pc.scene, inWorldPosition)) * max(shadow, 0.25), 0.6);
-
-        if(debugView == k_debugLightCount)
-        {
-            uint count = pc.scene.lightCount > 0u ? findCluster(pc.scene, gl_FragCoord.xy, inWorldPosition).count : 0u;
-            lit = lightCountColor(count) * (0.4 + 0.6 * max(dot(n, normalize(pc.scene.cameraPosition - inWorldPosition)), 0.0));
-        }
-
-        pixel.color = min(lit, vec3(k_maxColor));
-    }
-
-    return pixel;
+    return MeshSurface(surface, emissive);
 }
 
 #endif

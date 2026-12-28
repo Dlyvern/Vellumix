@@ -232,6 +232,9 @@ namespace vlx::engine
         renderer->m_cloudShadowPipeline = makePipeline(VLX_SHADER_DIR "/sky_cloud_shadow.frag.spv", gpu::Format::R8Unorm);
         renderer->m_compositePipeline = makePipeline(VLX_SHADER_DIR "/sky_composite.frag.spv", colorFormat);
         renderer->m_compositePipeline.blendMode = gpu::BlendMode::Premultiplied;
+        renderer->m_compositeHazePipeline = makePipeline(VLX_SHADER_DIR "/sky_composite_haze.frag.spv", colorFormat);
+        renderer->m_compositeHazePipeline.extraColorFormats = {gpu::Format::R16Sfloat};
+        renderer->m_compositeHazePipeline.blendMode = gpu::BlendMode::Premultiplied;
 
         if(!loaded)
             return nullptr;
@@ -276,9 +279,11 @@ namespace vlx::engine
     {
         m_color = color;
         m_depth = depth;
+        m_hazeOpacity = graph.createTarget({"Haze opacity", m_compositeHazePipeline.extraColorFormats[0], {1, 1}});
 
         auto cloudPass = std::make_unique<graph::RenderGraphPass>();
         cloudPass->name = "Clouds";
+        cloudPass->reads = {depth};
         cloudPass->execute = [this](gpu::CommandList& commands)
         {
             drawClouds(commands);
@@ -288,7 +293,6 @@ namespace vlx::engine
 
         auto skyPass = std::make_unique<graph::RenderGraphPass>();
         skyPass->name = "Sky";
-        skyPass->color = color;
         skyPass->reads = {depth};
         skyPass->execute = [this](gpu::CommandList& commands)
         {
@@ -349,14 +353,19 @@ namespace vlx::engine
         return m_lighting;
     }
 
-    uint64_t SkyRenderer::getSkyData() const
-    {
-        return m_visible ? m_skyData : 0;
-    }
-
     void SkyRenderer::setProbeData(uint64_t address)
     {
         m_probeData = address;
+    }
+
+    void SkyRenderer::setHazeSaving(bool enabled)
+    {
+        m_savesHaze = enabled;
+    }
+
+    uint32_t SkyRenderer::getHazeTexture() const
+    {
+        return m_hazeSaved ? m_graph->getTextureIndex(m_hazeOpacity) : SkyLighting::k_noTexture;
     }
 
     const components::Sky* SkyRenderer::findSky(Scene& scene)
@@ -626,10 +635,28 @@ namespace vlx::engine
 
     void SkyRenderer::drawSky(gpu::CommandList& commands)
     {
-        if(m_skyData == 0 || !m_visible || (m_cloudsActive && !m_cloudsDrawn))
+        const gpu::Extent2D extent = m_graph->getExtent(m_color);
+        const bool drawn = m_skyData != 0 && m_visible && (!m_cloudsActive || m_cloudsDrawn);
+
+        m_hazeSaved = drawn && m_savesHaze && m_settings.aerialPerspective;
+        m_graph->resizeTarget(m_hazeOpacity, m_hazeSaved ? extent : gpu::Extent2D{1, 1});
+
+        if(!drawn)
             return;
 
-        const gpu::Extent2D extent = m_graph->getExtent(m_color);
+        const gpu::TextureHandle haze = m_graph->getTexture(m_hazeOpacity);
+        std::vector<gpu::ColorAttachment> colors{{m_graph->getTexture(m_color), std::nullopt}};
+
+        m_hazeSaved = m_hazeSaved && haze.valid();
+
+        if(m_hazeSaved)
+            colors.push_back({haze, gpu::ClearColor{0.0f, 0.0f, 0.0f, 0.0f}});
+
+        if(!commands.beginRendering(colors))
+        {
+            m_hazeSaved = false;
+            return;
+        }
 
         CompositePush push{};
         push.sky = m_skyData;
@@ -637,8 +664,12 @@ namespace vlx::engine
         push.probes = m_probeData;
         push.hasProbes = m_probeData != 0 ? 1 : 0;
 
-        commands.bindPipeline(m_compositePipeline);
+        commands.bindPipeline(m_hazeSaved ? m_compositeHazePipeline : m_compositePipeline);
         commands.pushConstants(&push, sizeof(push));
         commands.draw(3);
+        commands.endRendering();
+
+        if(m_hazeSaved)
+            commands.transition(haze, gpu::TextureState::Sampled);
     }
 } //namespace vlx::engine

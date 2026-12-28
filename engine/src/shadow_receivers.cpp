@@ -113,7 +113,7 @@ namespace vlx::engine
         commands.dispatch(groups, groups, cascadeCount);
     }
 
-    ReceiverMap ShadowReceivers::getMap(uint32_t cascade, const math::Mat4& cascadeMatrix) const
+    ReceiverMap ShadowReceivers::getMap(uint32_t cascade, const math::Mat4& cascadeMatrix, float spreadTexels) const
     {
         const float tilesPerUnit = 0.5f * static_cast<float>(m_resolution) / static_cast<float>(k_texelsPerTile);
         const math::Mat4 rows = math::transpose(cascadeMatrix);
@@ -123,6 +123,7 @@ namespace vlx::engine
         map.toTiles = {rows[0] * tilesPerUnit + center, rows[1] * tilesPerUnit + center, rows[2]};
         map.tiles = m_buffer->getDeviceAddress() + uint64_t(cascade) * m_tilesPerCascade * sizeof(uint32_t);
         map.tilesPerSide = m_tilesPerSide;
+        map.spread = spreadTexels / static_cast<float>(k_texelsPerTile);
         return map;
     }
 

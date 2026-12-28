@@ -57,6 +57,7 @@ namespace vlx::gpu::vk
         void cleanup();
         bool checkValidationLayers(const std::vector<const char*>& requiredLayers);
         bool checkInstanceExtensions(const std::vector<const char*>& extensions, const std::vector<const char*>& layers);
+        bool hasInstanceExtension(const char* extensionName) const;
 
         ContextDesc m_contextDesc;
 

@@ -107,6 +107,7 @@ namespace vlx::editor
 
         std::vector<File> findFiles(const std::function<bool(const std::filesystem::path&)>& accepts);
         std::filesystem::path getScenePath(const std::string& name) const;
+        void setPath(const std::filesystem::path& path);
         void rememberSaved();
         bool hasChanges() const;
         std::optional<engine::assets::AssetId> findSceneId();

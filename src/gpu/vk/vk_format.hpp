@@ -21,6 +21,7 @@ namespace vlx::gpu::vk
             case VertexFormat::Float3: return VK_FORMAT_R32G32B32_SFLOAT;
             case VertexFormat::Float4: return VK_FORMAT_R32G32B32A32_SFLOAT;
             case VertexFormat::UByte4Norm: return VK_FORMAT_R8G8B8A8_UNORM;
+            case VertexFormat::UInt3: return VK_FORMAT_R32G32B32_UINT;
         }
 
         return VK_FORMAT_UNDEFINED;

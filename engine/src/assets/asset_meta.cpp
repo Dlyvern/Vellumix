@@ -1,10 +1,13 @@
 #include "engine/assets/asset_meta.hpp"
 
+#include "json_number.hpp"
+
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <exception>
@@ -72,7 +75,9 @@ namespace vlx::engine::assets
                 const bool hadLevelsOff = settings.value("detailLevels", "") == "off";
                 const std::optional<DetailLevel> detail = readOption(settings, "detail", k_details);
 
-                result.meshes[name].detail = detail.value_or(hadLevelsOff ? DetailLevel::Full : DetailLevel::Normal);
+                MeshSettings& mesh = result.meshes[name];
+                mesh.detail = detail.value_or(hadLevelsOff ? DetailLevel::Full : DetailLevel::Normal);
+                mesh.sway = std::clamp(settings.value("sway", 0.0f), 0.0f, 1.0f);
             }
 
             const nlohmann::json materials = json.value("materials", nlohmann::json::object());
@@ -86,6 +91,11 @@ namespace vlx::engine::assets
                     material.doubleSided = doubleSided->get<bool>();
 
                 material.compressTextures = settings.value("compressTextures", true);
+                material.subsurface = std::clamp(settings.value("subsurface", 0.0f), 0.0f, 1.0f);
+
+                const auto color = settings.value("subsurfaceColor", std::array{1.0f, 1.0f, 1.0f});
+                material.subsurfaceColor = {color[0], color[1], color[2]};
+                material.flutter = std::clamp(settings.value("flutter", 0.0f), 0.0f, 1.0f);
             }
 
             return result;
@@ -100,6 +110,9 @@ namespace vlx::engine::assets
             {
                 if(mesh.detail != DetailLevel::Normal)
                     json["meshes"][name]["detail"] = getText(mesh.detail, k_details);
+
+                if(mesh.sway > 0.0f)
+                    json["meshes"][name]["sway"] = toNumber(mesh.sway);
             }
 
             for(const auto& [name, material] : settings.materials)
@@ -112,6 +125,15 @@ namespace vlx::engine::assets
 
                 if(!material.compressTextures)
                     json["materials"][name]["compressTextures"] = false;
+
+                if(material.subsurface > 0.0f)
+                    json["materials"][name]["subsurface"] = toNumber(material.subsurface);
+
+                if(const math::Vec3& color = material.subsurfaceColor; color != math::Vec3(1.0f))
+                    json["materials"][name]["subsurfaceColor"] = {toNumber(color.x), toNumber(color.y), toNumber(color.z)};
+
+                if(material.flutter > 0.0f)
+                    json["materials"][name]["flutter"] = toNumber(material.flutter);
             }
         }
     } //namespace

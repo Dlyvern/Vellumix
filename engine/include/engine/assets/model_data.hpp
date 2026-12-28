@@ -1,6 +1,7 @@
 #ifndef VLX_ENGINE_ASSETS_MODEL_DATA_HPP
 #define VLX_ENGINE_ASSETS_MODEL_DATA_HPP
 
+#include "vellumix/math/aabb.hpp"
 #include "vellumix/math/math.hpp"
 
 #include "material_data.hpp"
@@ -70,6 +71,34 @@ namespace vlx::engine::assets
         std::vector<MeshPart> parts;
     };
 
+    struct VertexGrid
+    {
+        math::Vec3 origin{0.0f};
+        float step{1.0f};
+
+        math::Mat4 toMatrix() const;
+    };
+
+    struct PackedVertex
+    {
+        std::array<uint32_t, 3> positionAndNormal{};
+        math::Vec2 uv{0.0f};
+    };
+
+    struct PackedMesh
+    {
+        std::string name;
+        VertexGrid grid;
+        math::AABB bounds;
+        std::vector<PackedVertex> vertices;
+        std::vector<uint32_t> indexWords;
+        bool hasShortIndices{false};
+        std::vector<TriangleGroup> groups;
+        std::vector<MeshPart> parts;
+
+        uint32_t getIndicesPerWord() const { return hasShortIndices ? 2 : 1; }
+    };
+
     struct MeshInstance
     {
         std::string name;
@@ -89,6 +118,7 @@ namespace vlx::engine::assets
     struct ModelData
     {
         std::vector<MeshData> meshes;
+        std::vector<PackedMesh> packedMeshes;
         std::vector<MeshInstance> instances;
         std::vector<TextureRef> texturesData;
         std::vector<MaterialData> materialsData;
@@ -98,7 +128,7 @@ namespace vlx::engine::assets
         uint64_t getTriangleCount() const;
     };
 
-    bool loadModel(const std::filesystem::path& path, ModelData& out, const std::function<void(float)>& onProgress = {});
+    bool loadModel(const std::filesystem::path& path, ModelData& out, const std::function<bool(float)>& onProgress = {});
 
     std::span<const std::string_view> getSupportedModelExtensions();
     bool isSupportedModel(const std::filesystem::path& path);

@@ -74,9 +74,11 @@ namespace vlx::engine
         const SkySettings& getSettings() const;
 
         const SkyLighting& getLighting() const;
-        uint64_t getSkyData() const;
 
         void setProbeData(uint64_t address);
+
+        void setHazeSaving(bool enabled);
+        uint32_t getHazeTexture() const;
 
         static constexpr uint32_t k_environmentLevels = 5;
 
@@ -126,6 +128,7 @@ namespace vlx::engine
         graph::TargetHandle m_noise;
         graph::TargetHandle m_ibl;
         graph::TargetHandle m_cloudShadow;
+        graph::TargetHandle m_hazeOpacity;
         std::array<graph::TargetHandle, k_environmentLevels> m_environment;
         std::array<graph::TargetHandle, 2> m_clouds;
 
@@ -140,6 +143,7 @@ namespace vlx::engine
         gpu::GraphicsPipelineDesc m_cloudPipeline;
         gpu::GraphicsPipelineDesc m_cloudShadowPipeline;
         gpu::GraphicsPipelineDesc m_compositePipeline;
+        gpu::GraphicsPipelineDesc m_compositeHazePipeline;
 
         SkySettings m_settings;
         SkyLighting m_lighting;
@@ -161,6 +165,8 @@ namespace vlx::engine
         bool m_cloudHistory{false};
         bool m_noiseReady{false};
         bool m_visible{true};
+        bool m_savesHaze{false};
+        bool m_hazeSaved{false};
         bool m_warnedExtraSkies{false};
     };
 } //namespace vlx::engine

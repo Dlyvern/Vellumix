@@ -16,6 +16,8 @@ namespace vlx::editor::icons
     void drawLight(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawSky(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawLightProbes(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawFog(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawWind(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawRigidBody(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawCollider(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawScript(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);

@@ -4,6 +4,7 @@
 #include "vk_errors.hpp"
 
 #include "vellumix/core/log.hpp"
+#include "vellumix/platform/diagnostics.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -178,9 +179,11 @@ namespace vlx::gpu::vk
 
         std::vector<const char*> layers;
 
+        if(m_contextDesc.useValidation || hasInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
+            extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+
         if(m_contextDesc.useValidation)
         {
-            extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             layers.push_back("VK_LAYER_KHRONOS_validation");
             extensions.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
         }
@@ -288,6 +291,12 @@ namespace vlx::gpu::vk
         m_gpuName = picked->name;
 
         VLX_INFO("Using GPU \"{}\"", m_gpuName);
+
+        VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+        VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver};
+        vkGetPhysicalDeviceProperties2(m_physicalDevice, &properties);
+
+        platform::Diagnostics::setGraphicsCard(m_gpuName, std::string(driver.driverName) + " " + driver.driverInfo);
     }
 
     void Context::createDevice()
@@ -456,6 +465,24 @@ namespace vlx::gpu::vk
         }
 
         return true;
+    }
+
+    bool Context::hasInstanceExtension(const char* extensionName) const
+    {
+        uint32_t extensionCount{0};
+
+        if(vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr) != VK_SUCCESS)
+            return false;
+
+        std::vector<VkExtensionProperties> extensions(extensionCount);
+
+        if(vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, extensions.data()) != VK_SUCCESS)
+            return false;
+
+        return std::any_of(extensions.begin(), extensions.end(), [extensionName](const VkExtensionProperties& extension)
+        {
+            return std::strcmp(extension.extensionName, extensionName) == 0;
+        });
     }
 
     bool Context::checkValidationLayers(const std::vector<const char*>& requiredLayers)

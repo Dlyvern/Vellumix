@@ -56,6 +56,8 @@ namespace vlx::editor
         void addSpotLight();
         void addSky();
         void addLightProbes();
+        void addFog();
+        void addWind();
         void addRigidBody();
         void addBoxCollider();
         void addSphereCollider();

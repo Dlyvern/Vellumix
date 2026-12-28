@@ -24,11 +24,12 @@ void main()
         discard;
 
     vec3 normal = pc.right * inPosition.x + pc.up * inPosition.y + cross(pc.right, pc.up) * sqrt(1.0 - radiusSquared);
-    vec3 color = sampleProbeIrradiance(pc.probes, inSlot, normal) / k_pi * pc.exposure;
+    vec2 tile = probeTile(pc.probes, inSlot);
+    vec3 color = sampleProbeIrradiance(pc.probes, tile, normal) / k_pi * pc.exposure;
 
     if(pc.probes.fades.items[inSlot] <= 0.0)
         color = k_waitingColor;
-    else if(sampleProbeDistance(pc.probes, inSlot, normal).x <= 0.0)
+    else if(sampleProbeDistance(pc.probes, tile, normal).x <= 0.0)
         color = k_insideWallColor;
 
     outColor = vec4(min(color, vec3(k_maxColor)), 1.0);

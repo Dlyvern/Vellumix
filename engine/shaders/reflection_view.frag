@@ -10,7 +10,7 @@ layout(location = 0) out vec4 outColor;
 
 layout(push_constant) uniform PushConstants
 {
-    ReflectionData reflection;
+    ScreenRayData reflection;
     uint softReflectionTexture;
     uint raysOnly;
 } pc;
@@ -19,7 +19,7 @@ void main()
 {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec4 reflected = loadReflected(pc.reflection, pixel);
-    vec3 mirror = loadPixel(pc.reflection.mirrorTexture, pixel).rgb;
+    vec3 mirror = loadMirrorShare(pc.reflection, pixel);
     vec3 softReflection = loadPixel(pc.softReflectionTexture, pixel).rgb;
 
     outColor = vec4(pc.raysOnly != 0u ? reflected.rgb : reflected.rgb * mirror + softReflection * (1.0 - reflected.a), 1.0);

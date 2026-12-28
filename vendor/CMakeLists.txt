@@ -102,3 +102,7 @@ target_include_directories(basisu_encoder INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/
 set(JSON_BuildTests OFF CACHE BOOL "Disable json tests" FORCE)
 set(JSON_Install OFF CACHE BOOL "Disable json install target" FORCE)
 add_subdirectory(json)
+
+# doctest
+add_library(doctest INTERFACE)
+target_include_directories(doctest INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/doctest)

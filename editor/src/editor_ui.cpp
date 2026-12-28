@@ -137,9 +137,9 @@ namespace vlx::editor
 
         m_viewMode = &right.add<ui::ComboBox>();
         m_viewMode->setTheme(m_root.getTheme());
-        m_viewMode->setItems({"Lit", "Base color", "Normal", "Roughness", "Metallic", "Occlusion", "Cascades", "Light count", "Emissive", "Motion", "Reflections", "Mirror rays"});
+        m_viewMode->setItems({"Lit", "Base color", "Normal", "Roughness", "Metallic", "Occlusion", "Cascades", "Light count", "Emissive", "Motion", "Reflections", "Mirror rays", "Bounced light", "Contact shadows"});
         m_viewMode->setSize({k_viewModeWidth, 0.0f});
-        m_viewMode->setTooltip("What the viewport shows.\nOcclusion = the ambient occlusion alone.\nMotion = how far every pixel moved since the last frame, red sideways, green up and down.\nReflections = only the light that surfaces mirror.\nMirror rays = what the mirrored rays found, at full brightness. Black = nothing found.");
+        m_viewMode->setTooltip("What the viewport shows.\nOcclusion = the ambient occlusion alone.\nMotion = how far every pixel moved since the last frame, red sideways, green up and down.\nReflections = only the light that surfaces mirror.\nMirror rays = what the mirrored rays found, at full brightness. Black = nothing found.\nBounced light = the light that comes from other things in the picture, without the colour of the surface it falls on.\nContact shadows = only the fine sun shadows where things touch.");
         m_viewMode->onSelected = [this](size_t index) { m_settings.debugView = static_cast<engine::DebugView>(index); };
     }
 

@@ -63,9 +63,14 @@ namespace vlx::editor
             engine::Upscaling upscaling{engine::Upscaling::Off};
             uint32_t shadowResolution{0};
             uint32_t localShadowResolution{0};
+            engine::SoftSunQuality softSun{engine::SoftSunQuality::High};
+            engine::ContactShadowQuality contactShadows{engine::ContactShadowQuality::High};
             engine::AmbientOcclusionQuality occlusion{engine::AmbientOcclusionQuality::High};
             engine::ReflectionQuality reflections{engine::ReflectionQuality::High};
+            engine::BouncedLightQuality bouncedLight{engine::BouncedLightQuality::High};
             engine::CloudQuality clouds{engine::CloudQuality::High};
+            engine::FogQuality fog{engine::FogQuality::High};
+            engine::WindShadowQuality windShadows{engine::WindShadowQuality::High};
             engine::DetailLevel detail{engine::DetailLevel::Full};
         };
 

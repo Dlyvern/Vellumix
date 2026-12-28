@@ -50,19 +50,26 @@ namespace vlx::engine
         }
     }
 
-    void ModelTextures::addSmallVersions(Model& model)
+    bool ModelTextures::addSmallVersions(Model& model, LoadBudget& budget)
     {
         model.textures.resize(m_sources.size());
 
-        for(size_t index = 0; index < m_smallVersions.size(); ++index)
+        for(; m_nextSmallVersion < m_smallVersions.size(); ++m_nextSmallVersion)
         {
-            if(!m_smallVersions[index].valid())
+            const size_t index = m_nextSmallVersion;
+            std::future<SmallVersion>& reading = m_smallVersions[index];
+
+            if(!reading.valid())
                 continue;
 
-            const SmallVersion small = m_smallVersions[index].get();
+            if(budget.isSpent() || (!budget.isUnlimited() && reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready))
+                return false;
+
+            const SmallVersion small = reading.get();
             m_hasAlpha[index] = small.data.format == gpu::Format::BC3Unorm;
             m_sourceBytes[index] = small.sourceBytes;
             m_totalBytes += small.sourceBytes;
+            budget.spend(small.data.bytes.size());
 
             if(small.data.mipmaps.empty())
                 continue;
@@ -78,6 +85,7 @@ namespace vlx::engine
             model.materials.push_back(m_assets.add(makeMaterial(material, model)));
 
         m_lastShown = Clock::now();
+        return true;
     }
 
     void ModelTextures::changeSettings(const assets::ImportSettings& settings, Model& model)
@@ -401,6 +409,9 @@ namespace vlx::engine
         material.alphaMode = settings.alphaMode.value_or(guessAlphaMode(data));
         material.alphaCutoff = data.alphaCutoff;
         material.doubleSided = settings.doubleSided.value_or(material.alphaMode == assets::AlphaMode::Mask);
+        material.subsurface = settings.subsurface;
+        material.subsurfaceColor = settings.subsurfaceColor;
+        material.flutter = settings.flutter;
 
         if(data.baseColorTexture < textureCount)
         {

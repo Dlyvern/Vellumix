@@ -1,12 +1,15 @@
 #include "probe_renderer.hpp"
 
 #include "vellumix/gpu/shader_file.hpp"
+#include "vellumix/gpu/stats.hpp"
 #include "vellumix/graph/render_graph.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <string_view>
 
 namespace vlx::engine
 {
@@ -41,7 +44,12 @@ namespace vlx::engine
         constexpr float k_distanceReach = 1.5f * 1.7320508f;
         constexpr float k_ballRadius = 0.1f;
         constexpr uint64_t k_reservedFrameMemory = 3 * 1024 * 1024;
-        constexpr uint64_t k_maxLookTriangles = 100'000'000;
+        constexpr uint64_t k_maxLookCost = 40'000'000;
+        constexpr uint64_t k_trianglesPerItem = 300;
+        constexpr std::string_view k_lookZone = "Probe looks";
+        constexpr double k_leastLookBudgetMs = 8.0;
+        constexpr double k_lookBudgetShare = 1.0 / 3.0;
+        constexpr double k_newMeasurementWeight = 0.1;
         constexpr float k_sunShadowMargin = 48.0f;
         constexpr float k_lightMargin = 16.0f;
 
@@ -96,7 +104,7 @@ namespace vlx::engine
             uint32_t reflectionSkyTexture{k_noTexture};
             uint32_t gridCount{0};
             float leakProtection{1.0f};
-            uint32_t columns{1};
+            uint32_t columnBits{0};
             uint64_t fades{0};
         };
 
@@ -259,28 +267,20 @@ namespace vlx::engine
         return m_wantedSettings;
     }
 
-    void ProbeRenderer::setModelDetail(DetailLevel detail)
-    {
-        m_wantedModelDetail = detail;
-    }
-
     void ProbeRenderer::setLightProbes(const std::optional<components::LightProbes>& lightProbes)
     {
         const bool active = m_wantedSettings.enabled && lightProbes.has_value();
         const components::LightProbes wanted = lightProbes ? sanitize(*lightProbes) : m_lightProbes;
 
-        const bool newModelDetail = m_wantedModelDetail != m_modelDetail;
-
-        if(active == m_active && wanted == m_lightProbes && m_wantedSettings == m_settings && !newModelDetail)
+        if(active == m_active && wanted == m_lightProbes && m_wantedSettings == m_settings)
             return;
 
-        const bool newPictures = active != m_active || wanted.spacing != m_lightProbes.spacing || wanted.detail != m_lightProbes.detail || newModelDetail;
+        const bool newPictures = active != m_active || wanted.spacing != m_lightProbes.spacing || wanted.detail != m_lightProbes.detail || m_wantedSettings.detail != m_settings.detail;
         const bool newArea = m_wantedSettings.areaWidth != m_settings.areaWidth || m_wantedSettings.areaHeight != m_settings.areaHeight || m_wantedSettings.coarseGrid != m_settings.coarseGrid;
 
         m_active = active;
         m_lightProbes = wanted;
         m_settings = m_wantedSettings;
-        m_modelDetail = m_wantedModelDetail;
         m_cache.setLimit(m_settings.cacheMegabytes * k_megabyte);
 
         if(newPictures)
@@ -339,7 +339,8 @@ namespace vlx::engine
             const uint32_t probes = m_grids.getProbeCount();
             const uint32_t relightCount = std::min(getRelightCount(), probes);
 
-            m_columns = std::max(static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<float>(probes) * k_facesY / k_facesX))), 1u);
+            const uint32_t squareColumns = std::max(static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<float>(probes) * k_facesY / k_facesX))), 1u);
+            m_columns = std::bit_floor(squareColumns + squareColumns / 2);
 
             const uint32_t rows = divideUp(probes, m_columns);
 
@@ -474,6 +475,7 @@ namespace vlx::engine
             return;
 
         m_readback.collect(m_cache);
+        measureLooks(commands);
 
         const double freshTime = m_settings.restWhenStill ? m_changeTime : m_time;
         m_grids.choosePictures(m_settings.looksPerFrame, getRestoreCount(commands), camera.getPosition(), m_time, freshTime, m_cache, m_looks, m_restores);
@@ -565,25 +567,61 @@ namespace vlx::engine
         constexpr float k_allowedPixels = 0.5f;
 
         const DetailLimit limit{.viewer = viewer, .errorPerMetre = k_allowedPixels * 2.0f / static_cast<float>(m_lightProbes.detail)};
-        return limit.at(m_modelDetail);
+        return limit.at(m_settings.detail);
     }
 
-    void ProbeRenderer::limitLooks(const RenderScene& scene)
+    void ProbeRenderer::measureLooks(const gpu::CommandList& commands)
     {
-        const math::Vec3 first = m_grids.getPosition(m_looks.front());
-        math::AABB viewers{first, first};
+        const gpu::GpuZoneStats* zone = commands.findFinishedZone(k_lookZone);
 
-        for(const uint32_t probe : m_looks)
+        if(!zone || zone->work == 0 || zone->ms <= 0.0f)
+            return;
+
+        m_lookMs = std::lerp(m_lookMs, static_cast<double>(zone->ms), k_newMeasurementWeight);
+        m_lookTriangles = std::lerp(m_lookTriangles, static_cast<double>(zone->work), k_newMeasurementWeight);
+
+        const double restOfFrameMs = commands.getFinishedFrameMs() - zone->ms;
+        m_lookBudgetMs = std::max(restOfFrameMs * k_lookBudgetShare, k_leastLookBudgetMs);
+    }
+
+    const LightBlockers& ProbeRenderer::countBlockers(const RenderScene& scene, uint32_t probe)
+    {
+        const math::Vec3 position = m_grids.getPosition(probe);
+
+        if(m_countedPosition != position)
         {
-            const math::Vec3 position = m_grids.getPosition(probe);
-            viewers = math::merge(viewers, {position, position});
+            m_countedBlockers = scene.countLightBlockers(position, k_viewDistance, getDetailLimit(position));
+            m_countedPosition = position;
         }
 
-        const uint64_t triangles = std::max<uint64_t>(scene.countLightBlockerTriangles(viewers, k_viewDistance, getDetailLimit(first)), 1);
-        const uint64_t affordable = (k_maxLookTriangles + triangles - 1) / triangles;
+        return m_countedBlockers;
+    }
 
-        if(affordable < m_looks.size())
-            m_looks.resize(affordable);
+    double ProbeRenderer::getExpectedMs(uint64_t triangles) const
+    {
+        return m_lookTriangles > 0.0 ? static_cast<double>(triangles) * m_lookMs / m_lookTriangles : 0.0;
+    }
+
+    uint64_t ProbeRenderer::limitLooks(const RenderScene& scene)
+    {
+        uint64_t triangles = 0;
+        uint64_t cost = 0;
+        size_t count = 0;
+
+        while(count < m_looks.size() && cost < k_maxLookCost)
+        {
+            const LightBlockers& blockers = countBlockers(scene, m_looks[count]);
+
+            if(count > 0 && getExpectedMs(triangles + blockers.triangles) > m_lookBudgetMs)
+                break;
+
+            triangles += blockers.triangles;
+            cost += blockers.triangles + blockers.items * k_trianglesPerItem;
+            ++count;
+        }
+
+        m_looks.resize(count);
+        return triangles;
     }
 
     void ProbeRenderer::look(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, uint64_t counter)
@@ -591,11 +629,10 @@ namespace vlx::engine
         if(m_looks.empty())
             return;
 
-        const gpu::GpuZone zone(commands, "Probe looks");
+        const uint64_t triangles = limitLooks(scene);
+        const gpu::GpuZone zone(commands, k_lookZone, triangles);
         const size_t looksPerCull = drawList.getMaxViews(scene) / k_faces.size();
         size_t finished = 0;
-
-        limitLooks(scene);
 
         while(finished < m_looks.size())
         {
@@ -644,7 +681,7 @@ namespace vlx::engine
             }
         }
 
-        if(!drawList.cull(commands, scene))
+        if(!drawList.cull(commands, scene, false))
             return false;
 
         std::array<gpu::ColorAttachment, k_surfaceCount> colors;
@@ -894,7 +931,7 @@ namespace vlx::engine
             data.irradianceTexel = getTexel(m_graph->getExtent(m_irradiance));
             data.distanceTexel = getTexel(m_graph->getExtent(m_distance));
             data.leakProtection = m_lightProbes.leakProtection;
-            data.columns = m_columns;
+            data.columnBits = static_cast<uint32_t>(std::countr_zero(m_columns));
 
             if(m_settings.reflections)
             {

@@ -63,9 +63,11 @@ void main()
     vec3 normal = normalize(inNormal);
     float reach = length(inWorldPosition - pc.look.position);
     bool insideOut = !k_alphaMask && material.doubleSided == 0u && !gl_FrontFacing;
+    vec3 subsurface = material.subsurfaceColor * material.subsurface;
+    bool shinesThrough = subsurface != vec3(0.0) && emissive == vec3(0.0);
 
-    outAlbedo = vec4(baseColor.rgb, 1.0);
+    outAlbedo = vec4(baseColor.rgb, shinesThrough ? 0.0 : 1.0);
     outNormal = octahedralEncode(gl_FrontFacing ? normal : -normal);
     outDistance = insideOut ? -reach : reach;
-    outEmissive = min(emissive, vec3(k_maxEmissive));
+    outEmissive = shinesThrough ? subsurface : min(emissive, vec3(k_maxEmissive));
 }

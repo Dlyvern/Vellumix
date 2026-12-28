@@ -37,8 +37,8 @@ namespace vlx::engine::assets
         static void writeKey(BinaryWriter& writer, const ModelCacheKey& key);
         static ModelCacheKey readKey(BinaryReader& reader);
 
-        static void writeMesh(BinaryWriter& writer, const MeshData& mesh);
-        static MeshData readMesh(BinaryReader& reader);
+        static void writeMesh(BinaryWriter& writer, const PackedMesh& mesh);
+        static PackedMesh readMesh(BinaryReader& reader);
 
         static void writeInstance(BinaryWriter& writer, const MeshInstance& instance);
         static MeshInstance readInstance(BinaryReader& reader);

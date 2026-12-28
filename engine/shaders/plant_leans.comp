@@ -1,0 +1,46 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "mesh_data.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer NewLeans
+{
+    PlantLeans items[];
+};
+
+layout(push_constant) uniform PushConstants
+{
+    Objects objects;
+    Objects previousObjects;
+    Wind wind;
+    uint objectCount;
+    uint trackedObjectCount;
+    NewLeans leans;
+} pc;
+
+Lean findLean(ObjectData object, WindState wind)
+{
+    if(object.height <= 0.0)
+        return Lean(vec2(0.0), 0.0, 0.0);
+
+    return makeLean(getPlant(object, vec3(0.0)), wind);
+}
+
+void main()
+{
+    uint index = gl_GlobalInvocationID.x;
+
+    if(index >= pc.objectCount)
+        return;
+
+    ObjectData object = pc.objects.items[index];
+    ObjectData previousObject = object;
+
+    if(index < pc.trackedObjectCount)
+        previousObject = pc.previousObjects.items[index];
+
+    pc.leans.items[index] = PlantLeans(findLean(object, pc.wind.now), findLean(previousObject, pc.wind.before));
+}

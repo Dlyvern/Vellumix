@@ -7,6 +7,7 @@
 #include "vellumix/gpu/swapchain.hpp"
 #include "vellumix/graph/render_graph.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
+#include "vellumix/platform/diagnostics.hpp"
 #include "vellumix/platform/user_directory.hpp"
 #include "vellumix/platform/window.hpp"
 #include "vellumix/project/project.hpp"
@@ -44,6 +45,14 @@ namespace
 
 int main(int argc, char** argv)
 {
+    const std::filesystem::path logDirectory = vlx::platform::getUserLogDirectory();
+
+    const auto diagnostics = vlx::platform::Diagnostics::start({
+        .program = "Vellumix Folio",
+        .version = VLX_FOLIO_ENGINE_VERSION,
+        .directory = logDirectory.empty() ? logDirectory : logDirectory / "Vellumix" / "Folio" / "Logs"
+    });
+
     vlx::folio::ProjectList projects(getConfigPath("projects.json"));
     projects.load();
 

@@ -12,8 +12,9 @@ bool isShadowSeen(uint view, vec3 center, vec3 reach)
         place[axis] = dot(pc.cull.views.values[view].toReceivers[axis], vec4(center, 1.0));
 
     float limit = float(side - 1u);
-    uvec2 first = uvec2(clamp(place.xy - reach.xy, 0.0, limit));
-    uvec2 last = uvec2(clamp(place.xy + reach.xy, 0.0, limit));
+    vec2 spread = reach.xy + pc.cull.views.values[view].receiverSpread;
+    uvec2 first = uvec2(clamp(place.xy - spread, 0.0, limit));
+    uvec2 last = uvec2(clamp(place.xy + spread, 0.0, limit));
     uint level = 0u;
 
     while(any(greaterThan(last - first, uvec2(2u))))

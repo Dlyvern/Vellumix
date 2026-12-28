@@ -22,12 +22,22 @@ namespace vlx::engine::assets
         }
     } //namespace
 
+    math::Mat4 VertexGrid::toMatrix() const
+    {
+        math::Mat4 matrix(1.0f);
+        matrix[0][0] = step;
+        matrix[1][1] = step;
+        matrix[2][2] = step;
+        matrix[3] = math::Vec4(origin, 1.0f);
+        return matrix;
+    }
+
     uint64_t ModelData::getVertexCount() const
     {
         uint64_t count = 0;
         for(const MeshInstance& instance : instances)
         {
-            count += meshes[instance.meshIndex].vertices.size();
+            count += packedMeshes[instance.meshIndex].vertices.size();
         }
         return count;
     }
@@ -37,13 +47,13 @@ namespace vlx::engine::assets
         uint64_t count = 0;
         for(const MeshInstance& instance : instances)
         {
-            for(const MeshPart& part : meshes[instance.meshIndex].parts)
+            for(const MeshPart& part : packedMeshes[instance.meshIndex].parts)
                 count += part.indexCount / 3;
         }
         return count;
     }
 
-    bool loadModel(const std::filesystem::path& path, ModelData& out, const std::function<void(float)>& onProgress)
+    bool loadModel(const std::filesystem::path& path, ModelData& out, const std::function<bool(float)>& onProgress)
     {
         std::string ext = lowerExtension(path);
         auto start = std::chrono::steady_clock::now();

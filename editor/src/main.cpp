@@ -5,6 +5,7 @@
 #include "vellumix/gpu/swapchain.hpp"
 #include "vellumix/graph/render_graph.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
+#include "vellumix/platform/diagnostics.hpp"
 #include "vellumix/platform/frame_limiter.hpp"
 #include "vellumix/platform/user_directory.hpp"
 #include "vellumix/platform/window.hpp"
@@ -141,6 +142,17 @@ namespace
 
         return directory / "Vellumix" / "Editor" / "settings.json";
     }
+
+    std::filesystem::path getLogDirectory(const Arguments& arguments)
+    {
+        const std::filesystem::path directory = vlx::platform::getUserLogDirectory();
+
+        if(directory.empty())
+            return {};
+
+        const std::filesystem::path logs = directory / "Vellumix" / "Editor" / "Logs";
+        return arguments.hidden ? logs / "Hidden" : logs;
+    }
 } //namespace
 
 struct Restart
@@ -161,7 +173,10 @@ static int runEditor(const Arguments& arguments, Restart& restart)
     vlx::engine::assets::AssetDatabase assetDatabase;
 
     if(arguments.project)
+    {
+        vlx::platform::Diagnostics::setLine("Project", project.name);
         assetDatabase.scan(project.getAssetsDirectory());
+    }
 
     vlx::platform::WindowDesc windowDesc;
     windowDesc.title = arguments.project ? project.name + " - Vellumix" : "Vellumix";
@@ -324,7 +339,8 @@ static int runEditor(const Arguments& arguments, Restart& restart)
     skyRenderer->addSkyPasses(*renderGraph, sceneColor, sceneRenderer->getDepthTarget());
     motionVectors->addPasses(*renderGraph, sceneRenderer->getDepthTarget());
     sceneRenderer->addObjectMotionPass(*renderGraph, motionVectors->getMotionTarget());
-    sceneRenderer->addReflectionPass(*renderGraph, motionVectors->getMotionTarget());
+    sceneRenderer->addScreenRayPasses(*renderGraph, motionVectors->getMotionTarget());
+    sceneRenderer->addFogPass(*renderGraph);
     temporalAntiAliasing->addPasses(*renderGraph, sceneColor, sceneRenderer->getDepthTarget(), motionVectors->getMotionTarget());
     autoExposure->addPasses(*renderGraph, sceneColor);
     upscaler->addPasses(*renderGraph, sceneColor, sceneRenderer->getDepthTarget(), motionVectors->getMotionTarget(), viewport);
@@ -332,7 +348,7 @@ static int runEditor(const Arguments& arguments, Restart& restart)
     tonemapper->addPasses(*renderGraph, sceneColor, viewport);
     motionVectors->addViewPass(*renderGraph, viewport);
 
-    auto selectionOutline = vlx::editor::SelectionOutline::create(assets, swapchain->getImageFormat());
+    auto selectionOutline = vlx::editor::SelectionOutline::create(assets, *sceneRenderer, swapchain->getImageFormat());
 
     if(!selectionOutline)
         return 1;
@@ -340,7 +356,7 @@ static int runEditor(const Arguments& arguments, Restart& restart)
     selectionOutline->setCamera(&viewportCamera.getCamera());
     selectionOutline->addPasses(*renderGraph, viewport);
 
-    auto entityPicker = vlx::editor::EntityPicker::create(*device, assets);
+    auto entityPicker = vlx::editor::EntityPicker::create(*device, assets, *sceneRenderer);
 
     if(!entityPicker)
         return 1;
@@ -539,7 +555,8 @@ static int runEditor(const Arguments& arguments, Restart& restart)
             temporalAntiAliasing->setEnabled(antiAliasing == vlx::engine::AntiAliasing::Taa);
             sceneRenderer->setDebugView(editor->getSettings().debugView);
             sceneRenderer->setReflectionSettings(editor->getSettings().reflections);
-            motionVectors->setEnabled(upscales || temporalAntiAliasing->isEnabled() || sceneRenderer->usesReflections());
+            sceneRenderer->setBouncedLightSettings(editor->getSettings().bouncedLight);
+            motionVectors->setEnabled(upscales || temporalAntiAliasing->isEnabled() || sceneRenderer->usesReflections() || sceneRenderer->usesBouncedLight());
             temporalAntiAliasing->setSharpness(editor->getSettings().sharpness);
             upscaler->setSharpness(editor->getSettings().sharpness);
             sceneRenderer->setJitter(upscales ? upscaler->getJitter() : temporalAntiAliasing->getJitter());
@@ -549,10 +566,13 @@ static int runEditor(const Arguments& arguments, Restart& restart)
             sceneRenderer->setLightClustering(editor->getSettings().lightClustering);
             sceneRenderer->setModelDetail(editor->getSettings().modelDetail);
             sceneRenderer->setShadowSettings(editor->getSettings().shadows);
+            sceneRenderer->setContactShadowSettings(editor->getSettings().contactShadows);
             sceneRenderer->setProbeSettings(editor->getSettings().probes);
             sceneRenderer->setAmbientOcclusionSettings(editor->getSettings().ambientOcclusion);
+            sceneRenderer->setFogSettings(editor->getSettings().fog);
             skyRenderer->setSettings(editor->getSettings().sky);
             skyRenderer->setVisible(showsLighting);
+            sceneRenderer->advance(sceneDt);
             skyRenderer->advance(sceneDt);
             bloom->setSettings(editor->getSettings().bloom);
             bloom->setVisible(editor->getSettings().debugView == vlx::engine::DebugView::Lit);
@@ -586,6 +606,8 @@ static int runEditor(const Arguments& arguments, Restart& restart)
                 editor->openDefaultScene();
             else
                 editor->openScene(restart.scene);
+
+            models.finishModels();
         }
         else if(loadingCard && !models.hasMissingTextures())
         {
@@ -608,6 +630,12 @@ int main(int argc, char** argv)
 {
     Arguments arguments = parseArguments(argc, argv);
     Restart restart;
+
+    const auto diagnostics = vlx::platform::Diagnostics::start({
+        .program = "Vellumix Editor",
+        .version = VLX_EDITOR_VERSION,
+        .directory = getLogDirectory(arguments)
+    });
 
     while(true)
     {

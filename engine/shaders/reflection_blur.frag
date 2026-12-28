@@ -12,7 +12,7 @@ layout(location = 0) out vec4 outColor;
 
 layout(push_constant) uniform PushConstants
 {
-    ReflectionData reflection;
+    ScreenRayData reflection;
 } pc;
 
 const uint k_sampleCount = 12u;
@@ -25,7 +25,7 @@ const float k_roughSharpness = 32.0;
 const float k_roughnessFalloff = 20.0;
 const float k_fadeStart = 0.8;
 
-float findRadius(ReflectionData data, MirrorSurface surface, float hitLength, float frames)
+float findRadius(ScreenRayData data, MirrorSurface surface, float hitLength, float frames)
 {
     float range = hitLength > 0.0 ? hitLength : surface.position.z;
     float footprint = range * surface.alpha / surface.position.z * abs(data.projectionScale.y) * 0.25 * float(data.size.y);
@@ -35,7 +35,7 @@ float findRadius(ReflectionData data, MirrorSurface surface, float hitLength, fl
 
 void main()
 {
-    ReflectionData data = pc.reflection;
+    ScreenRayData data = pc.reflection;
     ivec2 texel = ivec2(gl_FragCoord.xy);
     ivec2 size = workSize(data);
     MirrorSurface surface = loadSurface(data, workPixel(data, texel));

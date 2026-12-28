@@ -29,9 +29,16 @@ void main()
         return;
     }
 
-    vec3 position = viewPosition(data, gl_FragCoord.xy, depth);
-    vec3 normal = viewNormal(data, pixel, position);
+    PixelToView toView = pixelToView(data);
+    vec3 ray = viewPosition(toView, gl_FragCoord.xy, 1.0);
+    vec3 normal = viewNormal(data, toView, pixel, ray * depth);
     float tolerance = data.radius * k_planeRadiusShare + depth * k_planeDepthShare;
+
+    vec3 scaledNormal = normal / tolerance;
+    float facing = dot(ray, scaledNormal);
+    vec2 slope = toView.scale * scaledNormal.xy;
+    float plane = depth * facing;
+    ivec2 size = data.size;
 
     vec4 sum = vec4(0.0);
     float total = 0.0;
@@ -42,11 +49,11 @@ void main()
         {
             ivec2 texel = pixel + ivec2(x, y);
 
-            if(any(lessThan(texel, ivec2(0))) || any(greaterThanEqual(texel, data.size)))
+            if(any(lessThan(texel, ivec2(0))) || any(greaterThanEqual(texel, size)))
                 continue;
 
-            vec3 neighbour = viewPosition(data, vec2(texel) + 0.5, loadDepth(data, 0u, texel));
-            float weight = clamp(1.0 - abs(dot(neighbour - position, normal)) / tolerance, 0.0, 1.0);
+            float neighbourDepth = loadDepth(data, 0u, texel);
+            float weight = clamp(1.0 - abs(neighbourDepth * (facing + dot(vec2(x, y), slope)) - plane), 0.0, 1.0);
             weight *= (abs(x) == 2 ? 0.5 : 1.0) * (abs(y) == 2 ? 0.5 : 1.0);
 
             sum += texelFetch(sampler2D(textures[data.rawTexture], samplers[k_samplerNearestClamp]), texel, 0) * weight;

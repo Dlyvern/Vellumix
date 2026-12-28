@@ -5,6 +5,7 @@
 #include "mesh_picker.hpp"
 
 #include "engine/components/camera.hpp"
+#include "engine/components/fog.hpp"
 #include "engine/components/light.hpp"
 #include "engine/components/light_probes.hpp"
 #include "engine/components/name.hpp"
@@ -12,6 +13,7 @@
 #include "engine/components/scripts.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
+#include "engine/components/wind.hpp"
 
 #include "vellumix/ui/button.hpp"
 #include "vellumix/ui/label.hpp"
@@ -75,7 +77,7 @@ namespace vlx::editor
     {
         const engine::Entity entity = m_selection.getEntity();
         const uint32_t found = findComponents<components::Name, components::StaticMesh, components::DirectionalLight, components::PointLight, components::SpotLight, components::Sky, components::LightProbes,
-            components::RigidBody, components::BoxCollider, components::SphereCollider, components::CapsuleCollider, components::Camera>(entity);
+            components::RigidBody, components::BoxCollider, components::SphereCollider, components::CapsuleCollider, components::Camera, components::Fog, components::Wind>(entity);
 
         if(entity != m_entity || found != m_components || getScripts(entity) != m_scripts || m_outdated)
             showEntity(entity, found);
@@ -139,6 +141,12 @@ namespace vlx::editor
 
         if(entity.get<components::LightProbes>())
             addLightProbes();
+
+        if(entity.get<components::Fog>())
+            addFog();
+
+        if(entity.get<components::Wind>())
+            addWind();
 
         if(entity.get<components::RigidBody>())
             addRigidBody();
@@ -392,6 +400,36 @@ namespace vlx::editor
             .describe("How fast the light follows a change. At 4 it takes about a second.");
     }
 
+    void InspectorView::addFog()
+    {
+        using Fog = components::Fog;
+        PropertyList& list = addProperties(addRemovableSection<Fog>("Fog", icons::drawFog), k_nameWidth);
+
+        list.addColor("Color", bind(&Fog::color))
+            .describe("Colour of the fog itself. Its light comes from the sun, the sky and lamps, so at night it only glows near lamps.");
+        list.addNumber("Density", {.min = 0.0f, .max = 10.0f, .speed = 0.0005f, .decimals = 4}, bind(&Fog::density))
+            .describe("How thick the fog is. 0.02 = you see about 200 m, twice as much = half as far. 0 = no fog");
+        list.addNumber("Height", {.min = -10000.0f, .max = 10000.0f, .speed = 0.05f, .suffix = " m"}, bind(&Fog::height))
+            .describe("Below this height the fog is at full density, above it gets thinner.");
+        list.addNumber("Fade", {.min = 0.01f, .max = 10000.0f, .speed = 0.05f, .suffix = " m"}, bind(&Fog::fade))
+            .describe("How far above the height only a third of the fog is left.\nSmall = mist that lies on the ground, large = fog up to the sky.");
+        list.addNumber("Sun glow", {.min = 0.0f, .max = 0.95f, .speed = 0.005f}, bind(&Fog::sunGlow))
+            .describe("How strongly the fog glows around the sun and around lamps. 0 = equally bright on all sides");
+    }
+
+    void InspectorView::addWind()
+    {
+        using Wind = components::Wind;
+        PropertyList& list = addProperties(addRemovableSection<Wind>("Wind", icons::drawWind), k_nameWidth);
+
+        list.addNumber("Direction", {.min = -360.0f, .max = 360.0f, .speed = 0.5f, .decimals = 0, .suffix = "\xC2\xB0"}, bind(&Wind::direction))
+            .describe("Where the wind blows to. 0\xC2\xB0 = +X, 90\xC2\xB0 = +Z");
+        list.addNumber("Strength", {.min = 0.0f, .max = 60.0f, .speed = 0.05f, .decimals = 1, .suffix = " m/s"}, bind(&Wind::strength))
+            .describe("Light breeze ~2, fresh wind ~8, storm ~20, 0 = no wind.\nOnly meshes with a Sway above 0 bend and only materials with a Flutter above 0 tremble, see the Import Settings of the model.\nThe clouds have their own wind in the Sky.");
+        list.addNumber("Gusts", {.min = 0.0f, .max = 1.0f, .speed = 0.005f}, bind(&Wind::gusts))
+            .describe("Waves of strong and weak wind that travel through the scene.\n0 = the same wind everywhere, 1 = from nearly calm to nearly twice the Strength.");
+    }
+
     void InspectorView::addRigidBody()
     {
         using Body = components::RigidBody;
@@ -561,6 +599,10 @@ namespace vlx::editor
         addMenuItem<components::Sky>(menu, "Sky",sceneHas<components::Sky>(entity) ? inScene : "");
         addMenuItem<components::LightProbes>(menu, "Light Probes", sceneHas<components::LightProbes>(entity) ? inScene : "")
             .setTooltip("Points around the camera that measure the light at each place: sky through windows and doors,\nand sun, lamps and glow bouncing off walls. One is enough for the whole scene, it does not matter where.");
+        addMenuItem<components::Fog>(menu, "Fog", sceneHas<components::Fog>(entity) ? inScene : "")
+            .setTooltip("Fog over the whole scene, or mist that lies on the ground.\nOne is enough, it does not matter where: the height is a setting of the fog.\nAdd Light Probes too, so that the fog in closed rooms gets as dark as the room.");
+        addMenuItem<components::Wind>(menu, "Wind", sceneHas<components::Wind>(entity) ? inScene : "")
+            .setTooltip("Bends the plants of the whole scene. One is enough, it does not matter where.\nChoose the plants in the Import Settings of their model: Meshes > Sway bends them, Materials > Flutter makes their leaves tremble.");
     }
 
     void InspectorView::fillScriptMenu(ui::Menu& menu)

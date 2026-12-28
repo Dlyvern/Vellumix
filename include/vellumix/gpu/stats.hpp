@@ -12,6 +12,7 @@ namespace vlx::gpu
         std::string name;
         float ms{0.0f};
         uint32_t depth{0};
+        uint64_t work{0};
     };
 
     struct FrameStats

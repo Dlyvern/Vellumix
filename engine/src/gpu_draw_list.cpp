@@ -9,16 +9,15 @@
 
 namespace vlx::engine
 {
-    std::unique_ptr<GpuDrawList> GpuDrawList::create(gpu::Device& device, DrawUnit unit, uint64_t memoryBudget)
+    std::unique_ptr<GpuDrawList> GpuDrawList::create(gpu::Device& device, uint64_t memoryBudget)
     {
-        auto list = std::unique_ptr<GpuDrawList>(new GpuDrawList(device, unit, memoryBudget));
+        auto list = std::unique_ptr<GpuDrawList>(new GpuDrawList(device, memoryBudget));
         list->m_cullPipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/cull.comp.spv");
-        list->m_commandPipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/draw_commands.comp.spv");
         list->m_visibleItemPipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/visible_items.comp.spv");
         list->m_trianglePipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/cull_triangles.comp.spv");
         list->m_triangleCommandPipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/triangle_commands.comp.spv");
 
-        for(const gpu::ComputePipelineDesc* pipeline : {&list->m_cullPipeline, &list->m_commandPipeline, &list->m_visibleItemPipeline, &list->m_trianglePipeline, &list->m_triangleCommandPipeline})
+        for(const gpu::ComputePipelineDesc* pipeline : {&list->m_cullPipeline, &list->m_visibleItemPipeline, &list->m_trianglePipeline, &list->m_triangleCommandPipeline})
         {
             if(pipeline->shader.empty())
                 return nullptr;
@@ -27,7 +26,7 @@ namespace vlx::engine
         return list;
     }
 
-    GpuDrawList::GpuDrawList(gpu::Device& device, DrawUnit unit, uint64_t memoryBudget) : m_device(device), m_unit(unit), m_memoryBudget(memoryBudget)
+    GpuDrawList::GpuDrawList(gpu::Device& device, uint64_t memoryBudget) : m_device(device), m_memoryBudget(memoryBudget)
     {
 
     }
@@ -38,15 +37,6 @@ namespace vlx::engine
 
         Space space;
         space.batches.reserve(batches.size());
-
-        if(m_unit == DrawUnit::WholeItems)
-        {
-            for(const DrawBatch& batch : batches)
-                space.batches.push_back({.firstCommand = batch.firstItem, .commandCount = batch.itemCount});
-
-            space.commandCount = scene.getItemCount();
-            return space;
-        }
 
         uint64_t triangleGroups = 0;
 
@@ -93,10 +83,6 @@ namespace vlx::engine
         offsets.commands = place(viewCount * space.commandCount * sizeof(gpu::DrawIndexedCommand));
         offsets.masks = place(itemGroups * sizeof(uint64_t));
         offsets.counts = place(batches * sizeof(uint32_t));
-
-        if(m_unit == DrawUnit::WholeItems)
-            return offsets;
-
         offsets.itemLevels = place(items * sizeof(uint32_t));
         offsets.slotsPerItemGroup = place(itemGroups * sizeof(uint32_t));
         offsets.visibleItems = place(items * sizeof(VisibleItemGpuData));
@@ -125,8 +111,6 @@ namespace vlx::engine
 
     uint32_t GpuDrawList::addView(std::span<const math::Frustum> frustums, const DetailLimit& detail, DrawFilter filter, uint64_t counter, const math::Vec4& eye)
     {
-        assert(m_unit == DrawUnit::WholeItems || eye != math::Vec4(0.0f));
-
         ViewGpuData& view = m_views.emplace_back();
         view.counter = counter;
         view.filter = filter;
@@ -150,10 +134,10 @@ namespace vlx::engine
         m_views[view].receivers = receivers;
     }
 
-    bool GpuDrawList::cull(gpu::CommandList& commands, const RenderScene& scene)
+    bool GpuDrawList::cull(gpu::CommandList& commands, const RenderScene& scene, bool usesWind)
     {
         static_assert(offsetof(ViewGpuData, counter) == 192 && offsetof(ViewGpuData, detail) == 208 && sizeof(DetailLimit) == 20 && offsetof(ViewGpuData, eye) == 240 && offsetof(ViewGpuData, receivers) == 256 && offsetof(ReceiverMap, tiles) == 48 && sizeof(ViewGpuData) == 320, "ViewGpuData must match the View struct in cull_data.glsl");
-        static_assert(offsetof(CullGpuData, counts) == 72 && offsetof(CullGpuData, batchCount) == 88 && offsetof(CullGpuData, previousObjects) == 96 && offsetof(CullGpuData, commandsPerSlotGroup) == 152 && offsetof(CullGpuData, splitsItems) == 168, "CullGpuData must match the Cull block in cull_data.glsl");
+        static_assert(offsetof(CullGpuData, counts) == 72 && offsetof(CullGpuData, batchCount) == 88 && offsetof(CullGpuData, previousObjects) == 96 && offsetof(CullGpuData, commandsPerSlotGroup) == 152 && offsetof(CullGpuData, hasWind) == 168 && offsetof(CullGpuData, wind) == 176, "CullGpuData must match the Cull block in cull_data.glsl");
         static_assert(sizeof(BatchGpuData) == 24 && sizeof(VisibleItemGpuData) == 16 && sizeof(BatchDispatchGpuData) == 16 && sizeof(SlotMaskGpuData) == 16, "Triangle group data must match the structs in cull_data.glsl");
 
         const uint32_t viewCount = static_cast<uint32_t>(m_views.size());
@@ -216,7 +200,8 @@ namespace vlx::engine
         data.commandsPerSlotGroup = buffer + m_offsets.commandsPerSlotGroup;
         data.commandsPerView = m_space.commandCount;
         data.slotGroupsPerView = m_space.slotGroupCount;
-        data.splitsItems = m_unit == DrawUnit::TriangleGroups ? 1 : 0;
+        data.wind = usesWind ? scene.getWindAddress() : 0;
+        data.hasWind = data.wind != 0 ? 1 : 0;
 
         std::memcpy(viewMemory.data, m_views.data(), viewMemory.size);
         std::memcpy(cullMemory.data, &data, sizeof(data));
@@ -226,14 +211,11 @@ namespace vlx::engine
         startStep(commands, m_cullPipeline, push);
         commands.dispatch(groupCount, viewCount);
 
-        startStep(commands, m_unit == DrawUnit::TriangleGroups ? m_visibleItemPipeline : m_commandPipeline, push);
+        startStep(commands, m_visibleItemPipeline, push);
         commands.dispatch(groupCount, viewCount);
 
-        if(m_unit == DrawUnit::TriangleGroups)
-        {
-            runPerBatch(commands, m_trianglePipeline, push);
-            runPerBatch(commands, m_triangleCommandPipeline, push);
-        }
+        runPerBatch(commands, m_trianglePipeline, push);
+        runPerBatch(commands, m_triangleCommandPipeline, push);
 
         commands.transition(*m_buffer, gpu::BufferState::Read);
         m_culled = true;
@@ -276,20 +258,24 @@ namespace vlx::engine
         push.materials = scene.getMaterialsAddress();
         push.scene = sceneData;
         push.instances = scene.getInstancesAddress();
+        push.wind = scene.getWindAddress();
 
         const std::span<const DrawBatch> batches = scene.getBatches();
         const bool drawsAllSides = pipelines.opaque.cullMode == gpu::CullMode::None;
+        const gpu::GraphicsPipelineDesc* bound = nullptr;
 
         for(size_t i = 0; i < batches.size(); ++i)
         {
             const DrawBatch& batch = batches[i];
             const DrawBatch* previous = i > 0 ? &batches[i - 1] : nullptr;
-            const bool changesPipeline = !previous || previous->masked != batch.masked;
+            const gpu::GraphicsPipelineDesc& pipeline = pipelines.get(batch.masked, batch.subsurface, batch.sways);
+            const bool changesPipeline = bound != &pipeline;
 
             if(changesPipeline)
             {
-                commands.bindPipeline(batch.masked ? pipelines.masked : pipelines.opaque);
+                commands.bindPipeline(pipeline);
                 commands.pushConstants(&push, sizeof(push));
+                bound = &pipeline;
             }
 
             if(changesPipeline || previous->doubleSided != batch.doubleSided)
@@ -298,8 +284,8 @@ namespace vlx::engine
             if(!previous || previous->mirrored != batch.mirrored)
                 commands.setFrontFace(batch.mirrored ? gpu::FrontFace::Clockwise : gpu::FrontFace::CounterClockwise);
 
-            if(!previous || previous->geometry != batch.geometry)
-                batch.geometry->bind(commands);
+            if(!previous || previous->geometry != batch.geometry || previous->indexType != batch.indexType)
+                batch.geometry->bind(commands, batch.indexType);
 
             const uint64_t firstCommand = uint64_t(view) * m_space.commandCount + m_space.batches[i].firstCommand;
             const uint64_t count = view * batches.size() + i;

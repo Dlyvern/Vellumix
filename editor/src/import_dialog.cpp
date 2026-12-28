@@ -1,5 +1,7 @@
 #include "import_dialog.hpp"
 
+#include "linear_color.hpp"
+
 #include "vellumix/core/path.hpp"
 #include "vellumix/core/text.hpp"
 
@@ -13,11 +15,14 @@ namespace vlx::editor
 {
     using engine::DetailLevel;
     using engine::assets::AlphaMode;
+    using engine::assets::MaterialSettings;
     using engine::assets::SpecularPacking;
 
     namespace
     {
         constexpr std::array<std::string_view, 4> k_detailNames{"Full", "High", "Normal", "Low"};
+        constexpr float k_sliderStep = 0.01f;
+        constexpr float k_sliderValueWidth = 44.0f;
     } //namespace
 
     ImportDialog::ImportDialog(engine::ModelLoader& models) : ui::Dialog("Import Settings"), m_models(models)
@@ -137,6 +142,19 @@ namespace vlx::editor
         m_compression->setStretch(1.0f);
         m_compression->setTooltip("Compressed textures need a quarter of the video memory and lose a little colour. Uncompressed keeps every pixel as it is in the file.\nOnly for PNG, JPG, TGA, BMP and PSD files, a DDS file is used as it is. A texture stays uncompressed if any of its materials asks for it.");
         m_compression->onSelected = [this](size_t choice) { changeCompression(choice); };
+
+        m_subsurface = addSliderRow(parent, "Subsurface", "Light from behind shines through, for example in leaves, curtains and paper. 0 is off, a leaf is about 0.5.");
+        m_subsurface.slider->onChanged = [this](float subsurface) { changeMaterials(&MaterialSettings::subsurface, subsurface); };
+
+        m_subsurfaceColorOptions = &addRow(parent, "Subsurface color");
+
+        m_subsurfaceColor = &m_subsurfaceColorOptions->add<ui::ColorPicker>();
+        m_subsurfaceColor->setStretch(1.0f);
+        m_subsurfaceColor->setTooltip("Multiplied with the colour texture. White keeps the colour of the texture.");
+        m_subsurfaceColor->onChanged = [this](ui::Color color) { changeSubsurfaceColor(color); };
+
+        m_flutter = addSliderRow(parent, "Flutter", "How much the surface trembles in the wind, for leaves and grass. Not for bark and trunks. 0 is off, leaves are about 0.5.\nBending the whole plant is \"Sway\" in the Meshes tab. The scene needs a Wind component.");
+        m_flutter.slider->onChanged = [this](float flutter) { changeMaterials(&MaterialSettings::flutter, flutter); };
     }
 
     void ImportDialog::addMeshOptions(ui::Widget& parent)
@@ -147,6 +165,9 @@ namespace vlx::editor
         m_detail->setStretch(1.0f);
         m_detail->setTooltip("Full always draws every triangle. Normal follows the Model detail of the settings, High keeps the mesh finer for longer, Low makes it simpler sooner.");
         m_detail->onSelected = [this](size_t choice) { changeDetail(choice); };
+
+        m_sway = addSliderRow(parent, "Sway", "How far the mesh bends in the wind, for trees, grass and bushes. The bottom stays where it is, the top moves the most. 0 is off, a tree is about 0.5, grass 1.\nTrembling leaves are \"Flutter\" in the Materials tab. The scene needs a Wind component.");
+        m_sway.slider->onChanged = [this](float sway) { changeSway(sway); };
     }
 
     ui::Widget& ImportDialog::addRow(ui::Widget& parent, std::string_view name)
@@ -157,6 +178,21 @@ namespace vlx::editor
         row.setLayout({ui::Direction::Row, k_gap, {}, ui::Align::Center});
         row.add<ui::Label>(std::string(name)).setStyle(ui::TextStyle::Dim);
         return row;
+    }
+
+    ImportDialog::SliderRow ImportDialog::addSliderRow(ui::Widget& parent, std::string_view name, const std::string& tooltip)
+    {
+        SliderRow result;
+        result.row = &addRow(parent, name);
+
+        result.slider = &result.row->add<ui::Slider>();
+        result.slider->setStretch(1.0f);
+        result.slider->setStep(k_sliderStep);
+        result.slider->setTooltip(tooltip);
+
+        result.value = &result.row->add<ui::Label>("");
+        result.value->setSize({k_sliderValueWidth, 0.0f});
+        return result;
     }
 
     void ImportDialog::showSummary()
@@ -190,7 +226,11 @@ namespace vlx::editor
 
         m_materialOptions->setVisible(showsMaterials());
         m_textureOptions->setVisible(showsMaterials());
+        m_subsurface.row->setVisible(showsMaterials());
+        m_subsurfaceColorOptions->setVisible(showsMaterials());
+        m_flutter.row->setVisible(showsMaterials());
         m_meshOptions->setVisible(!showsMaterials());
+        m_sway.row->setVisible(!showsMaterials());
         showOptions();
     }
 
@@ -227,15 +267,49 @@ namespace vlx::editor
 
             showChoice(*m_compression, {"Compressed", "Uncompressed"}, findShared([&](size_t index) { return isCompressed(getMaterial(index)) ? size_t{0} : size_t{1}; }));
             m_compression->setEnabled(std::ranges::any_of(selection, [&](size_t index) { return getMaterial(index).canCompress; }));
+
+            showMaterialSliders(selection);
         }
         else
         {
             showChoice(*m_detail, std::vector<std::string>(k_detailNames.begin(), k_detailNames.end()), findShared([&](size_t index) { return static_cast<size_t>(m_import.settings.getMesh(m_import.meshes[index]).detail); }));
             m_detail->setEnabled(!selection.empty());
+
+            showSway(selection);
         }
     }
 
-    void ImportDialog::showChoice(ui::ComboBox& box, std::vector<std::string> choices, std::optional<size_t> selected)
+    template<typename GetValue>
+    void ImportDialog::showSlider(const SliderRow& row, const std::vector<size_t>& selection, const GetValue& getValue)
+    {
+        const float shown = selection.empty() ? 0.0f : getValue(selection.front());
+        const bool same = std::ranges::all_of(selection, [&](size_t index) { return getValue(index) == shown; });
+
+        row.slider->setValue(shown);
+        row.slider->setEnabled(!selection.empty());
+        row.value->setText(same ? std::format("{:.2f}", shown) : "Mixed");
+    }
+
+    void ImportDialog::showSway(const std::vector<size_t>& selection)
+    {
+        showSlider(m_sway, selection, [this](size_t index) { return m_import.settings.getMesh(m_import.meshes[index]).sway; });
+    }
+
+    void ImportDialog::showMaterialSliders(const std::vector<size_t>& selection)
+    {
+        const auto getSettings = [this](size_t index) { return m_import.settings.getMaterial(m_import.materials[index].name); };
+        const MaterialSettings shown = selection.empty() ? MaterialSettings{} : getSettings(selection.front());
+
+        showSlider(m_subsurface, selection, [&](size_t index) { return getSettings(index).subsurface; });
+        showSlider(m_flutter, selection, [&](size_t index) { return getSettings(index).flutter; });
+
+        if(const ui::Color color = toSrgb(shown.subsurfaceColor); color != m_subsurfaceColor->getColor())
+            m_subsurfaceColor->setColor(color);
+
+        m_subsurfaceColor->setEnabled(std::ranges::any_of(selection, [&](size_t index) { return getSettings(index).subsurface > 0.0f; }));
+    }
+
+    void ImportDialog::showChoice(ui::ComboBox& box,std::vector<std::string> choices, std::optional<size_t> selected)
     {
         if(!selected)
             choices.push_back("Mixed");
@@ -276,6 +350,14 @@ namespace vlx::editor
         if(!isCompressed(material))
             text += " \xC2\xB7 Uncompressed";
 
+        const MaterialSettings settings = m_import.settings.getMaterial(material.name);
+
+        if(settings.subsurface > 0.0f)
+            text += std::format(" \xC2\xB7 Subsurface {:.2f}", settings.subsurface);
+
+        if(settings.flutter > 0.0f)
+            text += std::format(" \xC2\xB7 Flutter {:.2f}", settings.flutter);
+
         return text;
     }
 
@@ -283,10 +365,13 @@ namespace vlx::editor
     {
         std::string text = mesh.empty() ? "(unnamed)" : mesh;
 
-        const DetailLevel detail = m_import.settings.getMesh(mesh).detail;
+        const engine::assets::MeshSettings settings = m_import.settings.getMesh(mesh);
 
-        if(detail != DetailLevel::Normal)
-            text += std::format(" \xC2\xB7 {}", k_detailNames[static_cast<size_t>(detail)]);
+        if(settings.detail != DetailLevel::Normal)
+            text += std::format(" \xC2\xB7 {}", k_detailNames[static_cast<size_t>(settings.detail)]);
+
+        if(settings.sway > 0.0f)
+            text += std::format(" \xC2\xB7 Sway {:.2f}", settings.sway);
 
         return text;
     }
@@ -362,6 +447,23 @@ namespace vlx::editor
         showOptions();
     }
 
+    void ImportDialog::changeMaterials(float MaterialSettings::* setting, float value)
+    {
+        for(const size_t index : getSelection())
+            m_import.settings.materials[m_import.materials[index].name].*setting = value;
+
+        showNames();
+        showOptions();
+    }
+
+    void ImportDialog::changeSubsurfaceColor(ui::Color color)
+    {
+        for(const size_t index : getSelection())
+            m_import.settings.materials[m_import.materials[index].name].subsurfaceColor = toLinear(color);
+
+        showOptions();
+    }
+
     void ImportDialog::changeDetail(size_t choice)
     {
         if(choice >= k_detailNames.size())
@@ -369,6 +471,15 @@ namespace vlx::editor
 
         for(const size_t index : getSelection())
             m_import.settings.meshes[m_import.meshes[index]].detail = static_cast<DetailLevel>(choice);
+
+        showNames();
+        showOptions();
+    }
+
+    void ImportDialog::changeSway(float sway)
+    {
+        for(const size_t index : getSelection())
+            m_import.settings.meshes[m_import.meshes[index]].sway = sway;
 
         showNames();
         showOptions();

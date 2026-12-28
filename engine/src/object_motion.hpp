@@ -31,6 +31,7 @@ namespace vlx::engine
             math::Mat4 viewProjection{1.0f};
             math::Mat4 previousViewProjection{1.0f};
             uint64_t previousObjects{0};
+            uint32_t trackedObjectCount{0};
         };
 
         ObjectMotion() = default;

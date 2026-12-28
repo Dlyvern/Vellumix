@@ -3,15 +3,23 @@
 #include "engine/sky_renderer.hpp"
 
 #include "ambient_occlusion.hpp"
+#include "bounced_light.hpp"
+#include "contact_shadows.hpp"
 #include "draw_counters.hpp"
 #include "draw_list.hpp"
+#include "fog_renderer.hpp"
 #include "gpu_draw_list.hpp"
 #include "light_clusters.hpp"
 #include "object_motion.hpp"
+#include "plant_leans.hpp"
 #include "probe_renderer.hpp"
 #include "reflections.hpp"
 #include "render_scene.hpp"
+#include "scene_surface.hpp"
+#include "screen_rays.hpp"
 #include "shadow_renderer.hpp"
+#include "soft_light.hpp"
+#include "soft_sun_shadows.hpp"
 
 #include "vellumix/gpu/shader_file.hpp"
 #include "vellumix/graph/render_graph.hpp"
@@ -60,9 +68,11 @@ namespace vlx::engine
             uint32_t probeLightCount{0};
             uint32_t occlusionTexture{k_noTexture};
             float textureBias{0.0f};
+            uint32_t contactShadowTexture{k_noTexture};
+            uint32_t softSunTexture{k_noTexture};
         };
 
-        static_assert(offsetof(SceneGpuData, clusterTileScale) == 80 && offsetof(SceneGpuData, shadows) == 88 && offsetof(SceneGpuData, lights) == 96 && offsetof(SceneGpuData, cloudShadowOrigin) == 120 && offsetof(SceneGpuData, skyScale) == 128 && offsetof(SceneGpuData, cloudShadowTexture) == 148 && offsetof(SceneGpuData, probes) == 152 && offsetof(SceneGpuData, probeLightCount) == 168 && offsetof(SceneGpuData, occlusionTexture) == 172 && offsetof(SceneGpuData, textureBias) == 176, "SceneGpuData must match the shader SceneData block");
+        static_assert(offsetof(SceneGpuData, clusterTileScale) == 80 && offsetof(SceneGpuData, shadows) == 88 && offsetof(SceneGpuData, lights) == 96 && offsetof(SceneGpuData, cloudShadowOrigin) == 120 && offsetof(SceneGpuData, skyScale) == 128 && offsetof(SceneGpuData, cloudShadowTexture) == 148 && offsetof(SceneGpuData, probes) == 152 && offsetof(SceneGpuData, probeLightCount) == 168 && offsetof(SceneGpuData, occlusionTexture) == 172 && offsetof(SceneGpuData, textureBias) == 176 && offsetof(SceneGpuData, contactShadowTexture) == 180 && offsetof(SceneGpuData, softSunTexture) == 184, "SceneGpuData must match the shader SceneData block");
 
         bool isVisible(const math::Frustum& frustum, const LightBounds& bounds)
         {
@@ -77,23 +87,34 @@ namespace vlx::engine
     {
         MeshPipelines depth;
         MeshPipelines lit;
-        MeshPipelines litWithSurface;
+        MeshPipelines surface;
+        MeshPipelines surfaceWithSubsurface;
     };
 
     std::unique_ptr<SceneRenderer> SceneRenderer::create(gpu::Device& device, AssetStore& store, gpu::Format colorFormat, gpu::Format depthFormat)
     {
-        constexpr uint64_t k_tileDrawListBytes = 16 * 1024 * 1024;
+        constexpr uint64_t k_tileDrawListBytes = 40 * 1024 * 1024;
 
         auto renderer = std::unique_ptr<SceneRenderer>(new SceneRenderer(device, store));
         renderer->m_shadows = ShadowRenderer::create(device);
         renderer->m_probes = ProbeRenderer::create(device, colorFormat, depthFormat);
         renderer->m_ambientOcclusion = AmbientOcclusion::create();
+        renderer->m_screenRays = ScreenRays::create();
+        renderer->m_contactShadows = ContactShadows::create();
+        renderer->m_softSunShadows = SoftSunShadows::create();
+        renderer->m_softLight = SoftLight::create(colorFormat);
+        renderer->m_bouncedLight = BouncedLight::create(colorFormat);
         renderer->m_reflections = Reflections::create(colorFormat);
-        renderer->m_drawList = GpuDrawList::create(device, DrawUnit::TriangleGroups);
-        renderer->m_sunDrawList = GpuDrawList::create(device, DrawUnit::TriangleGroups);
-        renderer->m_tileDrawList = GpuDrawList::create(device, DrawUnit::WholeItems, k_tileDrawListBytes);
+        renderer->m_fog = FogRenderer::create(colorFormat);
+        renderer->m_drawList = GpuDrawList::create(device);
+        renderer->m_sunDrawList = GpuDrawList::create(device);
+        renderer->m_tileDrawList = GpuDrawList::create(device, k_tileDrawListBytes);
         renderer->m_drawCounters = DrawCounters::create(device);
+        renderer->m_plantLeans = PlantLeans::create(device);
         renderer->m_objectMotion = ObjectMotion::create(depthFormat);
+
+        if(!renderer->m_shadows || !renderer->m_probes || !renderer->m_ambientOcclusion || !renderer->m_screenRays || !renderer->m_contactShadows || !renderer->m_softSunShadows || !renderer->m_softLight || !renderer->m_bouncedLight || !renderer->m_reflections || !renderer->m_fog || !renderer->m_drawList || !renderer->m_sunDrawList || !renderer->m_tileDrawList || !renderer->m_drawCounters || !renderer->m_plantLeans || !renderer->m_objectMotion)
+            return nullptr;
 
         ScenePipelines& pipelines = *renderer->m_pipelines;
         pipelines.lit.opaque = makeMeshPipeline();
@@ -104,12 +125,27 @@ namespace vlx::engine
         pipelines.lit.masked = pipelines.lit.opaque;
         pipelines.lit.masked.constants = {{k_alphaMaskConstant, 1}};
 
-        pipelines.litWithSurface.opaque = pipelines.lit.opaque;
-        pipelines.litWithSurface.opaque.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/static_mesh_surface.frag.spv");
-        pipelines.litWithSurface.opaque.extraColorFormats = Reflections::getSurfaceFormats();
+        pipelines.lit.subsurface = pipelines.lit.opaque;
+        pipelines.lit.subsurface.constants = {{k_subsurfaceConstant, 1}};
 
-        pipelines.litWithSurface.masked = pipelines.litWithSurface.opaque;
-        pipelines.litWithSurface.masked.constants = {{k_alphaMaskConstant, 1}};
+        pipelines.lit.maskedSubsurface = pipelines.lit.opaque;
+        pipelines.lit.maskedSubsurface.constants = {{k_alphaMaskConstant, 1}, {k_subsurfaceConstant, 1}};
+
+        const auto makeSurfacePipelines = [&pipelines](const std::vector<uint32_t>& fragmentShader, bool withSubsurface)
+        {
+            MeshPipelines surface = pipelines.lit;
+
+            for(gpu::GraphicsPipelineDesc* pipeline : {&surface.opaque, &surface.masked, &surface.subsurface, &surface.maskedSubsurface})
+            {
+                pipeline->fragmentShader = fragmentShader;
+                pipeline->extraColorFormats = SceneSurface::getFormats(withSubsurface);
+            }
+
+            return surface;
+        };
+
+        pipelines.surface = makeSurfacePipelines(gpu::loadSpirv(VLX_SHADER_DIR "/static_mesh_surface.frag.spv"), false);
+        pipelines.surfaceWithSubsurface = makeSurfacePipelines(gpu::loadSpirv(VLX_SHADER_DIR "/static_mesh_subsurface.frag.spv"), true);
 
         pipelines.depth.opaque = makeMeshPipeline();
         pipelines.depth.opaque.depthFormat = depthFormat;
@@ -118,16 +154,22 @@ namespace vlx::engine
         pipelines.depth.masked = pipelines.depth.opaque;
         pipelines.depth.masked.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/shadow_masked.frag.spv");
 
-        if(!renderer->m_shadows || !renderer->m_probes || !renderer->m_ambientOcclusion || !renderer->m_reflections || !renderer->m_drawList || !renderer->m_sunDrawList || !renderer->m_tileDrawList || !renderer->m_drawCounters || !renderer->m_objectMotion)
+        if(pipelines.lit.opaque.vertexShader.empty() || pipelines.depth.masked.fragmentShader.empty())
             return nullptr;
 
-        if(pipelines.lit.opaque.vertexShader.empty() || pipelines.lit.opaque.fragmentShader.empty() || pipelines.litWithSurface.opaque.fragmentShader.empty() || pipelines.depth.masked.fragmentShader.empty())
-            return nullptr;
+        for(const MeshPipelines* lit : {&pipelines.lit, &pipelines.surface, &pipelines.surfaceWithSubsurface})
+        {
+            if(lit->opaque.fragmentShader.empty())
+                return nullptr;
+        }
+
+        for(MeshPipelines* set : {&pipelines.depth, &pipelines.lit, &pipelines.surface, &pipelines.surfaceWithSubsurface})
+            set->addSwaying();
 
         return renderer;
     }
 
-    SceneRenderer::SceneRenderer(gpu::Device& device, AssetStore& store) : m_assets(store), m_renderScene(std::make_unique<RenderScene>(device)), m_pipelines(std::make_unique<ScenePipelines>()),
+    SceneRenderer::SceneRenderer(gpu::Device& device, AssetStore& store) : m_assets(store), m_surface(std::make_unique<SceneSurface>()), m_renderScene(std::make_unique<RenderScene>(device)), m_pipelines(std::make_unique<ScenePipelines>()),
     m_lightClusters(std::make_unique<LightClusters>())
     {
 
@@ -144,7 +186,13 @@ namespace vlx::engine
         m_probes->createTargets(graph);
         m_depth = graph.createTarget({"Scene depth", graph::RenderGraph::k_depthFormat, {}, output});
         m_ambientOcclusion->createTargets(graph, m_depth);
-        m_reflections->createTargets(graph, output, m_depth);
+        m_surface->createTargets(graph, output);
+        m_softLight->connect(graph, *m_surface, output);
+        m_screenRays->createTargets(graph, output, m_depth, *m_surface);
+        m_contactShadows->createTargets(graph, *m_screenRays);
+        m_softSunShadows->createTargets(graph, *m_screenRays);
+        m_bouncedLight->createTargets(graph, *m_screenRays);
+        m_reflections->createTargets(graph, *m_screenRays);
 
         auto gatherPass = std::make_unique<graph::RenderGraphPass>();
         gatherPass->name = "Gather scene";
@@ -206,7 +254,6 @@ namespace vlx::engine
 
         auto wideSunPass = std::make_unique<graph::RenderGraphPass>();
         wideSunPass->name = "Wide sun shadows";
-        wideSunPass->depth = m_shadows->getWideSunMap();
         wideSunPass->execute = [this](gpu::CommandList& commands)
         {
             if(m_gathered)
@@ -215,9 +262,11 @@ namespace vlx::engine
 
         graph.addPass(std::move(wideSunPass));
 
+        const auto [wideSunMap, windySunMap] = m_shadows->getWideSunMaps();
+
         auto probePass = std::make_unique<graph::RenderGraphPass>();
         probePass->name = "Light probes";
-        probePass->reads = {m_shadows->getWideSunMap(), m_shadows->getLocalAtlas()};
+        probePass->reads = {wideSunMap, m_shadows->getLocalAtlas()};
         probePass->execute = [this](gpu::CommandList& commands)
         {
             if(!m_gathered)
@@ -237,33 +286,74 @@ namespace vlx::engine
         occlusionPass->execute = [this](gpu::CommandList& commands) { renderAmbientOcclusion(commands); };
         graph.addPass(std::move(occlusionPass));
 
+        auto contactPass = std::make_unique<graph::RenderGraphPass>();
+        contactPass->name = "Contact shadows";
+        contactPass->reads = {m_shadows->getSunAtlas(), m_depth};
+        contactPass->execute = [this](gpu::CommandList& commands) { renderContactShadows(commands); };
+        graph.addPass(std::move(contactPass));
+
+        auto softSunPass = std::make_unique<graph::RenderGraphPass>();
+        softSunPass->name = "Soft sun shadows";
+        softSunPass->reads = {m_shadows->getSunAtlas(), m_depth};
+        softSunPass->execute = [this](gpu::CommandList& commands) { renderSoftSunShadows(commands); };
+        graph.addPass(std::move(softSunPass));
+
         auto scenePass = std::make_unique<graph::RenderGraphPass>();
         scenePass->name = "Scene";
-        scenePass->reads = {m_shadows->getSunAtlas(), m_shadows->getLocalAtlas(), m_ambientOcclusion->getResult()};
+        scenePass->reads = {m_shadows->getSunAtlas(), m_shadows->getLocalAtlas(), m_ambientOcclusion->getResult(), m_contactShadows->getResult(), m_softSunShadows->getResult()};
         scenePass->execute = [this](gpu::CommandList& commands) { renderScene(commands); };
         graph.addPass(std::move(scenePass));
-    }
 
-    void SceneRenderer::addReflectionPass(graph::RenderGraph& graph, graph::TargetHandle motion)
-    {
-        m_reflections->setMotion(motion);
-
-        auto pass = std::make_unique<graph::RenderGraphPass>();
-        pass->name = "Reflections";
-        pass->reads = m_reflections->getReadTargets();
-        pass->execute = [this](gpu::CommandList& commands)
+        auto softLightPass = std::make_unique<graph::RenderGraphPass>();
+        softLightPass->name = "Soft light";
+        softLightPass->reads = m_surface->getReadTargets();
+        softLightPass->reads.insert(softLightPass->reads.end(), {m_depth, m_ambientOcclusion->getResult()});
+        softLightPass->execute = [this](gpu::CommandList& commands)
         {
-            const uint64_t data = m_surfaceReady ? m_reflections->render(commands, *m_camera, m_jitter, m_renderScene->getSun().direction) : 0;
-
-            if(data == 0)
-                return;
-
-            if(m_debugView == DebugView::Lit)
-                m_reflections->apply(commands, data, m_sky ? m_sky->getSkyData() : 0, m_probeData);
-            else
-                m_reflections->renderView(commands, data, m_debugView == DebugView::MirrorRays);
+            renderSoftLight(commands);
+            renderProbeBalls(commands);
         };
 
+        graph.addPass(std::move(softLightPass));
+
+        m_fog->createTargets(graph, m_output, m_depth);
+
+        auto fogCellsPass = std::make_unique<graph::RenderGraphPass>();
+        fogCellsPass->name = "Fog cells";
+        fogCellsPass->reads = {m_depth, wideSunMap, windySunMap, m_shadows->getLocalAtlas()};
+        fogCellsPass->execute = [this](gpu::CommandList& commands) { fillFog(commands); };
+        graph.addPass(std::move(fogCellsPass));
+    }
+
+    void SceneRenderer::addScreenRayPasses(graph::RenderGraph& graph, graph::TargetHandle motion)
+    {
+        m_screenRays->setMotion(motion);
+
+        auto depthPass = std::make_unique<graph::RenderGraphPass>();
+        depthPass->name = "Ray depth";
+        depthPass->reads = m_screenRays->getReadTargets();
+        depthPass->execute = [this](gpu::CommandList& commands) { startScreenRays(commands); };
+        graph.addPass(std::move(depthPass));
+
+        auto lightPass = std::make_unique<graph::RenderGraphPass>();
+        lightPass->name = "Bounced light";
+        lightPass->reads = {m_bouncedLight->getSoftLight(), m_ambientOcclusion->getResult()};
+        lightPass->execute = [this](gpu::CommandList& commands) { renderBouncedLight(commands); };
+        graph.addPass(std::move(lightPass));
+
+        auto reflectionPass = std::make_unique<graph::RenderGraphPass>();
+        reflectionPass->name = "Reflections";
+        reflectionPass->reads = {m_reflections->getSoftReflection()};
+        reflectionPass->execute = [this](gpu::CommandList& commands) { renderReflections(commands); };
+        graph.addPass(std::move(reflectionPass));
+    }
+
+    void SceneRenderer::addFogPass(graph::RenderGraph& graph)
+    {
+        auto pass = std::make_unique<graph::RenderGraphPass>();
+        pass->name = "Fog";
+        pass->reads = {m_depth};
+        pass->execute = [this](gpu::CommandList& commands) { m_fog->apply(commands); };
         graph.addPass(std::move(pass));
     }
 
@@ -320,9 +410,26 @@ namespace vlx::engine
         return m_objectMotionEnabled;
     }
 
+    void SceneRenderer::advance(float seconds)
+    {
+        m_renderScene->advanceWind(seconds);
+    }
+
     void SceneRenderer::resetHistory()
     {
+        m_bouncedLight->resetHistory();
         m_reflections->resetHistory();
+        m_fog->resetHistory();
+    }
+
+    std::optional<SceneRenderer::MovingPlant> SceneRenderer::findMovingPlant(Entity entity) const
+    {
+        const std::optional<uint32_t> object = m_renderScene->findPlant(entity.getId());
+
+        if(!object || m_renderScene->getWindAddress() == 0)
+            return std::nullopt;
+
+        return MovingPlant{m_renderScene->getObjectsAddress(), m_renderScene->getWindAddress(), *object, m_renderScene->getMovingBounds(*object)};
     }
 
     graph::TargetHandle SceneRenderer::getDepthTarget() const
@@ -334,6 +441,8 @@ namespace vlx::engine
     {
         m_gathered = false;
         m_occlusionReady = false;
+        m_contactShadowsReady = false;
+        m_softSunReady = false;
         m_movedView.reset();
         m_stats = {};
 
@@ -348,17 +457,25 @@ namespace vlx::engine
 
         std::span<const math::AABB> changes;
 
-        if(m_probes->isActive() || m_shadows->hasDrawnTiles())
+        if(m_probes->isActive() || m_shadows->keepsShadows())
             changes = m_renderScene->findChanges();
 
-        m_shadows->markChanged(changes);
+        m_shadows->markChanged(*m_renderScene, changes);
         m_probes->update(*m_camera, changes);
 
-        if(!m_renderScene->upload(commands))
+        if(!m_renderScene->upload(commands, *m_plantLeans))
             return;
 
+        RenderSun sun = m_renderScene->getSun();
+        sun.castShadow = castsSunShadow();
+
+        ShadowRenderer::WideSunNeed wideSun;
+        wideSun.probeRadius = m_probes->getSunShadowRadius();
+        wideSun.fogRadius = hasSunRays() ? FogRenderer::k_reach : 0.0f;
+        wideSun.plantsMove = m_renderScene->hasWind() && m_renderScene->hasSwayingObjects();
+
         chooseLights(*m_camera);
-        m_shadows->update(*m_camera, m_renderScene->getSun(), m_lights, m_visibleBounds.size(), m_probes->getSunShadowRadius());
+        m_shadows->update(*m_camera, sun, m_lights, m_visibleBounds.size(), wideSun);
         m_shadowData = m_shadows->writeData(commands);
         m_lightAddresses = writeLights(commands, *m_camera);
 
@@ -380,6 +497,22 @@ namespace vlx::engine
         m_stats.sunShadowTriangles = sun.triangles + m_drawCounters->getCounts(DrawGroup::WideSunShadows).triangles;
         m_stats.localShadowTriangles = local.triangles;
         m_stats.probeTriangles = m_drawCounters->getCounts(DrawGroup::Probes).triangles;
+    }
+
+    math::Vec3 SceneRenderer::getSunIlluminance() const
+    {
+        const math::Vec3& illuminance = m_renderScene->getSun().illuminance;
+        return m_sky && m_sky->getLighting().active ? illuminance * m_sky->getLighting().sunTransmittance : illuminance;
+    }
+
+    bool SceneRenderer::castsSunShadow() const
+    {
+        return m_renderScene->getSun().castShadow && getSunIlluminance() != math::Vec3(0.0f);
+    }
+
+    bool SceneRenderer::hasSunRays() const
+    {
+        return usesFog() && castsSunShadow();
     }
 
     math::Vec2 SceneRenderer::getScreenShift() const
@@ -414,7 +547,7 @@ namespace vlx::engine
         m_drawList->clear();
         m_cameraView = m_drawList->addView(frustum, detail, DrawFilter::Everything, m_drawCounters->getAddress(DrawGroup::Camera), eye);
 
-        if(m_objectMotionEnabled && m_renderScene->hasMovedObjects())
+        if(m_objectMotionEnabled && (m_renderScene->hasMovedObjects() || m_renderScene->hasSwayingObjects()))
             m_movedView = m_drawList->addView(frustum, detail, DrawFilter::MovedObjects, m_drawCounters->getAddress(DrawGroup::MovedObjects), eye);
 
         m_drawList->cull(commands, *m_renderScene);
@@ -426,7 +559,7 @@ namespace vlx::engine
             m_shadows->findReceivers(commands, camera, {m_graph->getTextureIndex(m_depth), m_graph->getExtent(m_depth), getScreenShift()}, m_shadowData);
 
         m_sunDrawList->clear();
-        m_shadows->addSunViews(*m_sunDrawList, *m_drawCounters, m_renderScene->getSun().direction);
+        m_shadows->addSunViews(*m_sunDrawList, *m_drawCounters, *m_renderScene);
         m_sunDrawList->cull(commands, *m_renderScene);
     }
 
@@ -454,6 +587,36 @@ namespace vlx::engine
         m_occlusionReady = m_gathered && m_ambientOcclusion->render(commands, *m_camera);
     }
 
+    bool SceneRenderer::usesContactShadows() const
+    {
+        const bool enabled = m_contactShadows->getSettings().enabled && m_shadows->getSettings().enabled && showsLighting(m_debugView);
+        const bool visible = enabled || m_debugView == DebugView::ContactShadows;
+
+        return visible && m_gathered && castsSunShadow() && m_camera->getProjectionMode() == Camera::ProjectionMode::Perspective;
+    }
+
+    void SceneRenderer::renderContactShadows(gpu::CommandList& commands)
+    {
+        if(!usesContactShadows())
+        {
+            m_contactShadows->releaseTargets();
+            return;
+        }
+
+        m_contactShadowsReady = m_contactShadows->render(commands, *m_camera, m_jitter, m_renderScene->getSun().direction, m_shadowData);
+    }
+
+    void SceneRenderer::renderSoftSunShadows(gpu::CommandList& commands)
+    {
+        if(!m_gathered || !m_shadows->hasSoftSun() || !showsLighting(m_debugView))
+        {
+            m_softSunShadows->releaseTargets();
+            return;
+        }
+
+        m_softSunReady = m_softSunShadows->render(commands, *m_camera, m_jitter, m_renderScene->getSun().direction, m_shadowData, m_shadows->getSettings().softSunQuality);
+    }
+
     bool SceneRenderer::usesReflections() const
     {
         const bool applied = m_reflections->getSettings().enabled && m_debugView == DebugView::Lit;
@@ -462,14 +625,56 @@ namespace vlx::engine
         return visible && m_camera && m_camera->getProjectionMode() == Camera::ProjectionMode::Perspective;
     }
 
-    void SceneRenderer::renderScene(gpu::CommandList& commands)
+    bool SceneRenderer::usesBouncedLight() const
     {
-        m_surfaceReady = false;
+        const bool visible = (m_bouncedLight->getSettings().enabled && m_debugView == DebugView::Lit) || m_debugView == DebugView::BouncedLight;
 
-        const bool savesSurface = usesReflections() && m_reflections->prepareTargets();
+        return visible && m_camera && m_camera->getProjectionMode() == Camera::ProjectionMode::Perspective;
+    }
+
+    bool SceneRenderer::usesSoftLightPass() const
+    {
+        const bool visible = m_debugView == DebugView::Lit || m_debugView == DebugView::Reflections || m_debugView == DebugView::MirrorRays || m_debugView == DebugView::BouncedLight;
+
+        return visible && m_camera && m_camera->getProjectionMode() == Camera::ProjectionMode::Perspective;
+    }
+
+    void SceneRenderer::prepareSurface()
+    {
+        m_savesSurface = usesSoftLightPass() && m_surface->prepareTargets(m_renderScene->hasSubsurface());
+        m_savesSoftReflection = m_savesSurface && usesReflections() && m_reflections->prepareTargets();
+        m_savesSoftLight = m_savesSurface && usesBouncedLight() && m_bouncedLight->prepareTargets();
+
+        if(!usesSoftLightPass())
+            m_surface->releaseTargets();
 
         if(!usesReflections())
             m_reflections->releaseTargets();
+
+        if(!usesBouncedLight())
+            m_bouncedLight->releaseTargets();
+
+        if(usesReflections() || usesBouncedLight())
+            m_screenRays->prepareTargets();
+        else
+            m_screenRays->releaseTargets();
+
+        if(m_sky)
+            m_sky->setHazeSaving(m_debugView == DebugView::Lit && (m_savesSoftReflection || m_savesSoftLight));
+    }
+
+    const MeshPipelines& SceneRenderer::getLitPipelines() const
+    {
+        if(!m_savesSurface)
+            return m_pipelines->lit;
+
+        return m_surface->hasSubsurface() ? m_pipelines->surfaceWithSubsurface : m_pipelines->surface;
+    }
+
+    void SceneRenderer::renderScene(gpu::CommandList& commands)
+    {
+        m_sceneData = 0;
+        prepareSurface();
 
         const gpu::TextureHandle output = m_graph->getTexture(m_output);
         const gpu::DepthAttachment depth{m_graph->getTexture(m_depth), true, true};
@@ -479,36 +684,137 @@ namespace vlx::engine
 
         std::vector<gpu::ColorAttachment> colors{{output, gpu::ClearColor{0.0f, 0.0f, 0.0f, 0.0f}}};
 
-        if(savesSurface)
-            m_reflections->addSurfaceAttachments(colors);
+        if(m_savesSurface)
+            m_surface->addAttachments(colors);
 
         if(!commands.beginRendering(colors, depth))
             return;
 
         if(m_gathered)
-            drawObjects(commands, *m_camera, savesSurface);
+            drawObjects(commands, *m_camera);
 
         commands.endRendering();
-        m_surfaceReady = savesSurface;
-
-        if(!m_gathered || !m_probes->getSettings().showProbes || !showsLighting(m_debugView))
-            return;
-
-        if(commands.beginRendering(output, std::nullopt, depth))
-        {
-            m_probes->drawProbes(commands, *m_camera, m_probeData);
-            commands.endRendering();
-        }
     }
 
-    void SceneRenderer::drawObjects(gpu::CommandList& commands, const Camera& camera, bool savesSurface)
+    void SceneRenderer::renderSoftLight(gpu::CommandList& commands)
     {
-        const uint64_t sceneData = writeSceneData(commands, camera);
-
-        if(sceneData == 0)
+        if(!m_savesSurface || m_sceneData == 0)
             return;
 
-        m_drawList->record(commands, *m_renderScene, m_cameraView, getJitteredViewProjection(camera), savesSurface ? m_pipelines->litWithSurface : m_pipelines->lit, sceneData);
+        SoftLight::View view;
+        view.rays = ScreenRays::write(commands, m_screenRays->makeCameraData(*m_camera, m_jitter, m_renderScene->getSun().direction));
+        view.scene = m_sceneData;
+
+        if(m_savesSoftReflection)
+            view.savedReflection = m_reflections->getSoftReflection();
+
+        if(m_savesSoftLight)
+            view.savedLight = m_bouncedLight->getSoftLight();
+
+        m_softLight->render(commands, view);
+    }
+
+    void SceneRenderer::renderProbeBalls(gpu::CommandList& commands)
+    {
+        if(m_sceneData == 0 || !m_probes->getSettings().showProbes || !showsLighting(m_debugView))
+            return;
+
+        const gpu::DepthAttachment depth{m_graph->getTexture(m_depth), true, true};
+
+        if(!commands.beginRendering(m_graph->getTexture(m_output), std::nullopt, depth))
+            return;
+
+        m_probes->drawProbes(commands, *m_camera, m_probeData);
+        commands.endRendering();
+    }
+
+    void SceneRenderer::startScreenRays(gpu::CommandList& commands)
+    {
+        m_raysReady = m_sceneData != 0 && (m_savesSoftReflection || m_savesSoftLight) && m_screenRays->begin(commands, *m_camera, m_jitter, m_renderScene->getSun().direction);
+
+        if(m_raysReady)
+            return;
+
+        m_bouncedLight->resetHistory();
+        m_reflections->resetHistory();
+    }
+
+    void SceneRenderer::renderBouncedLight(gpu::CommandList& commands)
+    {
+        const uint64_t data = m_raysReady && m_savesSoftLight ? m_bouncedLight->render(commands, m_sceneData) : 0;
+
+        if(data == 0)
+            return;
+
+        if(m_debugView != DebugView::Lit)
+        {
+            m_bouncedLight->renderView(commands, data);
+            return;
+        }
+
+        const uint32_t haze = m_sky ? m_sky->getHazeTexture() : SkyLighting::k_noTexture;
+        const uint32_t occlusion = m_occlusionReady ? m_graph->getTextureIndex(m_ambientOcclusion->getResult()) : k_noTexture;
+
+        m_bouncedLight->apply(commands, data, haze, occlusion);
+    }
+
+    void SceneRenderer::renderReflections(gpu::CommandList& commands)
+    {
+        const uint64_t data = m_raysReady && m_savesSoftReflection ? m_reflections->render(commands, m_fog->getData()) : 0;
+
+        if(data == 0)
+            return;
+
+        if(m_debugView == DebugView::Lit)
+            m_reflections->apply(commands, data, m_sky ? m_sky->getHazeTexture() : SkyLighting::k_noTexture);
+        else
+            m_reflections->renderView(commands, data, m_debugView == DebugView::MirrorRays);
+    }
+
+    bool SceneRenderer::usesFog() const
+    {
+        const std::optional<components::Fog>& fog = m_renderScene->getFog();
+        return fog && fog->density > 0.0f && m_debugView == DebugView::Lit && m_camera && m_camera->getProjectionMode() == Camera::ProjectionMode::Perspective;
+    }
+
+    bool SceneRenderer::hasLampsNearby(float distance) const
+    {
+        const auto isNearby = [&](const RenderLight& light)
+        {
+            return light.range > 0.0f && math::length(light.bounds.position - m_camera->getPosition()) < light.bounds.radius + distance;
+        };
+
+        return std::ranges::any_of(m_renderScene->getLights(), isNearby);
+    }
+
+    void SceneRenderer::fillFog(gpu::CommandList& commands)
+    {
+        constexpr float k_lampDistance = 2.0f * FogRenderer::k_reach;
+
+        if(!m_gathered || m_sceneData == 0 || !usesFog())
+        {
+            m_fog->release();
+            return;
+        }
+
+        FogRenderer::View view;
+        view.viewProjection = getJitteredViewProjection(*m_camera);
+        view.sceneData = m_sceneData;
+        view.sunShadows = m_shadows->hasFogSun();
+        view.lightProbes = m_probes->isActive();
+        view.lamps = hasLampsNearby(k_lampDistance);
+
+        m_fog->fill(commands, *m_renderScene->getFog(), view);
+    }
+
+    void SceneRenderer::drawObjects(gpu::CommandList& commands, const Camera& camera)
+    {
+        m_sceneData = writeSceneData(commands, camera);
+
+        if(m_sceneData == 0)
+            return;
+
+        m_drawList->record(commands, *m_renderScene, m_cameraView, getJitteredViewProjection(camera), getLitPipelines(), m_sceneData);
 
         const ProbeRenderer::Stats& probes = m_probes->getStats();
         m_stats.probes = probes.probes;
@@ -578,7 +884,6 @@ namespace vlx::engine
     void SceneRenderer::setModelDetail(DetailLevel detail)
     {
         m_modelDetail = detail;
-        m_probes->setModelDetail(detail);
     }
 
     DetailLevel SceneRenderer::getModelDetail() const
@@ -624,6 +929,36 @@ namespace vlx::engine
     const ReflectionSettings& SceneRenderer::getReflectionSettings() const
     {
         return m_reflections->getSettings();
+    }
+
+    void SceneRenderer::setBouncedLightSettings(const BouncedLightSettings& settings)
+    {
+        m_bouncedLight->setSettings(settings);
+    }
+
+    const BouncedLightSettings& SceneRenderer::getBouncedLightSettings() const
+    {
+        return m_bouncedLight->getSettings();
+    }
+
+    void SceneRenderer::setContactShadowSettings(const ContactShadowSettings& settings)
+    {
+        m_contactShadows->setSettings(settings);
+    }
+
+    const ContactShadowSettings& SceneRenderer::getContactShadowSettings() const
+    {
+        return m_contactShadows->getSettings();
+    }
+
+    void SceneRenderer::setFogSettings(const FogSettings& settings)
+    {
+        m_fog->setSettings(settings);
+    }
+
+    const FogSettings& SceneRenderer::getFogSettings() const
+    {
+        return m_fog->getSettings();
     }
 
     void SceneRenderer::setLightClustering(bool enabled)
@@ -755,11 +1090,9 @@ namespace vlx::engine
         if(!memory.valid() || m_probeData == 0)
             return 0;
 
-        const RenderSun& sun = m_renderScene->getSun();
-
         SceneGpuData data;
-        data.sunDirection = sun.direction;
-        data.sunIlluminance = sun.illuminance;
+        data.sunDirection = m_renderScene->getSun().direction;
+        data.sunIlluminance = getSunIlluminance();
         data.exposure = camera.getExposureScale();
         data.debugView = static_cast<uint32_t>(m_debugView);
         data.ambientIlluminance = m_ambientIlluminance;
@@ -772,11 +1105,16 @@ namespace vlx::engine
         if(m_occlusionReady)
             data.occlusionTexture = m_graph->getTextureIndex(m_ambientOcclusion->getResult());
 
+        if(m_contactShadowsReady)
+            data.contactShadowTexture = m_graph->getTextureIndex(m_contactShadows->getResult());
+
+        if(m_softSunReady)
+            data.softSunTexture = m_graph->getTextureIndex(m_softSunShadows->getResult());
+
         if(m_sky && m_sky->getLighting().active)
         {
             const SkyLighting& lighting = m_sky->getLighting();
 
-            data.sunIlluminance = sun.illuminance * lighting.sunTransmittance;
             data.skyScale = lighting.iblScale;
             data.iblTexture = lighting.iblTexture;
             data.cloudShadowOrigin = lighting.cloudShadowOrigin;

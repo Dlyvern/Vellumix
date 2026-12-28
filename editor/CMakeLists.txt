@@ -16,6 +16,7 @@ add_executable(vellumix_editor
     src/import_dialog.cpp
     src/inspector_view.cpp
     src/layout_file.cpp
+    src/linear_color.cpp
     src/loading_card.cpp
     src/mesh_picker.cpp
     src/model_box.cpp
@@ -31,6 +32,7 @@ add_executable(vellumix_editor
     src/stats_view.cpp
     src/viewport_camera.cpp
     src/viewport_view.cpp
+    src/entity_drawer.cpp
     src/selection_outline.cpp
     src/entity_picker.cpp
     src/history/history.cpp
@@ -81,4 +83,5 @@ vlx_compile_shaders(vellumix_editor
     ../engine/shaders/fullscreen.vert
     shaders/selection_outline.frag
     shaders/entity_id.frag
+    INCLUDES ${PROJECT_SOURCE_DIR}/engine/shaders
 )

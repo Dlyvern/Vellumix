@@ -140,31 +140,30 @@ namespace vlx::editor
             return false;
         }
 
-        const engine::Model* model = m_models.load(path);
+        m_models.loadInBackground(path, [scene, name = core::toUtf8(path.stem())](const engine::Model& model) { addModel(*scene, model, name); });
+        return true;
+    }
 
-        if(!model)
-            return false;
-
+    void Editor::addModel(engine::Scene& scene, const engine::Model& model, const std::string& name)
+    {
         engine::Entity root;
 
-        if(model->instances.size() > 1)
+        if(model.instances.size() > 1)
         {
-            root = scene->createEntity();
-            root.add<engine::components::Name>(engine::components::Name{core::toUtf8(path.stem())});
+            root = scene.createEntity();
+            root.add<engine::components::Name>(engine::components::Name{name});
         }
 
-        for(const engine::assets::MeshInstance& instance : model->instances)
+        for(const engine::assets::MeshInstance& instance : model.instances)
         {
-            engine::Entity entity = scene->createEntity();
+            engine::Entity entity = scene.createEntity();
             entity.setParent(root);
             entity.transform().position = instance.position;
             entity.transform().rotation = instance.rotation;
             entity.transform().scale = instance.scale;
             entity.add<engine::components::Name>(engine::components::Name{instance.name});
-            entity.add<engine::components::StaticMesh>(engine::components::StaticMesh{model->meshes[instance.meshIndex]});
+            entity.add<engine::components::StaticMesh>(engine::components::StaticMesh{model.meshes[instance.meshIndex]});
         }
-
-        return true;
     }
 
     void Editor::finishLoading()

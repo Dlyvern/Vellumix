@@ -18,7 +18,7 @@ namespace vlx::engine
         return gpu::Texture::create(device, desc);
     }
 
-    bool uploadMesh(const std::shared_ptr<GeometryBuffer>& geometry, GeometryRange range, const assets::MeshData& data, std::span<const MaterialId> materials, Mesh& out)
+    bool uploadMesh(const std::shared_ptr<GeometryBuffer>& geometry, GeometryRange range, const assets::PackedMesh& data, std::span<const MaterialId> materials, Mesh& out)
     {
         if(!geometry->write(range, data))
         {
@@ -26,27 +26,18 @@ namespace vlx::engine
             return false;
         }
 
-        const uint32_t firstIndex = range.getFirstIndex();
+        const uint32_t firstIndex = range.getFirstIndexWord() * data.getIndicesPerWord();
         const uint32_t firstGroup = range.getFirstGroup();
 
         out.name = data.name;
         out.geometry = geometry;
+        out.grid = data.grid;
+        out.bounds = data.bounds;
+        out.indexType = data.hasShortIndices ? gpu::IndexType::Uint16 : gpu::IndexType::Uint32;
         out.firstVertex = range.getFirstVertex();
         out.range = std::move(range);
         out.sections.clear();
         out.sections.reserve(data.parts.size());
-
-        if(!data.vertices.empty())
-        {
-            out.bounds.min = data.vertices.front().position;
-            out.bounds.max = data.vertices.front().position;
-
-            for(const assets::MeshVertex& vertex : data.vertices)
-            {
-                out.bounds.min = math::min(out.bounds.min, vertex.position);
-                out.bounds.max = math::max(out.bounds.max, vertex.position);
-            }
-        }
 
         for(const assets::MeshPart& part : data.parts)
         {

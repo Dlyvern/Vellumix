@@ -1,6 +1,7 @@
 #include "property_list.hpp"
 
 #include "icons.hpp"
+#include "linear_color.hpp"
 
 #include "vellumix/core/text.hpp"
 #include "vellumix/ui/button.hpp"
@@ -24,18 +25,6 @@ namespace vlx::editor
         constexpr float k_rowGap = 6.0f;
         constexpr float k_nameGap = 8.0f;
         constexpr float k_fieldGap = 4.0f;
-
-        uint8_t toSrgb(float linear)
-        {
-            const float value = linear <= 0.0031308f ? linear * 12.92f : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
-            return static_cast<uint8_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
-        }
-
-        float toLinear(uint8_t srgb)
-        {
-            const float value = static_cast<float>(srgb) / 255.0f;
-            return value <= 0.04045f ? value / 12.92f : std::pow((value + 0.055f) / 1.055f, 2.4f);
-        }
 
         std::vector<std::string> formatAll(const std::vector<float>& values, const std::string& suffix)
         {
@@ -224,12 +213,11 @@ namespace vlx::editor
         PropertyRow& row = addRow(std::move(name));
         auto& picker = row.getContent().add<ui::ColorPicker>();
         picker.setStretch(1.0f);
-        picker.onChanged = [linear](ui::Color color) { linear() = {toLinear(color.r), toLinear(color.g), toLinear(color.b)}; };
+        picker.onChanged = [linear](ui::Color color) { linear() = toLinear(color); };
 
         row.onUpdate = [&picker, linear]
         {
-            const math::Vec3& value = linear();
-            const ui::Color color{toSrgb(value.x), toSrgb(value.y), toSrgb(value.z)};
+            const ui::Color color = toSrgb(linear());
 
             if(color != picker.getColor())
                 picker.setColor(color);

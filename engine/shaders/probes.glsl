@@ -37,6 +37,7 @@ struct ProbeCell
 struct ProbeCorner
 {
     uint probe;
+    vec2 tile;
     vec3 position;
     float share;
     float visibility;
@@ -50,35 +51,40 @@ uint probeIndex(ProbeGrid grid, ivec3 offset)
     return grid.firstProbe + uint(slot.x + grid.count.x * (slot.y + grid.count.y * slot.z));
 }
 
-vec4 sampleProbeTile(ProbeData probes, uint texture, uint probe, vec3 direction, float size, vec2 texel)
+vec2 probeTile(ProbeData probes, uint probe)
 {
-    vec2 origin = vec2(probe % probes.columns, probe / probes.columns) * (size + 2.0) + 1.0;
-    vec2 uv = (origin + octahedralEncode(direction) * size) * texel;
+    uint row = probe >> probes.columnBits;
+    return vec2(probe - (row << probes.columnBits), row);
+}
+
+vec4 sampleProbeTile(uint texture, vec2 tile, vec3 direction, float size, vec2 texel)
+{
+    vec2 uv = (tile * (size + 2.0) + 1.0 + octahedralEncode(direction) * size) * texel;
 
     return textureLod(sampler2D(textures[texture], samplers[k_samplerLinearClamp]), uv, 0.0);
 }
 
-vec3 sampleProbeIrradiance(ProbeData probes, uint probe, vec3 direction)
+vec3 sampleProbeIrradiance(ProbeData probes, vec2 tile, vec3 direction)
 {
-    return sampleProbeTile(probes, probes.irradianceTexture, probe, direction, k_probeIrradianceSize, probes.irradianceTexel).rgb * k_pi;
+    return sampleProbeTile(probes.irradianceTexture, tile, direction, k_probeIrradianceSize, probes.irradianceTexel).rgb * k_pi;
 }
 
-float sampleProbeSky(ProbeData probes, uint probe, vec3 direction)
+float sampleProbeSky(ProbeData probes, vec2 tile, vec3 direction)
 {
-    return sampleProbeTile(probes, probes.skyVisibilityTexture, probe, direction, k_probeIrradianceSize, probes.irradianceTexel).r;
+    return sampleProbeTile(probes.skyVisibilityTexture, tile, direction, k_probeIrradianceSize, probes.irradianceTexel).r;
 }
 
-vec4 sampleProbeReflection(ProbeData probes, uint probe, vec3 direction)
+vec4 sampleProbeReflection(ProbeData probes, vec2 tile, vec3 direction)
 {
-    vec3 radiance = sampleProbeTile(probes, probes.reflectionTexture, probe, direction, k_probeReflectionSize, probes.reflectionTexel).rgb;
-    float sky = sampleProbeTile(probes, probes.reflectionSkyTexture, probe, direction, k_probeReflectionSize, probes.reflectionTexel).r;
+    vec3 radiance = sampleProbeTile(probes.reflectionTexture, tile, direction, k_probeReflectionSize, probes.reflectionTexel).rgb;
+    float sky = sampleProbeTile(probes.reflectionSkyTexture, tile, direction, k_probeReflectionSize, probes.reflectionTexel).r;
 
     return vec4(radiance, sky);
 }
 
-vec2 sampleProbeDistance(ProbeData probes, uint probe, vec3 direction)
+vec2 sampleProbeDistance(ProbeData probes, vec2 tile, vec3 direction)
 {
-    return sampleProbeTile(probes, probes.distanceTexture, probe, direction, k_probeDistanceSize, probes.distanceTexel).rg;
+    return sampleProbeTile(probes.distanceTexture, tile, direction, k_probeDistanceSize, probes.distanceTexel).rg;
 }
 
 float probeVisibility(vec2 moments, float reach)
@@ -121,6 +127,7 @@ ProbeCorner loadProbeCorner(ProbeData probes, ProbeGrid grid, ProbeCell cell, ui
 
     ProbeCorner probe;
     probe.probe = probeIndex(grid, cell.base + corner);
+    probe.tile = probeTile(probes, probe.probe);
     probe.position = vec3(grid.firstCell + cell.base + corner) * grid.spacing;
     probe.share = axis.x * axis.y * axis.z * probes.fades.items[probe.probe];
     probe.visibility = 0.0;
@@ -130,7 +137,7 @@ ProbeCorner loadProbeCorner(ProbeData probes, ProbeGrid grid, ProbeCell cell, ui
 
     vec3 fromProbe = cell.position - probe.position;
     float reach = length(fromProbe);
-    vec2 moments = sampleProbeDistance(probes, probe.probe, fromProbe / max(reach, 1e-4));
+    vec2 moments = sampleProbeDistance(probes, probe.tile, fromProbe / max(reach, 1e-4));
 
     if(moments.x > 0.0)
         probe.visibility = mix(1.0, max(probeVisibility(moments, reach), k_probeMinVisibility), probes.leakProtection);
@@ -144,7 +151,7 @@ float probeGridReady(ProbeData probes, uint index, float ready, float total)
     return isBlind ? 0.0 : min(ready, 1.0);
 }
 
-ProbeLight sampleProbeGrid(ProbeData probes, uint index, vec3 position, vec3 geometricNormal, vec3 view, vec3 normal, vec3 reflection)
+ProbeLight sampleProbeGrid(ProbeData probes, uint index, vec3 position, vec3 geometricNormal, vec3 view, vec3 normal, vec3 reflection, bool withReflection)
 {
     ProbeLight result = ProbeLight(vec3(0.0), 0.0, vec3(0.0), 0.0, vec3(0.0), 0.0);
     bool hasReflections = probes.reflectionTexture != k_noTexture;
@@ -169,20 +176,23 @@ ProbeLight sampleProbeGrid(ProbeData probes, uint index, vec3 position, vec3 geo
         float facing = dot(toProbe / max(length(toProbe), 1e-4), geometricNormal) * 0.5 + 0.5;
         float weight = probeWeight((facing * facing + 0.2) * probe.visibility) * probe.share;
 
-        result.irradiance += sampleProbeIrradiance(probes, probe.probe, normal) * weight;
+        result.irradiance += sampleProbeIrradiance(probes, probe.tile, normal) * weight;
         total += weight;
+
+        if(!withReflection)
+            continue;
 
         if(!hasReflections)
         {
-            result.skyVisibility += sampleProbeSky(probes, probe.probe, reflection) * weight;
+            result.skyVisibility += sampleProbeSky(probes, probe.tile, reflection) * weight;
             continue;
         }
 
-        vec4 reflected = sampleProbeReflection(probes, probe.probe, reflection);
+        vec4 reflected = sampleProbeReflection(probes, probe.tile, reflection);
 
         result.sharpReflection += reflected.rgb * weight;
         result.skyVisibility += reflected.a * weight;
-        result.roughReflection += sampleProbeIrradiance(probes, probe.probe, reflection) / k_pi * weight;
+        result.roughReflection += sampleProbeIrradiance(probes, probe.tile, reflection) / k_pi * weight;
     }
 
     result.coverage = cell.coverage;
@@ -197,13 +207,13 @@ ProbeLight sampleProbeGrid(ProbeData probes, uint index, vec3 position, vec3 geo
     return result;
 }
 
-ProbeLight sampleProbes(ProbeData probes, vec3 position, vec3 geometricNormal, vec3 view, vec3 normal, vec3 reflection)
+ProbeLight sampleProbes(ProbeData probes, vec3 position, vec3 geometricNormal, vec3 view, vec3 normal, vec3 reflection, bool withReflection)
 {
-    ProbeLight result = sampleProbeGrid(probes, 0u, position, geometricNormal, view, normal, reflection);
+    ProbeLight result = sampleProbeGrid(probes, 0u, position, geometricNormal, view, normal, reflection, withReflection);
 
     for(uint i = 1u; i < probes.gridCount && result.share < k_probeFullShare; ++i)
     {
-        ProbeLight wider = sampleProbeGrid(probes, i, position, geometricNormal, view, normal, reflection);
+        ProbeLight wider = sampleProbeGrid(probes, i, position, geometricNormal, view, normal, reflection, withReflection);
         float missing = 1.0 - result.share;
 
         result.irradiance += wider.irradiance * missing;
@@ -249,7 +259,7 @@ vec2 probeGridOpenness(ProbeData probes, uint index, vec3 position)
 
         float weight = probeWeight(probe.visibility) * probe.share;
 
-        openness += sampleProbeSky(probes, probe.probe, vec3(0.0, 1.0, 0.0)) * weight;
+        openness += sampleProbeSky(probes, probe.tile, vec3(0.0, 1.0, 0.0)) * weight;
         total += weight;
     }
 

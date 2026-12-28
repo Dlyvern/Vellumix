@@ -68,11 +68,21 @@ vec3 bouncedIlluminanceAt(SceneData scene, vec3 position, vec3 normal, vec3 toPr
     if(probes.irradianceTexture == k_noTexture)
         return vec3(0.0);
 
-    ProbeLight light = sampleProbes(probes, position, normal, toProbe, normal, normal);
+    ProbeLight light = sampleProbes(probes, position, normal, toProbe, normal, normal, false);
     vec3 result = light.irradiance;
 
     if(light.coverage < 1.0 && scene.iblTexture != k_noTexture)
         result += sampleSkyIrradiance(scene.iblTexture, normal) * scene.skyScale * (1.0 - light.coverage);
+
+    return result;
+}
+
+vec3 illuminanceAt(SceneData scene, vec3 position, vec3 normal, vec3 toProbe)
+{
+    vec3 result = sunIlluminanceAt(scene, position, normal) + lampIlluminanceAt(scene, position, normal);
+
+    if(pc.manyBounces != 0u)
+        result += bouncedIlluminanceAt(scene, position, normal, toProbe);
 
     return result;
 }
@@ -100,14 +110,22 @@ void main()
 
     vec3 position = pc.tiles.items[inItem].position + direction * reach;
     vec3 normal = octahedralDecode(fetchProbeSource(1u, texel).rg);
-    vec3 reflectance = min(fetchProbeSource(0u, texel).rgb * pc.bounceStrength, vec3(k_maxReflectance));
+    vec4 surface = fetchProbeSource(0u, texel);
+    vec3 glow = fetchProbeSource(3u, texel).rgb;
+    vec3 reflectance = surface.rgb * pc.bounceStrength;
+    vec3 illuminance = illuminanceAt(scene, position, normal, -direction);
+    vec3 radiance;
 
-    vec3 illuminance = sunIlluminanceAt(scene, position, normal) + lampIlluminanceAt(scene, position, normal);
+    if(surface.a > 0.5)
+        radiance = glow * pc.glowStrength + min(reflectance, vec3(k_maxReflectance)) * illuminance / k_pi;
+    else
+    {
+        vec3 transmittance = reflectance * glow;
+        vec3 total = reflectance + transmittance;
+        float limit = k_maxReflectance / max(max(total.r, max(total.g, total.b)), k_maxReflectance);
 
-    if(pc.manyBounces != 0u)
-        illuminance += bouncedIlluminanceAt(scene, position, normal, -direction);
-
-    vec3 radiance = fetchProbeSource(3u, texel).rgb * pc.glowStrength + reflectance * illuminance / k_pi;
+        radiance = (reflectance * illuminance + transmittance * illuminanceAt(scene, position, -normal, direction)) * limit / k_pi;
+    }
 
     outRadiance = vec4(min(radiance, vec3(k_maxRadiance)), 0.0);
 }

@@ -1,14 +1,16 @@
 #ifndef VLX_EDITOR_ENTITY_PICKER_HPP
 #define VLX_EDITOR_ENTITY_PICKER_HPP
 
+#include "entity_drawer.hpp"
+
 #include "engine/asset_store.hpp"
 #include "engine/camera.hpp"
 #include "engine/scene.hpp"
+#include "engine/scene_renderer.hpp"
 
 #include "vellumix/gpu/buffer.hpp"
 #include "vellumix/gpu/command_list.hpp"
 #include "vellumix/gpu/device.hpp"
-#include "vellumix/gpu/pipeline.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
 
 #include <cstdint>
@@ -26,7 +28,7 @@ namespace vlx::editor
     class EntityPicker
     {
     public:
-        static std::unique_ptr<EntityPicker> create(gpu::Device& device, engine::AssetStore& assets);
+        static std::unique_ptr<EntityPicker> create(gpu::Device& device, const engine::AssetStore& assets, const engine::SceneRenderer& renderer);
 
         EntityPicker(const EntityPicker&) = delete;
         EntityPicker& operator=(const EntityPicker&) = delete;
@@ -46,19 +48,17 @@ namespace vlx::editor
             uint32_t y{0};
         };
 
-        explicit EntityPicker(engine::AssetStore& assets);
+        EntityPicker() = default;
 
         void collectResult();
         bool drawIds(gpu::CommandList& commands, gpu::Extent2D viewportExtent);
 
-        engine::AssetStore& m_assets;
+        std::unique_ptr<EntityDrawer> m_drawer;
         engine::Scene* m_scene{nullptr};
         const engine::Camera* m_camera{nullptr};
 
         graph::TargetHandle m_ids;
         graph::TargetHandle m_depth;
-        gpu::GraphicsPipelineDesc m_opaquePipeline;
-        gpu::GraphicsPipelineDesc m_maskedPipeline;
         std::unique_ptr<gpu::Buffer> m_readback;
 
         std::optional<Request> m_request;

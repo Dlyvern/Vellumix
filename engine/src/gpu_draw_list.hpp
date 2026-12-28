@@ -28,16 +28,10 @@ namespace vlx::engine
         MovedObjects
     };
 
-    enum class DrawUnit
-    {
-        WholeItems,
-        TriangleGroups
-    };
-
     class GpuDrawList
     {
     public:
-        static std::unique_ptr<GpuDrawList> create(gpu::Device& device, DrawUnit unit, uint64_t memoryBudget = 0);
+        static std::unique_ptr<GpuDrawList> create(gpu::Device& device, uint64_t memoryBudget = 0);
 
         GpuDrawList(const GpuDrawList&) = delete;
         GpuDrawList& operator=(const GpuDrawList&) = delete;
@@ -49,7 +43,7 @@ namespace vlx::engine
         uint32_t addView(std::span<const math::Frustum> frustums, const DetailLimit& detail, DrawFilter filter, uint64_t counter, const math::Vec4& eye = math::Vec4(0.0f));
         void setReceivers(uint32_t view, const ReceiverMap& receivers);
 
-        bool cull(gpu::CommandList& commands, const RenderScene& scene);
+        bool cull(gpu::CommandList& commands, const RenderScene& scene, bool usesWind = true);
         bool record(gpu::CommandList& commands, const RenderScene& scene, uint32_t view, const math::Mat4& viewProjection, const MeshPipelines& pipelines, uint64_t sceneData = 0) const;
 
     private:
@@ -154,7 +148,8 @@ namespace vlx::engine
             uint64_t commandsPerSlotGroup{0};
             uint32_t commandsPerView{0};
             uint32_t slotGroupsPerView{0};
-            uint32_t splitsItems{0};
+            uint32_t hasWind{0};
+            uint64_t wind{0};
         };
 
         struct PushConstants
@@ -164,7 +159,7 @@ namespace vlx::engine
             uint32_t batch{0};
         };
 
-        GpuDrawList(gpu::Device& device, DrawUnit unit, uint64_t memoryBudget);
+        GpuDrawList(gpu::Device& device, uint64_t memoryBudget);
 
         Space makeSpace(const RenderScene& scene) const;
         Offsets makeOffsets(const RenderScene& scene, const Space& space, uint64_t viewCount) const;
@@ -174,10 +169,8 @@ namespace vlx::engine
         void runPerBatch(gpu::CommandList& commands, const gpu::ComputePipelineDesc& pipeline, PushConstants push) const;
 
         gpu::Device& m_device;
-        DrawUnit m_unit{DrawUnit::WholeItems};
         uint64_t m_memoryBudget{0};
         gpu::ComputePipelineDesc m_cullPipeline;
-        gpu::ComputePipelineDesc m_commandPipeline;
         gpu::ComputePipelineDesc m_visibleItemPipeline;
         gpu::ComputePipelineDesc m_trianglePipeline;
         gpu::ComputePipelineDesc m_triangleCommandPipeline;

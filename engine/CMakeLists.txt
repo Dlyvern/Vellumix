@@ -2,10 +2,15 @@ add_library(vellumix_engine STATIC
     src/ambient_occlusion.cpp
     src/auto_exposure.cpp
     src/bloom.cpp
+    src/bounced_light.cpp
     src/camera.cpp
+    src/contact_shadows.cpp
     src/entity.cpp
+    src/fog_renderer.cpp
     src/geometry_buffer.cpp
+    src/json_number.cpp
     src/model_loader.cpp
+    src/model_reader.cpp
     src/model_textures.cpp
     src/motion_vectors.cpp
     src/scene.cpp
@@ -15,9 +20,11 @@ add_library(vellumix_engine STATIC
     src/draw_counters.cpp
     src/draw_list.cpp
     src/gpu_draw_list.cpp
+    src/kept_shadow.cpp
     src/light_clusters.cpp
     src/object_motion.cpp
     src/physics_runner.cpp
+    src/plant_leans.cpp
     src/primitives.cpp
     src/probe_cache.cpp
     src/probe_grid.cpp
@@ -27,15 +34,21 @@ add_library(vellumix_engine STATIC
     src/reflections.cpp
     src/render_scene.cpp
     src/scene_renderer.cpp
+    src/scene_surface.cpp
     src/scene_table.cpp
+    src/screen_rays.cpp
     src/shadow_receivers.cpp
     src/shadow_renderer.cpp
     src/simulation.cpp
     src/sky_renderer.cpp
+    src/soft_light.cpp
+    src/soft_sun_shadows.cpp
+    src/sun_projection.cpp
     src/temporal_anti_aliasing.cpp
     src/tonemapper.cpp
     src/upload.cpp
     src/upscaler.cpp
+    src/wide_sun_shadow.cpp
     src/assets/asset_database.cpp
     src/assets/asset_id.cpp
     src/assets/asset_meta.cpp
@@ -44,12 +57,14 @@ add_library(vellumix_engine STATIC
     src/assets/model_data.cpp
     src/assets/fbx_loader.cpp
     src/assets/mesh_optimizer.cpp
+    src/assets/mesh_packer.cpp
     src/assets/shared_corners.cpp
     src/assets/texture_cache.cpp
     src/assets/texture_compressor.cpp
     src/assets/texture_data.cpp
     src/assets/dds_loader.cpp
     src/assets/stb_image.cpp
+    src/events/events.cpp
     src/input/game_input.cpp
     src/input/input_map.cpp
     src/script/script_registry.cpp
@@ -71,8 +86,13 @@ vlx_compile_shaders(vellumix_engine
     shaders/static_mesh.vert
     shaders/static_mesh.frag
     shaders/static_mesh_surface.frag
+    shaders/static_mesh_subsurface.frag
+    shaders/soft_light.frag
+    shaders/soft_light_reflection.frag
+    shaders/soft_light_radiance.frag
+    shaders/soft_light_both.frag
     shaders/cull.comp
-    shaders/draw_commands.comp
+    shaders/plant_leans.comp
     shaders/visible_items.comp
     shaders/cull_triangles.comp
     shaders/triangle_commands.comp
@@ -106,6 +126,22 @@ vlx_compile_shaders(vellumix_engine
     shaders/reflection_blur.frag
     shaders/reflection_apply.frag
     shaders/reflection_view.frag
+    shaders/bounced_light_trace.frag
+    shaders/bounced_light_gather.frag
+    shaders/bounced_light_blend.frag
+    shaders/bounced_light_blur.frag
+    shaders/bounced_light_apply.frag
+    shaders/bounced_light_view.frag
+    shaders/contact_shadow_trace.frag
+    shaders/contact_shadow_blur.frag
+    shaders/soft_sun_trace.frag
+    shaders/soft_sun_blur.frag
+    shaders/fog_sun.comp
+    shaders/fog_probes.comp
+    shaders/fog_soft.comp
+    shaders/fog_lamps.comp
+    shaders/fog_share.comp
+    shaders/fog_apply.frag
     shaders/bloom_downsample.frag
     shaders/bloom_upsample.frag
     shaders/shadow_masked.frag
@@ -130,5 +166,6 @@ vlx_compile_shaders(vellumix_engine
     shaders/sky_clouds.frag
     shaders/sky_cloud_shadow.frag
     shaders/sky_composite.frag
+    shaders/sky_composite_haze.frag
     INCLUDES ${PROJECT_SOURCE_DIR}/vendor/fidelityfx/gpu
 )

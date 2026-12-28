@@ -94,6 +94,8 @@ namespace vlx::editor
     private:
         Editor(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, std::filesystem::path settingsFile);
 
+        static void addModel(engine::Scene& scene, const engine::Model& model, const std::string& name);
+
         void connectUi();
         void updatePlay();
         void togglePlay();

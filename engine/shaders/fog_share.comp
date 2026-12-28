@@ -1,0 +1,52 @@
+#version 460
+
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "fog_cells.glsl"
+#include "bindless_images.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform PushConstants
+{
+    FogData fog;
+    uint lightKind;
+} pc;
+
+const uint k_sunLight = 0u;
+const uint k_softLight = 1u;
+const float k_smallestWeight = 1e-6;
+
+void main()
+{
+    FogData fog = pc.fog;
+    FogCells cells = pc.lightKind == k_sunLight ? fog.sunCells : pc.lightKind == k_softLight ? fog.softCells : fog.lampCells;
+    ivec2 column = ivec2(gl_GlobalInvocationID.xy);
+
+    if(any(greaterThanEqual(column, cells.count.xy)))
+        return;
+
+    vec3 ray = viewRay(fog, (vec2(column) + 0.5) / vec2(cells.count.xy));
+    float stretch = length(ray);
+    float before = 1.0;
+    vec4 light = vec4(0.0);
+    float total = 0.0;
+
+    for(int slice = 0; slice < cells.count.z; ++slice)
+    {
+        ivec2 texel = cellTexel(cells, ivec3(column, slice));
+        float after = fogTransmittance(fog, fog.scene.cameraPosition.y, ray.y / stretch, sliceToDepth(fog, cells, float(slice + 1)) * stretch);
+        float weight = max(before - after, 0.0) + k_smallestWeight;
+
+        light += weight * texelFetch(sampler2D(textures[cells.picture], samplers[k_samplerNearestClamp]), texel, 0);
+        total += weight;
+        before = after;
+
+        if(pc.lightKind == k_sunLight)
+            imageStore(imagesR16f[cells.averagePicture], texel, light / total);
+        else
+            imageStore(imagesRgba16f[cells.averagePicture], texel, light / total);
+    }
+}

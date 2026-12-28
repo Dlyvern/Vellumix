@@ -14,7 +14,7 @@ namespace vlx::engine::assets
     namespace
     {
         constexpr uint32_t k_magic = 0x4D584C56;
-        constexpr uint32_t k_formatVersion = 3;
+        constexpr uint32_t k_formatVersion = 4;
         constexpr std::string_view k_folder = "models";
         constexpr std::string_view k_extension = ".vlxmodel";
     } //namespace
@@ -46,7 +46,7 @@ namespace vlx::engine::assets
 
         BinaryReader reader(file);
 
-        if(reader.read<uint32_t>() != k_magic || reader.read<uint32_t>() != k_formatVersion || reader.read<uint32_t>() != sizeof(MeshVertex))
+        if(reader.read<uint32_t>() != k_magic || reader.read<uint32_t>() != k_formatVersion || reader.read<uint32_t>() != sizeof(PackedVertex))
             return false;
 
         if(readKey(reader) != key)
@@ -58,7 +58,7 @@ namespace vlx::engine::assets
 
         for(size_t i = 0; i < meshCount && reader.isGood(); ++i)
         {
-            model.meshes.push_back(readMesh(reader));
+            model.packedMeshes.push_back(readMesh(reader));
 
             if(onProgress)
                 onProgress(reader.getReadShare());
@@ -107,12 +107,12 @@ namespace vlx::engine::assets
         BinaryWriter writer(file);
         writer.write(k_magic);
         writer.write(k_formatVersion);
-        writer.write(static_cast<uint32_t>(sizeof(MeshVertex)));
+        writer.write(static_cast<uint32_t>(sizeof(PackedVertex)));
         writeKey(writer, key);
 
-        writer.writeCount(model.meshes.size());
+        writer.writeCount(model.packedMeshes.size());
 
-        for(const MeshData& mesh : model.meshes)
+        for(const PackedMesh& mesh : model.packedMeshes)
             writeMesh(writer, mesh);
 
         writer.writeCount(model.instances.size());
@@ -175,11 +175,14 @@ namespace vlx::engine::assets
         return key;
     }
 
-    void ModelCache::writeMesh(BinaryWriter& writer, const MeshData& mesh)
+    void ModelCache::writeMesh(BinaryWriter& writer, const PackedMesh& mesh)
     {
         writer.writeText(mesh.name);
-        writer.writeArray(std::span<const MeshVertex>(mesh.vertices));
-        writer.writeArray(std::span<const uint32_t>(mesh.indices));
+        writer.write(mesh.grid);
+        writer.write(mesh.bounds);
+        writer.write(static_cast<uint8_t>(mesh.hasShortIndices));
+        writer.writeArray(std::span<const PackedVertex>(mesh.vertices));
+        writer.writeArray(std::span<const uint32_t>(mesh.indexWords));
         writer.writeArray(std::span<const TriangleGroup>(mesh.groups));
         writer.writeCount(mesh.parts.size());
 
@@ -193,12 +196,15 @@ namespace vlx::engine::assets
         }
     }
 
-    MeshData ModelCache::readMesh(BinaryReader& reader)
+    PackedMesh ModelCache::readMesh(BinaryReader& reader)
     {
-        MeshData mesh;
+        PackedMesh mesh;
         mesh.name = reader.readText();
-        mesh.vertices = reader.readArray<MeshVertex>();
-        mesh.indices = reader.readArray<uint32_t>();
+        mesh.grid = reader.read<VertexGrid>();
+        mesh.bounds = reader.read<math::AABB>();
+        mesh.hasShortIndices = reader.read<uint8_t>() != 0;
+        mesh.vertices = reader.readArray<PackedVertex>();
+        mesh.indexWords = reader.readArray<uint32_t>();
         mesh.groups = reader.readArray<TriangleGroup>();
 
         const size_t partCount = reader.readCount(1);
@@ -284,15 +290,15 @@ namespace vlx::engine::assets
     {
         for(const MeshInstance& instance : model.instances)
         {
-            if(instance.meshIndex >= model.meshes.size())
+            if(instance.meshIndex >= model.packedMeshes.size())
                 return false;
         }
 
-        for(const MeshData& mesh : model.meshes)
+        for(const PackedMesh& mesh : model.packedMeshes)
         {
             const auto fits = [&mesh](uint32_t offset, uint32_t count, const GroupRange& groups)
             {
-                if(uint64_t{offset} + count > mesh.indices.size() || uint64_t{groups.first} + groups.count > mesh.groups.size())
+                if(uint64_t{offset} + count > mesh.indexWords.size() * mesh.getIndicesPerWord() || uint64_t{groups.first} + groups.count > mesh.groups.size())
                     return false;
 
                 const auto first = mesh.groups.begin() + groups.first;

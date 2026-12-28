@@ -714,12 +714,25 @@ namespace vlx::gpu
         m_impl->rendering = false;
     }
 
-    void CommandList::beginGpuZone(std::string_view name)
+    void CommandList::beginGpuZone(std::string_view name, uint64_t work)
     {
         Impl& impl = *m_impl;
 
+        if(vkCmdBeginDebugUtilsLabelEXT)
+        {
+            impl.labelName.assign(name);
+
+            VkDebugUtilsLabelEXT label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
+            label.pLabelName = impl.labelName.c_str();
+
+            vkCmdBeginDebugUtilsLabelEXT(impl.commandBuffer, &label);
+        }
+
         if(!impl.queryPool)
+        {
+            impl.zoneStack.push_back(Impl::k_skippedZone);
             return;
+        }
 
         if(impl.queryCount + 2 > impl.queryCapacity)
         {
@@ -741,6 +754,7 @@ namespace vlx::gpu
         zone.depth = static_cast<uint32_t>(impl.zoneStack.size());
         zone.beginQuery = impl.queryCount++;
         zone.endQuery = impl.queryCount++;
+        zone.work = work;
 
         vkCmdWriteTimestamp2(impl.commandBuffer, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, impl.queryPool, zone.beginQuery);
 
@@ -751,9 +765,6 @@ namespace vlx::gpu
     {
         Impl& impl = *m_impl;
 
-        if(!impl.queryPool)
-            return;
-
         if(impl.zoneStack.empty())
         {
             VLX_ERROR("endGpuZone without beginGpuZone");
@@ -763,15 +774,28 @@ namespace vlx::gpu
         const uint32_t index = impl.zoneStack.back();
         impl.zoneStack.pop_back();
 
-        if(index == Impl::k_skippedZone)
-            return;
+        if(index != Impl::k_skippedZone)
+            vkCmdWriteTimestamp2(impl.commandBuffer, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, impl.queryPool, impl.zones[index].endQuery);
 
-        vkCmdWriteTimestamp2(impl.commandBuffer, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, impl.queryPool, impl.zones[index].endQuery);
+        if(vkCmdEndDebugUtilsLabelEXT)
+            vkCmdEndDebugUtilsLabelEXT(impl.commandBuffer);
     }
 
-    GpuZone::GpuZone(CommandList& commands, std::string_view name) : m_commands(commands)
+    const GpuZoneStats* CommandList::findFinishedZone(std::string_view name) const
     {
-        m_commands.beginGpuZone(name);
+        const std::vector<GpuZoneStats>& zones = m_impl->finishedZones;
+        const auto zone = std::ranges::find(zones, name, &GpuZoneStats::name);
+        return zone == zones.end() ? nullptr : &*zone;
+    }
+
+    float CommandList::getFinishedFrameMs() const
+    {
+        return m_impl->finishedFrameMs;
+    }
+
+    GpuZone::GpuZone(CommandList& commands, std::string_view name, uint64_t work) : m_commands(commands)
+    {
+        m_commands.beginGpuZone(name, work);
     }
 
     GpuZone::~GpuZone()

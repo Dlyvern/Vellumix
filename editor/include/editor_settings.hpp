@@ -5,7 +5,10 @@
 #include "engine/anti_aliasing.hpp"
 #include "engine/auto_exposure.hpp"
 #include "engine/bloom.hpp"
+#include "engine/bounced_light_settings.hpp"
+#include "engine/contact_shadow_settings.hpp"
 #include "engine/detail_level.hpp"
+#include "engine/fog_settings.hpp"
 #include "engine/reflection_settings.hpp"
 #include "engine/scene_renderer.hpp"
 #include "engine/sky_renderer.hpp"
@@ -37,9 +40,12 @@ namespace vlx::editor
         bool lightClustering{true};
         engine::DetailLevel modelDetail{engine::DetailLevel::Normal};
         engine::ShadowSettings shadows;
+        engine::ContactShadowSettings contactShadows;
         engine::ProbeSettings probes;
         engine::AmbientOcclusionSettings ambientOcclusion;
         engine::ReflectionSettings reflections;
+        engine::BouncedLightSettings bouncedLight;
+        engine::FogSettings fog;
         engine::SkySettings sky;
         engine::BloomSettings bloom;
     };

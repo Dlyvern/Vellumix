@@ -3,8 +3,11 @@
 
 #include "engine/ambient_occlusion_settings.hpp"
 #include "engine/asset_store.hpp"
+#include "engine/bounced_light_settings.hpp"
 #include "engine/camera.hpp"
+#include "engine/contact_shadow_settings.hpp"
 #include "engine/detail_level.hpp"
+#include "engine/fog_settings.hpp"
 #include "engine/probe_settings.hpp"
 #include "engine/reflection_settings.hpp"
 #include "engine/scene.hpp"
@@ -14,6 +17,7 @@
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/format.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
+#include "vellumix/math/aabb.hpp"
 #include "vellumix/math/math.hpp"
 
 #include <cstdint>
@@ -41,25 +45,36 @@ namespace vlx::engine
         Emissive,
         Motion,
         Reflections,
-        MirrorRays
+        MirrorRays,
+        BouncedLight,
+        ContactShadows
     };
 
     constexpr bool showsLighting(DebugView view)
     {
-        return view == DebugView::Lit || view == DebugView::Cascades || view == DebugView::LightCount || view == DebugView::Reflections || view == DebugView::MirrorRays;
+        return view == DebugView::Lit || view == DebugView::Cascades || view == DebugView::LightCount || view == DebugView::Reflections || view == DebugView::MirrorRays || view == DebugView::BouncedLight;
     }
 
     class AmbientOcclusion;
+    class BouncedLight;
+    class ContactShadows;
     class DrawCounters;
+    class FogRenderer;
     class GpuDrawList;
     class LightClusters;
     class ObjectMotion;
+    class PlantLeans;
     class ProbeRenderer;
     class Reflections;
     class RenderScene;
+    class SceneSurface;
+    class ScreenRays;
     class ShadowRenderer;
     class SkyRenderer;
+    class SoftLight;
+    class SoftSunShadows;
     struct LightBounds;
+    struct MeshPipelines;
     struct ScenePipelines;
     struct RenderLight;
 
@@ -72,7 +87,8 @@ namespace vlx::engine
         SceneRenderer& operator=(const SceneRenderer&) = delete;
 
         void addPasses(graph::RenderGraph& graph, graph::TargetHandle output);
-        void addReflectionPass(graph::RenderGraph& graph, graph::TargetHandle motion);
+        void addScreenRayPasses(graph::RenderGraph& graph, graph::TargetHandle motion);
+        void addFogPass(graph::RenderGraph& graph);
         void addObjectMotionPass(graph::RenderGraph& graph, graph::TargetHandle motion);
 
         void setScene(Scene* scene);
@@ -89,8 +105,20 @@ namespace vlx::engine
         bool isObjectMotion() const;
 
         bool usesReflections() const;
+        bool usesBouncedLight() const;
 
+        void advance(float seconds);
         void resetHistory();
+
+        struct MovingPlant
+        {
+            uint64_t objects{0};
+            uint64_t wind{0};
+            uint32_t object{0};
+            math::AABB bounds;
+        };
+
+        std::optional<MovingPlant> findMovingPlant(Entity entity) const;
 
         graph::TargetHandle getDepthTarget() const;
 
@@ -117,6 +145,15 @@ namespace vlx::engine
 
         void setReflectionSettings(const ReflectionSettings& settings);
         const ReflectionSettings& getReflectionSettings() const;
+
+        void setBouncedLightSettings(const BouncedLightSettings& settings);
+        const BouncedLightSettings& getBouncedLightSettings() const;
+
+        void setContactShadowSettings(const ContactShadowSettings& settings);
+        const ContactShadowSettings& getContactShadowSettings() const;
+
+        void setFogSettings(const FogSettings& settings);
+        const FogSettings& getFogSettings() const;
 
         void setLightClustering(bool enabled);
         bool isLightClustering() const;
@@ -173,6 +210,9 @@ namespace vlx::engine
 
         void gather(gpu::CommandList& commands);
         void readDrawCounters();
+        math::Vec3 getSunIlluminance() const;
+        bool castsSunShadow() const;
+        bool hasSunRays() const;
         math::Vec2 getScreenShift() const;
         math::Mat4 getJitteredViewProjection(const Camera& camera) const;
         void cull(gpu::CommandList& commands, const Camera& camera);
@@ -180,8 +220,22 @@ namespace vlx::engine
         bool usesAmbientOcclusion() const;
         void renderDepth(gpu::CommandList& commands, const Camera& camera);
         void renderAmbientOcclusion(gpu::CommandList& commands);
+        bool usesContactShadows() const;
+        void renderContactShadows(gpu::CommandList& commands);
+        void renderSoftSunShadows(gpu::CommandList& commands);
+        bool usesSoftLightPass() const;
+        void prepareSurface();
+        const MeshPipelines& getLitPipelines() const;
         void renderScene(gpu::CommandList& commands);
-        void drawObjects(gpu::CommandList& commands, const Camera& camera, bool savesSurface);
+        void drawObjects(gpu::CommandList& commands, const Camera& camera);
+        void renderSoftLight(gpu::CommandList& commands);
+        void renderProbeBalls(gpu::CommandList& commands);
+        void startScreenRays(gpu::CommandList& commands);
+        void renderBouncedLight(gpu::CommandList& commands);
+        void renderReflections(gpu::CommandList& commands);
+        bool usesFog() const;
+        bool hasLampsNearby(float distance) const;
+        void fillFog(gpu::CommandList& commands);
         void renderObjectMotion(gpu::CommandList& commands, graph::TargetHandle motion);
         void chooseLights(const Camera& camera);
         void fillLightData();
@@ -199,8 +253,16 @@ namespace vlx::engine
         std::unique_ptr<ProbeRenderer> m_probes;
         uint64_t m_probeData{0};
         std::unique_ptr<AmbientOcclusion> m_ambientOcclusion;
+        std::unique_ptr<SceneSurface> m_surface;
+        std::unique_ptr<SoftLight> m_softLight;
+        std::unique_ptr<ScreenRays> m_screenRays;
+        std::unique_ptr<ContactShadows> m_contactShadows;
+        std::unique_ptr<SoftSunShadows> m_softSunShadows;
+        std::unique_ptr<BouncedLight> m_bouncedLight;
         std::unique_ptr<Reflections> m_reflections;
+        std::unique_ptr<FogRenderer> m_fog;
         std::unique_ptr<RenderScene> m_renderScene;
+        std::unique_ptr<PlantLeans> m_plantLeans;
         std::unique_ptr<GpuDrawList> m_drawList;
         std::unique_ptr<GpuDrawList> m_sunDrawList;
         std::unique_ptr<GpuDrawList> m_tileDrawList;
@@ -217,9 +279,15 @@ namespace vlx::engine
         std::vector<LightGpuData> m_lightData;
         LightAddresses m_lightAddresses;
         uint64_t m_shadowData{0};
+        uint64_t m_sceneData{0};
         bool m_gathered{false};
         bool m_occlusionReady{false};
-        bool m_surfaceReady{false};
+        bool m_contactShadowsReady{false};
+        bool m_softSunReady{false};
+        bool m_savesSurface{false};
+        bool m_savesSoftReflection{false};
+        bool m_savesSoftLight{false};
+        bool m_raysReady{false};
         bool m_lightClustering{true};
         math::Vec2 m_jitter{0.0f};
         float m_textureBias{0.0f};

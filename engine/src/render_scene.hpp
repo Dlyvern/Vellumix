@@ -3,17 +3,21 @@
 
 #include "detail_limit.hpp"
 #include "light_clusters.hpp"
+#include "plant_leans.hpp"
 #include "scene_table.hpp"
 
 #include "engine/asset_store.hpp"
+#include "engine/components/fog.hpp"
 #include "engine/components/light_probes.hpp"
 #include "engine/scene.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/math/aabb.hpp"
+#include "vellumix/math/frustum.hpp"
 #include "vellumix/math/math.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -41,7 +45,10 @@ namespace vlx::engine
         bool isMasked() const { return (sortKey >> 63) != 0; }
         bool isMirrored() const { return ((sortKey >> 62) & 1) != 0; }
         bool isDoubleSided() const { return ((sortKey >> 61) & 1) != 0; }
-        bool isTransparent() const { return ((sortKey >> 60) & 1) != 0; }
+        gpu::IndexType getIndexType() const { return ((sortKey >> 60) & 1) != 0 ? gpu::IndexType::Uint16 : gpu::IndexType::Uint32; }
+        bool hasSubsurface() const { return ((sortKey >> 59) & 1) != 0; }
+        bool sways() const { return ((sortKey >> 58) & 1) != 0; }
+        bool isTransparent() const { return ((sortKey >> 57) & 1) != 0; }
 
         bool operator==(const DrawItem&) const = default;
     };
@@ -52,13 +59,16 @@ namespace vlx::engine
         bool masked{false};
         bool mirrored{false};
         bool doubleSided{false};
+        gpu::IndexType indexType{gpu::IndexType::Uint32};
+        bool subsurface{false};
+        bool sways{false};
         uint32_t firstItem{0};
         uint32_t itemCount{0};
         uint64_t triangleGroupCount{0};
 
         bool drawsLike(const DrawBatch& other) const
         {
-            return geometry == other.geometry && masked == other.masked && mirrored == other.mirrored && doubleSided == other.doubleSided;
+            return geometry == other.geometry && masked == other.masked && mirrored == other.mirrored && doubleSided == other.doubleSided && indexType == other.indexType && subsurface == other.subsurface && sways == other.sways;
         }
     };
 
@@ -70,10 +80,17 @@ namespace vlx::engine
         uint32_t itemCount{0};
     };
 
+    struct LightBlockers
+    {
+        uint64_t items{0};
+        uint64_t triangles{0};
+    };
+
     struct RenderSun
     {
         math::Vec3 direction{0.0f, 1.0f, 0.0f};
         math::Vec3 illuminance{0.0f};
+        float diskSize{0.0f};
         bool castShadow{false};
     };
 
@@ -105,23 +122,34 @@ namespace vlx::engine
 
         explicit RenderScene(gpu::Device& device);
 
+        void advanceWind(float seconds);
         void gather(Scene& scene, const AssetStore& assets, float emissiveStrength);
-        bool upload(gpu::CommandList& commands);
+        bool upload(gpu::CommandList& commands, PlantLeans& plantLeans);
 
         std::span<const math::AABB> findChanges();
-        uint64_t countLightBlockerTriangles(const math::AABB& viewers, float viewDistance, const DetailLimit& detail) const;
+        LightBlockers countLightBlockers(const math::Vec3& viewer, float viewDistance, const DetailLimit& detail) const;
 
         std::span<const RenderObject> getObjects() const;
         std::span<const RenderLight> getLights() const;
         const RenderSun& getSun() const;
         const std::optional<components::LightProbes>& getLightProbes() const;
+        const std::optional<components::Fog>& getFog() const;
 
         std::span<const DrawBatch> getBatches() const;
         uint32_t getItemCount() const;
         uint32_t getItemGroupCount() const;
+        bool hasSubsurface() const;
 
         bool hasMovedObjects() const;
         uint32_t getTrackedObjectCount() const;
+        bool hasSwayingObjects() const;
+
+        bool hasWind() const;
+        uint64_t getWindRevision() const;
+        uint64_t getPlantRevision() const;
+        bool hasPlants(const math::Frustum& area) const;
+        std::optional<uint32_t> findPlant(EntityId entity) const;
+        math::AABB getMovingBounds(uint32_t object) const;
 
         uint64_t getObjectsAddress() const;
         uint64_t getPreviousObjectsAddress() const;
@@ -131,6 +159,7 @@ namespace vlx::engine
         uint64_t getLevelsAddress() const;
         uint64_t getInstancesAddress() const;
         uint64_t getItemGroupsAddress() const;
+        uint64_t getWindAddress() const;
 
     private:
         static constexpr uint32_t k_noObject = UINT32_MAX;
@@ -139,7 +168,32 @@ namespace vlx::engine
         struct ObjectGpuData
         {
             math::Mat4 model;
-            math::Vec4 normalMatrix[3];
+            math::Vec3 normalX;
+            float sway{0.0f};
+            math::Vec3 normalY;
+            float foot{0.0f};
+            math::Vec3 normalZ;
+            float height{0.0f};
+            assets::VertexGrid grid;
+        };
+
+        struct WindState
+        {
+            math::Vec2 velocity{0.0f};
+            math::Vec2 gustOffset{0.0f};
+            float time{0.0f};
+            float gusts{0.0f};
+            std::array<float, 2> padding{};
+
+            bool operator==(const WindState&) const = default;
+        };
+
+        struct WindGpuData
+        {
+            WindState now;
+            WindState before;
+            uint64_t leans{0};
+            uint64_t padding{0};
         };
 
         struct MaterialGpuData
@@ -155,6 +209,10 @@ namespace vlx::engine
             uint32_t doubleSided{0};
             math::Vec3 emissive{0.0f};
             uint32_t emissiveTexture{0};
+            math::Vec3 subsurfaceColor{1.0f};
+            float subsurface{0.0f};
+            float flutter{0.0f};
+            std::array<float, 3> padding{};
         };
 
         struct ItemGpuData
@@ -192,6 +250,7 @@ namespace vlx::engine
             uint64_t sceneRevision{0};
             uint64_t assetRevision{0};
             float emissiveStrength{0.0f};
+            bool hasWind{false};
 
             bool operator==(const GatheredFrom&) const = default;
         };
@@ -215,7 +274,14 @@ namespace vlx::engine
         };
 
         static math::Mat4 getModelMatrix(Entity entity, KnownParent& parent);
-        static ObjectGpuData makeObjectData(const math::Mat4& model);
+        static ObjectGpuData makeObjectData(const math::Mat4& model, const Mesh& mesh, const math::AABB& bounds, bool isPlant);
+
+        static bool isPlant(const ObjectGpuData& data);
+        static bool isSamePlant(const ObjectGpuData& a, const ObjectGpuData& b);
+        static math::AABB addWindReach(const math::AABB& bounds, const ObjectGpuData& data);
+
+        void updateWind(Scene& scene);
+        bool uploadWind(gpu::CommandList& commands, PlantLeans& plantLeans);
 
         bool hasSameMeshes(Scene& scene) const;
         bool updateMovedObjects(Scene& scene, const AssetStore& assets);
@@ -232,7 +298,9 @@ namespace vlx::engine
         void gatherObjects(Scene& scene, const AssetStore& assets, float emissiveStrength);
         void gatherSun(Scene& scene);
         void gatherLights(Scene& scene);
-        void gatherLightProbes(Scene& scene);
+        template<typename Component>
+        static std::optional<Component> findFirst(Scene& scene, const char* name, bool& warnedExtra);
+
         uint32_t getMaterialIndex(MaterialId id, const AssetStore& assets, float emissiveStrength);
 
         bool looksTheSame(size_t object) const;
@@ -274,6 +342,12 @@ namespace vlx::engine
         std::vector<RenderLight> m_lights;
         RenderSun m_sun;
         std::optional<components::LightProbes> m_lightProbes;
+        std::optional<components::Fog> m_fog;
+        WindGpuData m_wind;
+        float m_windTime{0.0f};
+        math::Vec2 m_gustOffset{0.0f};
+        uint64_t m_windRevision{0};
+        uint64_t m_plantRevision{0};
         uint32_t m_trackedObjects{0};
         uint64_t m_objectsAddress{0};
         uint64_t m_previousObjectsAddress{0};
@@ -283,8 +357,11 @@ namespace vlx::engine
         uint64_t m_levelsAddress{0};
         uint64_t m_instancesAddress{0};
         uint64_t m_itemGroupsAddress{0};
+        uint64_t m_windAddress{0};
         bool m_warnedExtraSuns{false};
         bool m_warnedExtraLightProbes{false};
+        bool m_warnedExtraFogs{false};
+        bool m_warnedExtraWinds{false};
     };
 } //namespace vlx::engine
 

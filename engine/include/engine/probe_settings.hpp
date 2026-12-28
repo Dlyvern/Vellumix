@@ -1,6 +1,8 @@
 #ifndef VLX_ENGINE_PROBE_SETTINGS_HPP
 #define VLX_ENGINE_PROBE_SETTINGS_HPP
 
+#include "engine/detail_level.hpp"
+
 #include <cstdint>
 
 namespace vlx::engine
@@ -8,6 +10,7 @@ namespace vlx::engine
     struct ProbeSettings
     {
         bool enabled{true};
+        DetailLevel detail{DetailLevel::Normal};
         float areaWidth{32.0f};
         float areaHeight{8.0f};
         bool coarseGrid{true};

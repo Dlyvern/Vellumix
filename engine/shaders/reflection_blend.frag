@@ -5,6 +5,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "reflection_data.glsl"
+#include "screen_history.glsl"
 #include "taa.glsl"
 
 layout(location = 0) out vec4 outHistory;
@@ -12,10 +13,9 @@ layout(location = 1) out vec2 outSurface;
 
 layout(push_constant) uniform PushConstants
 {
-    ReflectionData reflection;
+    ScreenRayData reflection;
 } pc;
 
-const float k_planeTolerance = 0.02;
 const float k_leastShare = 0.05;
 const float k_mirrorFrames = 8.0;
 const float k_roughFrames = 32.0;
@@ -31,23 +31,7 @@ struct History
     float frames;
 };
 
-vec2 toTexels(ReflectionData data, vec2 position)
-{
-    return (position - 0.5) / float(data.workStep) + 0.5;
-}
-
-bool isSameSurface(ReflectionData data, MirrorSurface surface, ivec2 texel, float range)
-{
-    if(range <= 0.0)
-        return false;
-
-    vec2 ndc = (vec2(workPixel(data, texel)) + 0.5) / vec2(data.size) * 2.0 - 1.0;
-    vec3 position = (data.cameraFromPrevious * vec4(ndc * range / data.projectionScale, range, 1.0)).xyz;
-
-    return abs(dot(surface.normal, position - surface.position)) < k_planeTolerance * surface.position.z;
-}
-
-History findHistory(ReflectionData data, MirrorSurface surface, vec2 before)
+History findHistory(ScreenRayData data, MirrorSurface surface, vec2 before)
 {
     History history = History(false, vec4(0.0), 0.0);
     ivec2 size = workSize(data);
@@ -67,7 +51,7 @@ History findHistory(ReflectionData data, MirrorSurface surface, vec2 before)
         vec2 shares = mix(1.0 - part, part, vec2(corner));
         vec2 old = loadPixel(data.oldSurfaceTexture, texel).rg;
 
-        if(!isSameSurface(data, surface, texel, old.x))
+        if(!wasOnPlane(data, surface.position, surface.normal, texel, old.x))
         {
             complete = false;
             continue;
@@ -91,7 +75,7 @@ History findHistory(ReflectionData data, MirrorSurface surface, vec2 before)
     return history;
 }
 
-vec2 followReflection(ReflectionData data, MirrorSurface surface, float hitLength)
+vec2 followReflection(ScreenRayData data, MirrorSurface surface, float hitLength)
 {
     float polish = 1.0 - surface.roughness;
     float share = polish * (sqrt(polish) + surface.roughness);
@@ -105,7 +89,7 @@ vec2 followReflection(ReflectionData data, MirrorSurface surface, float hitLengt
 
 void main()
 {
-    ReflectionData data = pc.reflection;
+    ScreenRayData data = pc.reflection;
     ivec2 texel = ivec2(gl_FragCoord.xy);
     ivec2 pixel = workPixel(data, texel);
     ivec2 last = workSize(data) - 1;
@@ -132,7 +116,7 @@ void main()
             if(loadPixel(data.lengthTexture, neighbour).r < 0.0)
                 continue;
 
-            vec4 found = loadPixel(data.reflectedTexture, neighbour);
+            vec4 found = loadPixel(data.resultTexture, neighbour);
             vec4 color = vec4(toYCoCg(compress(found.rgb)), found.a);
 
             if(x == 0 && y == 0)

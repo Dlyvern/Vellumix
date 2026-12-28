@@ -9,6 +9,7 @@
 
 #include "assets/texture_cache.hpp"
 #include "assets/texture_compressor.hpp"
+#include "load_budget.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/device.hpp"
@@ -36,7 +37,7 @@ namespace vlx::engine
         ModelTextures(const ModelTextures&) = delete;
         ModelTextures& operator=(const ModelTextures&) = delete;
 
-        void addSmallVersions(Model& model);
+        bool addSmallVersions(Model& model, LoadBudget& budget);
         void changeSettings(const assets::ImportSettings& settings, Model& model);
 
         void startReading();
@@ -110,6 +111,7 @@ namespace vlx::engine
         std::vector<std::optional<assets::TextureImport>> m_imports;
 
         std::vector<std::future<SmallVersion>> m_smallVersions;
+        size_t m_nextSmallVersion{0};
         std::vector<uint64_t> m_sourceBytes;
         std::deque<size_t> m_waiting;
         std::deque<ReadingTexture> m_reading;

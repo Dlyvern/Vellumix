@@ -14,6 +14,9 @@ struct MaterialData
     uint doubleSided;
     vec3 emissive;
     uint emissiveTexture;
+    vec3 subsurfaceColor;
+    float subsurface;
+    float flutter;
 };
 
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Materials

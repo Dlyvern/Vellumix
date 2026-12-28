@@ -16,20 +16,33 @@
 
 namespace vlx::platform
 {
+    namespace
+    {
+        std::filesystem::path findKnownFolder(const KNOWNFOLDERID& id, const char* name)
+        {
+            PWSTR text = nullptr;
+            const HRESULT result = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, nullptr, &text);
+
+            std::filesystem::path directory;
+
+            if(SUCCEEDED(result))
+                directory = text;
+            else
+                VLX_ERROR("Failed to find the {} directory, error {:#x}", name, static_cast<unsigned long>(result));
+
+            CoTaskMemFree(text);
+
+            return directory;
+        }
+    } //namespace
+
     std::filesystem::path getUserConfigDirectory()
     {
-        PWSTR text = nullptr;
-        const HRESULT result = SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, nullptr, &text);
+        return findKnownFolder(FOLDERID_RoamingAppData, "user config");
+    }
 
-        std::filesystem::path directory;
-
-        if(SUCCEEDED(result))
-            directory = text;
-        else
-            VLX_ERROR("Failed to find the user config directory, error {:#x}", static_cast<unsigned long>(result));
-
-        CoTaskMemFree(text);
-
-        return directory;
+    std::filesystem::path getUserLogDirectory()
+    {
+        return findKnownFolder(FOLDERID_LocalAppData, "user log");
     }
 } //namespace vlx::platform

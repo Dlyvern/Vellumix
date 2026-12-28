@@ -56,8 +56,6 @@ namespace vlx::engine
         void setSettings(const ProbeSettings& settings);
         const ProbeSettings& getSettings() const;
 
-        void setModelDetail(DetailLevel detail);
-
         void setLightProbes(const std::optional<components::LightProbes>& lightProbes);
         bool isActive() const;
 
@@ -118,7 +116,10 @@ namespace vlx::engine
         TileGpuData makeTile(uint32_t probe) const;
         void restore(gpu::CommandList& commands, TileGpuData* tiles);
         DetailLimit getDetailLimit(const math::Vec3& viewer) const;
-        void limitLooks(const RenderScene& scene);
+        void measureLooks(const gpu::CommandList& commands);
+        const LightBlockers& countBlockers(const RenderScene& scene, uint32_t probe);
+        double getExpectedMs(uint64_t triangles) const;
+        uint64_t limitLooks(const RenderScene& scene);
         void look(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, uint64_t counter);
         bool lookFrom(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, uint64_t counter, size_t firstLook, size_t count);
         void remember(gpu::CommandList& commands, uint64_t tiles);
@@ -154,8 +155,6 @@ namespace vlx::engine
 
         ProbeSettings m_wantedSettings;
         ProbeSettings m_settings;
-        DetailLevel m_wantedModelDetail{DetailLevel::Normal};
-        DetailLevel m_modelDetail{DetailLevel::Normal};
         components::LightProbes m_lightProbes;
         bool m_active{false};
 
@@ -171,6 +170,11 @@ namespace vlx::engine
         std::vector<math::Mat4> m_lookMatrices;
         std::vector<math::AABB> m_changes;
         uint32_t m_columns{1};
+        LightBlockers m_countedBlockers;
+        std::optional<math::Vec3> m_countedPosition;
+        double m_lookMs{0.0};
+        double m_lookTriangles{0.0};
+        double m_lookBudgetMs{0.0};
         double m_time{0.0};
         double m_changeTime{0.0};
         bool m_filled{false};

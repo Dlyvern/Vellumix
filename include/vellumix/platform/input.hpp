@@ -173,6 +173,7 @@ namespace vlx::platform
 
     private:
         friend class Window;
+        friend class TestInput;
 
         struct ButtonState
         {

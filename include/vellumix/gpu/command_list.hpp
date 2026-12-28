@@ -15,6 +15,8 @@
 
 namespace vlx::gpu
 {
+    struct GpuZoneStats;
+
     struct ClearColor 
     { 
         float r{0};
@@ -112,8 +114,10 @@ namespace vlx::gpu
         void copyToBuffer(TextureHandle texture, const Buffer& buffer);
         void copyToBuffer(const FrameMemory& memory, const Buffer& buffer);
 
-        void beginGpuZone(std::string_view name);
+        void beginGpuZone(std::string_view name, uint64_t work = 0);
         void endGpuZone();
+        const GpuZoneStats* findFinishedZone(std::string_view name) const;
+        float getFinishedFrameMs() const;
 
         Impl& impl();
 
@@ -124,7 +128,7 @@ namespace vlx::gpu
     class GpuZone
     {
     public:
-        GpuZone(CommandList& commands, std::string_view name);
+        GpuZone(CommandList& commands, std::string_view name, uint64_t work = 0);
         ~GpuZone();
         GpuZone(const GpuZone&) = delete;
         GpuZone& operator=(const GpuZone&) = delete;

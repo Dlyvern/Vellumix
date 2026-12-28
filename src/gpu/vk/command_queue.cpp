@@ -51,8 +51,6 @@ namespace vlx::gpu
         FrameStats lastStats;
 
         std::vector<uint64_t> queryResults;
-        float gpuFrameMs{0.0f};
-        std::vector<GpuZoneStats> gpuZones;
 
         ~Impl()
         {
@@ -91,17 +89,18 @@ namespace vlx::gpu
 
                 if(available(CommandList::Impl::k_frameBeginQuery) && available(CommandList::Impl::k_frameEndQuery))
                 {
-                    gpuFrameMs = elapsedMs(CommandList::Impl::k_frameBeginQuery, CommandList::Impl::k_frameEndQuery);
+                    commands.finishedFrameMs = elapsedMs(CommandList::Impl::k_frameBeginQuery, CommandList::Impl::k_frameEndQuery);
 
-                    gpuZones.resize(commands.zoneCount);
+                    commands.finishedZones.resize(commands.zoneCount);
 
                     for(uint32_t i = 0; i < commands.zoneCount; ++i)
                     {
                         const CommandList::Impl::ZoneRecord& zone = commands.zones[i];
-                        GpuZoneStats& stats = gpuZones[i];
+                        GpuZoneStats& stats = commands.finishedZones[i];
 
                         stats.name = zone.name;
                         stats.depth = zone.depth;
+                        stats.work = zone.work;
                         stats.ms = available(zone.beginQuery) && available(zone.endQuery) ? elapsedMs(zone.beginQuery, zone.endQuery) : 0.0f;
                     }
                 }
@@ -318,18 +317,16 @@ namespace vlx::gpu
 
         CommandList::Impl& recording = commands.impl();
 
-        if(recording.queryPool)
+        if(!recording.zoneStack.empty())
         {
-            if(!recording.zoneStack.empty())
-            {
-                VLX_WARN("{} GPU zone(s) were not ended before submit", recording.zoneStack.size());
+            VLX_WARN("{} GPU zone(s) were not ended before submit", recording.zoneStack.size());
 
-                while(!recording.zoneStack.empty())
-                    commands.endGpuZone();
-            }
-
-            vkCmdWriteTimestamp2(recording.commandBuffer, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, recording.queryPool, CommandList::Impl::k_frameEndQuery);
+            while(!recording.zoneStack.empty())
+                commands.endGpuZone();
         }
+
+        if(recording.queryPool)
+            vkCmdWriteTimestamp2(recording.commandBuffer, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, recording.queryPool, CommandList::Impl::k_frameEndQuery);
 
         if(VkResult result = vkEndCommandBuffer(m_impl->slots[m_impl->current].commandBuffer);
             result != VK_SUCCESS)
@@ -406,8 +403,8 @@ namespace vlx::gpu
         stats.fenceWaitMs = m_impl->fenceWaitMs;
 
         stats.gpuTimingAvailable = recorded.queryPool != VK_NULL_HANDLE;
-        stats.gpuFrameMs = m_impl->gpuFrameMs;
-        stats.gpuZones = m_impl->gpuZones;
+        stats.gpuFrameMs = recorded.finishedFrameMs;
+        stats.gpuZones = recorded.finishedZones;
 
         return true;
     }

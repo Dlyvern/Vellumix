@@ -1,0 +1,88 @@
+#version 460
+
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "fog.glsl"
+#include "bindless_images.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform PushConstants
+{
+    FogData fog;
+    uint target;
+} pc;
+
+const float k_brighterThanNeighbours = 2.0;
+const float k_maxLight = 65000.0;
+
+vec3 averageProbeLight(ProbeData probes, uint probe)
+{
+    vec2 tile = probeTile(probes, probe);
+    vec3 light = vec3(0.0);
+
+    for(int axis = 0; axis < 3; ++axis)
+    {
+        vec3 direction = vec3(0.0);
+        direction[axis] = 1.0;
+        light += sampleProbeIrradiance(probes, tile, direction) + sampleProbeIrradiance(probes, tile, -direction);
+    }
+
+    return light / (6.0 * k_pi);
+}
+
+float brightness(vec3 light)
+{
+    return max(light.r, max(light.g, light.b));
+}
+
+float brightestNeighbour(ProbeData probes, ProbeGrid grid, uint probe)
+{
+    uint index = probe - grid.firstProbe;
+    uvec3 count = uvec3(grid.count);
+    ivec3 offset = ivec3(index % count.x, index / count.x % count.y, index / (count.x * count.y)) - grid.firstSlot;
+    offset += grid.count * ivec3(lessThan(offset, ivec3(0)));
+
+    float brightest = -1.0;
+
+    for(int side = 0; side < 6; ++side)
+    {
+        ivec3 neighbour = offset;
+        neighbour[side / 2] += side % 2 == 0 ? 1 : -1;
+
+        if(any(lessThan(neighbour, ivec3(0))) || any(greaterThanEqual(neighbour, grid.count)))
+            continue;
+
+        uint other = probeIndex(grid, neighbour);
+
+        if(probes.fades.items[other] > 0.0)
+            brightest = max(brightest, brightness(averageProbeLight(probes, other)));
+    }
+
+    return brightest;
+}
+
+void main()
+{
+    ProbeData probes = pc.fog.scene.probes;
+    uint probe = gl_GlobalInvocationID.y * k_fogProbeColumns + gl_GlobalInvocationID.x;
+
+    for(uint i = 0u; i < probes.gridCount; ++i)
+    {
+        ProbeGrid grid = probes.grids[i];
+
+        if(probe < grid.firstProbe || probe >= grid.firstProbe + uint(grid.count.x * grid.count.y * grid.count.z))
+            continue;
+
+        vec3 light = averageProbeLight(probes, probe);
+        float neighbour = brightestNeighbour(probes, grid, probe);
+
+        if(neighbour >= 0.0)
+            light *= min(1.0, neighbour * k_brighterThanNeighbours / max(brightness(light), 1e-6));
+
+        imageStore(imagesRgba16f[pc.target], ivec2(gl_GlobalInvocationID.xy), vec4(min(light, vec3(k_maxLight)), 1.0));
+        return;
+    }
+}
