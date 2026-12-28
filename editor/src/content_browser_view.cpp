@@ -3,6 +3,7 @@
 #include "format_bytes.hpp"
 #include "icons.hpp"
 
+#include "vellumix/core/path.hpp"
 #include "vellumix/ui/slider.hpp"
 #include "vellumix/ui/splitter.hpp"
 
@@ -62,10 +63,30 @@ namespace vlx::editor
         m_browser->setVisible(project != nullptr);
     }
 
+    void ContentBrowserView::showItem(const std::filesystem::path& path)
+    {
+        refresh();
+
+        const std::string key = core::toUtf8(path.lexically_relative(m_database.getRoot()).generic_u8string());
+        const std::string folder = AssetFolders::getParent(key);
+
+        if(!m_folders.contains(folder))
+            return;
+
+        goTo(folder);
+
+        if(const auto item = std::ranges::find(m_items, key, &AssetFolders::Item::key); item != m_items.end())
+            m_grid->setSelected(&m_grid->getItem(static_cast<size_t>(item - m_items.begin())));
+
+        showFooter();
+    }
+
     void ContentBrowserView::update()
     {
         if(!m_project)
             return;
+
+        m_import->setEnabled(!m_document.isLocked());
 
         if(m_revision != m_database.getRevision())
             refresh();
@@ -96,6 +117,14 @@ namespace vlx::editor
         m_path = &bar.add<PathBar>();
         m_path->setStretch(1.0f);
         m_path->onClicked = [this](const std::string& key) { goTo(key); };
+
+        m_import = &bar.add<ui::Button>("Import");
+        m_import->setTooltip("Choose a model on this computer and copy it into the open folder");
+        m_import->onClicked = [this]
+        {
+            if(onImportRequested)
+                onImportRequested(m_database.getRoot() / core::fromUtf8(m_current));
+        };
 
         auto& refreshButton = bar.add<ui::Button>("Refresh");
         refreshButton.setTooltip("Look for new and moved files in the assets folder");

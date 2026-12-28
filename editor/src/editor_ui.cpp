@@ -2,12 +2,18 @@
 
 #include "icons.hpp"
 
+#include "engine/assets/model_data.hpp"
+
+#include "vellumix/platform/file_dialog.hpp"
 #include "vellumix/platform/input.hpp"
 #include "vellumix/ui/menu.hpp"
 #include "vellumix/ui/theme.hpp"
 
 #include <algorithm>
 #include <format>
+#include <span>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace vlx::editor
@@ -37,7 +43,7 @@ namespace vlx::editor
         return std::unique_ptr<EditorUi>(new EditorUi(desc, scale, std::move(renderer), std::move(font), std::move(titleFont)));
     }
 
-    EditorUi::EditorUi(const EditorUiDesc& desc, float scale, std::unique_ptr<ui::UiRenderer> renderer, std::unique_ptr<ui::Font> font, std::unique_ptr<ui::Font> titleFont) : m_window(desc.window), m_selection(desc.selection), m_history(desc.history), m_settings(desc.settings), m_layoutFile(desc.layoutFile), m_scale(scale), m_renderer(std::move(renderer)), m_font(std::move(font)), m_titleFont(std::move(titleFont))
+    EditorUi::EditorUi(const EditorUiDesc& desc, float scale, std::unique_ptr<ui::UiRenderer> renderer, std::unique_ptr<ui::Font> font, std::unique_ptr<ui::Font> titleFont) : m_window(desc.window), m_assetDatabase(desc.assetDatabase), m_selection(desc.selection), m_history(desc.history), m_settings(desc.settings), m_layoutFile(desc.layoutFile), m_scale(scale), m_renderer(std::move(renderer)), m_font(std::move(font)), m_titleFont(std::move(titleFont))
     {
         m_root.setFont(*m_font);
         m_root.setLayout({ui::Direction::Column});
@@ -53,7 +59,7 @@ namespace vlx::editor
         addEditMenu(bar);
         addViewMenu(bar);
         addPlayMenu(bar);
-        m_importDialog = &m_root.add<ImportDialog>(desc.models);
+        m_importDialog = &m_root.add<ImportDialog>(desc.models, desc.assetDatabase);
         addSettings(desc);
         m_dialogs.emplace(m_root, desc.document);
 
@@ -229,12 +235,47 @@ namespace vlx::editor
         m_browserPanel->setSize({0.0f, k_browserHeight});
         m_browser = &m_browserPanel->getContent().add<ContentBrowserView>(desc.assetDatabase, desc.document);
         m_browser->setStretch(1.0f);
+        m_browser->onImportRequested = [this](const std::filesystem::path& folder) { m_importFolder = folder; };
         m_browser->onImportSettingsRequested = [this](const std::filesystem::path& path) { m_importDialog->show(path); };
-        m_browser->onModelChosen = [this](const std::filesystem::path& path)
+        m_browser->onModelChosen = [this](const std::filesystem::path& path) { addToScene(path); };
+    }
+
+    void EditorUi::addToScene(const std::filesystem::path& model)
+    {
+        if(ImportDialog::needsImport(model))
+            m_importDialog->importModel(model, {}, onModelChosen);
+        else if(onModelChosen)
+            onModelChosen(model);
+    }
+
+    void EditorUi::chooseImport(const std::filesystem::path& folder)
+    {
+        const std::span<const std::string_view> extensions = engine::assets::getSupportedModelExtensions();
+
+        platform::FileDialog dialog("Import a model");
+        dialog.setFileType("Models", {extensions.begin(), extensions.end()});
+
+        if(const std::optional<std::filesystem::path> file = dialog.open(m_window))
+            importFile(*file, folder);
+    }
+
+    void EditorUi::importFile(const std::filesystem::path& file, const std::filesystem::path& folder)
+    {
+        const std::filesystem::path& root = m_assetDatabase.getRoot();
+
+        std::error_code error;
+        const std::filesystem::path relative = std::filesystem::relative(file, root, error);
+
+        if(error || relative.empty() || *relative.begin() == "..")
         {
-            if(onModelChosen)
-                onModelChosen(path);
-        };
+            m_importDialog->importModel(file, folder, [this](const std::filesystem::path& model) { m_browser->showItem(model.parent_path()); });
+            return;
+        }
+
+        const std::filesystem::path model = root / relative;
+        m_assetDatabase.scan(root);
+        m_browser->showItem(model);
+        m_importDialog->show(model);
     }
 
     void EditorUi::addFileMenu(ui::MenuBar& bar, SceneDocument& document)
@@ -547,6 +588,9 @@ namespace vlx::editor
 
         if(m_root.needsRedraw())
             m_root.draw(m_canvas);
+
+        if(const std::optional<std::filesystem::path> folder = std::exchange(m_importFolder, std::nullopt))
+            chooseImport(*folder);
     }
 
     void EditorUi::updatePanels()
@@ -563,6 +607,7 @@ namespace vlx::editor
         if(m_statsPanel->isVisible())
             m_stats->update();
 
+        m_importDialog->update();
         m_settingsDialog->update();
 
         if(const size_t view = static_cast<size_t>(m_settings.debugView); view != m_viewMode->getSelected())

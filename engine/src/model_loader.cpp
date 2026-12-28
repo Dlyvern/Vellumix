@@ -2,6 +2,7 @@
 
 #include "engine/components/missing_mesh.hpp"
 #include "engine/components/static_mesh.hpp"
+#include "engine/model_importer.hpp"
 #include "engine/primitives.hpp"
 #include "engine/scene.hpp"
 #include "engine/upload.hpp"
@@ -470,6 +471,11 @@ namespace vlx::engine
         return m_primitives.emplace(primitive, m_assets.add(std::move(upload.meshes.front()))).first->second;
     }
 
+    std::unique_ptr<ModelImporter> ModelLoader::startImport(const std::filesystem::path& path) const
+    {
+        return std::make_unique<ModelImporter>(m_threadPool, m_database, path.lexically_normal());
+    }
+
     std::optional<ModelImport> ModelLoader::readImport(const std::filesystem::path& path)
     {
         assets::AssetMeta meta;
@@ -481,10 +487,11 @@ namespace vlx::engine
 
         ModelImport result;
         result.settings = std::move(meta.importSettings);
-        result.hasPackedSpecular = loaded.textures->hasPackedSpecular();
 
         for(const assets::MaterialData& material : loaded.textures->getMaterials())
         {
+            result.hasPackedSpecular |= material.hasPackedSpecular();
+
             ModelImport::MaterialGuess& guess = result.materials.emplace_back();
             guess.name = material.name;
             guess.alphaMode = loaded.textures->guessAlphaMode(material);
@@ -492,31 +499,19 @@ namespace vlx::engine
             guess.canCompress = loaded.textures->canCompress(material);
         }
 
+        std::vector<math::AABB> meshBounds;
+
         for(const MeshId id : loaded.model.meshes)
         {
             const Mesh* mesh = m_assets.get(id);
             result.meshes.push_back(mesh->name);
+            meshBounds.push_back(mesh->bounds);
 
             for(const MeshSection& section : mesh->sections)
                 result.triangleCount += section.indexCount / 3;
         }
 
-        std::optional<math::AABB> bounds;
-
-        for(const assets::MeshInstance& instance : loaded.model.instances)
-        {
-            const Mesh* mesh = m_assets.get(loaded.model.meshes[instance.meshIndex]);
-
-            components::Transform transform;
-            transform.position = instance.position;
-            transform.rotation = instance.rotation;
-            transform.scale = instance.scale;
-
-            const math::AABB box = math::transform(mesh->bounds, transform.matrix());
-            bounds = bounds ? math::merge(*bounds, box) : box;
-        }
-
-        result.bounds = bounds.value_or(math::AABB{});
+        result.setBounds(loaded.model.instances, meshBounds);
         return result;
     }
 

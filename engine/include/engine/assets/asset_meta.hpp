@@ -17,12 +17,6 @@ namespace vlx::engine::assets
 {
     inline constexpr std::string_view k_metaExtension = ".vlxmeta";
 
-    enum class SpecularPacking
-    {
-        OcclusionRoughnessMetal,
-        Ordinary
-    };
-
     struct MeshSettings
     {
         DetailLevel detail{DetailLevel::Normal};
@@ -53,6 +47,7 @@ namespace vlx::engine::assets
     {
         AssetId id;
         ImportSettings importSettings;
+        bool needsImport{false};
     };
 
     std::filesystem::path getMetaPath(const std::filesystem::path& asset);

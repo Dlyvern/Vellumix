@@ -1,6 +1,9 @@
 #include "assets/fbx_loader.hpp"
 
 #include "engine/assets/model_data.hpp"
+
+#include "assets/texture_finder.hpp"
+
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
 #include "vellumix/core/text.hpp"
@@ -62,23 +65,31 @@ namespace
         return vlx::math::Quat(static_cast<float>(q.w), static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z));
     }
 
-    std::filesystem::path resolveTexturePath(const ufbx_texture_file& file, const std::filesystem::path& parentPath)
+    std::string getOriginalPath(const ufbx_texture_file& file)
     {
-        const std::string original = toString(file.filename.length ? file.filename : file.absolute_filename);
-        const std::string absolute = toString(file.absolute_filename);
-        const std::size_t slash = original.find_last_of("/\\"); // may be a Windows path on Linux
-        const std::filesystem::path name = vlx::core::fromUtf8(slash == std::string::npos ? original : original.substr(slash + 1));
-
-        const std::array candidates{vlx::core::fromUtf8(original), vlx::core::fromUtf8(absolute), parentPath / name,
-                                    parentPath / "textures" / name, parentPath / "Textures" / name};
-
-        for (const std::filesystem::path& candidate : candidates) 
+        for(const ufbx_string path : {file.absolute_filename, file.relative_filename})
         {
+            if(path.length > 0)
+                return toString(path);
+        }
+
+        return toString(file.filename);
+    }
+
+    std::filesystem::path resolveTexturePath(const ufbx_texture_file& file, const std::string& originalPath, const vlx::engine::assets::TextureFinder& finder)
+    {
+        if(std::filesystem::path besideModel = finder.find(originalPath); !besideModel.empty())
+            return besideModel;
+
+        for(const ufbx_string text : {file.filename, file.absolute_filename})
+        {
+            const std::filesystem::path candidate = vlx::core::fromUtf8(toString(text));
             std::error_code ec;
-            
-            if (std::filesystem::is_regular_file(candidate, ec)) 
+
+            if(std::filesystem::is_regular_file(candidate, ec))
                 return candidate;
         }
+
         return {};
     }
 
@@ -170,14 +181,17 @@ namespace vlx::engine::assets
             VLX_WARN("{}", std::string(w.description.data, w.description.length));
         }
 
+        const TextureFinder finder(path);
         size_t missingTextures = 0;
+        size_t embeddedTextures = 0;
 
         for(const auto& file : scene->texture_files)
         {
             // VLX_INFO("Texture: {}", std::string(file.filename.data, file.filename.length));
             TextureRef& texture = out.texturesData.emplace_back();
-            texture.path = resolveTexturePath(file, path.parent_path());
-            
+            texture.originalPath = getOriginalPath(file);
+            texture.path = resolveTexturePath(file, texture.originalPath, finder);
+
             if (file.content.size > 0) 
             {
                 const auto* bytes = static_cast<const std::byte*>(file.content.data);
@@ -192,6 +206,10 @@ namespace vlx::engine::assets
                 {
                     VLX_WARN("Texture not found: {}", toString(file.filename));
                     ++missingTextures;
+                }
+                else
+                {
+                    ++embeddedTextures;
                 }
             }
         }
@@ -368,7 +386,7 @@ namespace vlx::engine::assets
             partCount += meshData.parts.size();
         }
 
-        VLX_INFO("{} textures ({} missing), {} materials, {} parts", out.texturesData.size(), missingTextures, out.materialsData.size(), partCount);
+        VLX_INFO("{} textures ({} missing, {} only inside the model file), {} materials, {} parts", out.texturesData.size(), missingTextures, embeddedTextures, out.materialsData.size(), partCount);
 
         return true;
     }

@@ -188,6 +188,7 @@ namespace vlx::engine::assets
 
             out.id = *id;
             out.importSettings = readImportSettings(json);
+            out.needsImport = json.value("needsImport", false);
             return true;
         }
         catch(const std::exception& error)
@@ -202,6 +203,10 @@ namespace vlx::engine::assets
         nlohmann::json json;
         json["formatVersion"] = k_formatVersion;
         json["id"] = meta.id.toString();
+
+        if(meta.needsImport)
+            json["needsImport"] = true;
+
         writeImportSettings(meta.importSettings, json);
 
         std::filesystem::path temporary = path;

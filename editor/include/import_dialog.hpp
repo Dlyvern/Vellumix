@@ -3,6 +3,8 @@
 
 #include "model_box.hpp"
 
+#include "engine/assets/asset_database.hpp"
+#include "engine/model_importer.hpp"
 #include "engine/model_loader.hpp"
 
 #include "vellumix/ui/button.hpp"
@@ -11,6 +13,7 @@
 #include "vellumix/ui/combo_box.hpp"
 #include "vellumix/ui/dialog.hpp"
 #include "vellumix/ui/label.hpp"
+#include "vellumix/ui/progress_bar.hpp"
 #include "vellumix/ui/slider.hpp"
 #include "vellumix/ui/tab_bar.hpp"
 #include "vellumix/ui/text_field.hpp"
@@ -18,6 +21,8 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,9 +33,15 @@ namespace vlx::editor
     class ImportDialog : public ui::Dialog
     {
     public:
-        explicit ImportDialog(engine::ModelLoader& models);
+        using ImportedCallback = std::function<void(const std::filesystem::path&)>;
+
+        ImportDialog(engine::ModelLoader& models, engine::assets::AssetDatabase& database);
 
         void show(const std::filesystem::path& model);
+        void importModel(const std::filesystem::path& model, const std::filesystem::path& folder, ImportedCallback onImported);
+        void update();
+
+        static bool needsImport(const std::filesystem::path& model);
 
     private:
         using MaterialGuess = engine::ModelImport::MaterialGuess;
@@ -43,13 +54,23 @@ namespace vlx::editor
         };
 
         void addSummary(ui::Widget& parent);
+        void addMissingTextures(ui::Widget& parent);
         void addLists(ui::Widget& parent);
+        void addProgress(ui::Widget& parent);
         void addMaterialOptions(ui::Widget& parent);
         void addMeshOptions(ui::Widget& parent);
         static ui::Widget& addRow(ui::Widget& parent, std::string_view name);
         static SliderRow addSliderRow(ui::Widget& parent, std::string_view name, const std::string& tooltip);
 
+        void showImporter();
+        void showProgress(bool visible);
+        std::string getImporterText() const;
+        void finishImport();
+        void stopImport();
+
+        void showImport();
         void showSummary();
+        void showMissingTextures();
         void showList();
         void showNames();
         void showOptions();
@@ -80,15 +101,30 @@ namespace vlx::editor
         void apply();
 
         engine::ModelLoader& m_models;
+        engine::assets::AssetDatabase& m_database;
         std::filesystem::path m_path;
         engine::ModelImport m_import;
 
+        std::unique_ptr<engine::ModelImporter> m_importer;
+        std::vector<std::unique_ptr<engine::ModelImporter>> m_cancelledImporters;
+        std::filesystem::path m_folder;
+        ImportedCallback m_onImported;
+
+        ui::Widget* m_progressArea{nullptr};
+        ui::Label* m_step{nullptr};
+        ui::ProgressBar* m_progress{nullptr};
+
+        ui::Widget* m_summary{nullptr};
         ModelBox* m_box{nullptr};
         ui::Label* m_size{nullptr};
         ui::Label* m_counts{nullptr};
         ui::Widget* m_packingArea{nullptr};
         ui::ComboBox* m_packing{nullptr};
+        ui::Widget* m_missingArea{nullptr};
+        ui::Label* m_missingCount{nullptr};
+        ui::TreeView* m_missingList{nullptr};
 
+        ui::Widget* m_lists{nullptr};
         ui::TabBar* m_tabs{nullptr};
         ui::TextField* m_search{nullptr};
         ui::TreeView* m_list{nullptr};

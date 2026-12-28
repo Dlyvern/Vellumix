@@ -15,7 +15,6 @@
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/texture.hpp"
 
-#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -54,7 +53,6 @@ namespace vlx::engine
         const std::vector<assets::MaterialData>& getMaterials() const;
         assets::AlphaMode guessAlphaMode(const assets::MaterialData& material) const;
         bool canCompress(const assets::MaterialData& material) const;
-        bool hasPackedSpecular() const;
 
     private:
         using Clock = std::chrono::steady_clock;
@@ -89,12 +87,9 @@ namespace vlx::engine
             std::unique_ptr<gpu::Texture> texture;
         };
 
-        static bool canUseSpecular(const assets::MaterialData& material);
         static SmallVersion readSmallVersion(const assets::TextureCache& cache, const std::filesystem::path& path, const assets::TextureImport& settings);
         static std::optional<ImportedTexture> importTexture(const assets::TextureCache& cache, const std::filesystem::path& path, const assets::TextureImport& settings);
 
-        uint32_t findOrmTexture(const assets::MaterialData& material) const;
-        std::array<uint32_t, 4> getTextures(const assets::MaterialData& material) const;
         std::vector<std::optional<assets::TextureImport>> findImports() const;
         bool isAllRead() const;
         bool isMissing(uint32_t texture, const Model& model) const;

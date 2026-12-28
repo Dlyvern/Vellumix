@@ -9,6 +9,8 @@ add_library(vellumix_engine STATIC
     src/fog_renderer.cpp
     src/geometry_buffer.cpp
     src/json_number.cpp
+    src/model_import.cpp
+    src/model_importer.cpp
     src/model_loader.cpp
     src/model_reader.cpp
     src/model_textures.cpp
@@ -53,6 +55,7 @@ add_library(vellumix_engine STATIC
     src/assets/asset_id.cpp
     src/assets/asset_meta.cpp
     src/assets/binary_file.cpp
+    src/assets/material_data.cpp
     src/assets/model_cache.cpp
     src/assets/model_data.cpp
     src/assets/fbx_loader.cpp
@@ -62,6 +65,7 @@ add_library(vellumix_engine STATIC
     src/assets/texture_cache.cpp
     src/assets/texture_compressor.cpp
     src/assets/texture_data.cpp
+    src/assets/texture_finder.cpp
     src/assets/dds_loader.cpp
     src/assets/stb_image.cpp
     src/events/events.cpp

@@ -1,6 +1,7 @@
 #ifndef VLX_ENGINE_ASSETS_MATERIAL_DATA_HPP
 #define VLX_ENGINE_ASSETS_MATERIAL_DATA_HPP
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -12,6 +13,12 @@ namespace vlx::engine::assets
     {
         Opaque,
         Mask
+    };
+
+    enum class SpecularPacking
+    {
+        OcclusionRoughnessMetal,
+        Ordinary
     };
 
     struct MaterialData
@@ -40,6 +47,9 @@ namespace vlx::engine::assets
         float roughness{0.5f};
         // name, base colour factor, base colour texture index, alpha mode Opaque/Mask, alpha cutoff
 
+        bool hasPackedSpecular() const;
+        uint32_t findOrmTexture(SpecularPacking packing) const;
+        std::array<uint32_t, 4> getUsedTextures(SpecularPacking packing) const;
     };
 } //namespace vlx::engine::assets
 

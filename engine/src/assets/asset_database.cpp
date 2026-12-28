@@ -79,7 +79,11 @@ namespace vlx::engine::assets
             return;
         }
 
-        if(!isNew)
+        if(isNew)
+        {
+            meta.needsImport = isSupportedModel(path);
+        }
+        else
         {
             if(!loadAssetMeta(metaPath, meta))
                 return;

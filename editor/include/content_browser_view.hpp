@@ -33,9 +33,11 @@ namespace vlx::editor
         ContentBrowserView(engine::assets::AssetDatabase& database, SceneDocument& document);
 
         void setProject(const project::Project* project);
+        void showItem(const std::filesystem::path& path);
         void update();
 
         std::function<void(const std::filesystem::path&)> onModelChosen;
+        std::function<void(const std::filesystem::path&)> onImportRequested;
         std::function<void(const std::filesystem::path&)> onImportSettingsRequested;
 
     private:
@@ -84,6 +86,7 @@ namespace vlx::editor
         ui::Button* m_forward{nullptr};
         ui::Button* m_up{nullptr};
         PathBar* m_path{nullptr};
+        ui::Button* m_import{nullptr};
         ui::TextField* m_search{nullptr};
         ui::TreeView* m_tree{nullptr};
         ui::GridView* m_grid{nullptr};

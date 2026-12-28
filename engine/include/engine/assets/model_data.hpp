@@ -113,6 +113,7 @@ namespace vlx::engine::assets
         std::filesystem::path path;
         std::vector<std::byte> embedded;
         bool srgb{false};
+        std::string originalPath;
     };
 
     struct ModelData

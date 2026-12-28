@@ -21,7 +21,7 @@ namespace vlx::project
     {
         if(path.extension() != k_projectExtension)
         {
-            VLX_ERROR("Not a {} file: {}", k_projectExtension, path.string());
+            VLX_ERROR("Not a {} file: {}", k_projectExtension, core::toUtf8(path));
             return false;
         }
 
@@ -29,7 +29,7 @@ namespace vlx::project
 
         if(!stream)
         {
-            VLX_ERROR("Failed to open project: {}", path.string());
+            VLX_ERROR("Failed to open project: {}", core::toUtf8(path));
             return false;
         }
 
@@ -40,7 +40,7 @@ namespace vlx::project
 
             if(formatVersion != k_formatVersion)
             {
-                VLX_ERROR("Project format {} is not supported: {}", formatVersion, path.string());
+                VLX_ERROR("Project format {} is not supported: {}", formatVersion, core::toUtf8(path));
                 return false;
             }
 
@@ -55,7 +55,7 @@ namespace vlx::project
         }
         catch(const std::exception& error)
         {
-            VLX_ERROR("Failed to read project {}: {}", path.string(), error.what());
+            VLX_ERROR("Failed to read project {}: {}", core::toUtf8(path), error.what());
             return false;
         }
 

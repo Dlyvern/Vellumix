@@ -135,7 +135,12 @@ namespace vlx::editor
         void updateInputTarget(const platform::Input& input);
         bool hasGameCamera() const;
 
+        void addToScene(const std::filesystem::path& model);
+        void chooseImport(const std::filesystem::path& folder);
+        void importFile(const std::filesystem::path& file, const std::filesystem::path& folder);
+
         platform::Window& m_window;
+        engine::assets::AssetDatabase& m_assetDatabase;
         SceneSelection& m_selection;
         history::History& m_history;
         EditorSettings& m_settings;
@@ -161,6 +166,7 @@ namespace vlx::editor
         StatsView* m_stats{nullptr};
         ContentBrowserView* m_browser{nullptr};
         ImportDialog* m_importDialog{nullptr};
+        std::optional<std::filesystem::path> m_importFolder;
         SettingsDialog* m_settingsDialog{nullptr};
         ui::Dialog* m_restartDialog{nullptr};
         ui::ComboBox* m_viewMode{nullptr};

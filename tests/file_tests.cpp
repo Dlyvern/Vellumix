@@ -1,4 +1,5 @@
 #include "settings_json.hpp"
+#include "test_folder.hpp"
 
 #include "engine/assets/asset_meta.hpp"
 
@@ -10,51 +11,13 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
-#include <random>
 #include <stdexcept>
 #include <string>
-#include <string_view>
-#include <system_error>
 #include <vector>
 
 namespace vlx::tests
 {
-    class TestFolder
-    {
-    public:
-        TestFolder() : m_path(std::filesystem::temp_directory_path() / std::format("vellumix_tests_{}", std::random_device{}()))
-        {
-            std::filesystem::create_directories(m_path);
-        }
-
-        ~TestFolder()
-        {
-            std::error_code error;
-            std::filesystem::remove_all(m_path, error);
-        }
-
-        TestFolder(const TestFolder&) = delete;
-        TestFolder& operator=(const TestFolder&) = delete;
-
-        std::filesystem::path write(const std::filesystem::path& name, std::string_view text) const
-        {
-            const std::filesystem::path file = m_path / name;
-            std::filesystem::create_directories(file.parent_path());
-            std::ofstream(file) << text;
-            return file;
-        }
-
-        const std::filesystem::path& getPath() const
-        {
-            return m_path;
-        }
-
-    private:
-        std::filesystem::path m_path;
-    };
-
     TEST_CASE("Files: a project keeps its values and entries it does not know")
     {
         const TestFolder folder;
@@ -120,7 +83,7 @@ namespace vlx::tests
         checkBrokenProjects("Project");
     }
 
-    TEST_CASE("Files: a broken or missing project gives false in a folder with foreign letters" * doctest::skip())
+    TEST_CASE("Files: a broken or missing project gives false in a folder with foreign letters")
     {
         checkBrokenProjects(u8"\u00FC \u041F \u65E5 \U0001F600");
     }
@@ -145,6 +108,7 @@ namespace vlx::tests
         AssetMeta loaded;
         REQUIRE(loadAssetMeta(file, loaded));
         CHECK(loaded.id == saved.id);
+        CHECK_FALSE(loaded.needsImport);
         CHECK(loaded.importSettings.specularPacking == SpecularPacking::Ordinary);
 
         for(const char* name : {"Trunk", "Crown"})

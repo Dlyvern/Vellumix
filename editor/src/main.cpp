@@ -472,7 +472,7 @@ static int runEditor(const Arguments& arguments, Restart& restart)
         const float dt = std::min(std::chrono::duration<float>(now - lastFrame).count(), 0.1f);
         lastFrame = now;
 
-        if(remoteControl && !models.isLoading())
+        if(remoteControl && !defaultScenePending && !models.isLoading())
         {
             vlx::core::CpuZone zone(profiler, "Remote control");
             remoteControl->poll();

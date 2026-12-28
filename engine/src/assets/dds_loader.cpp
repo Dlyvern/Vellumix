@@ -1,6 +1,7 @@
 #include "assets/dds_loader.hpp"
 
 #include "vellumix/core/log.hpp"
+#include "vellumix/core/path.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -139,7 +140,7 @@ namespace vlx::engine::assets
 {
     bool loadDds(const std::filesystem::path& path, TextureData& out, uint32_t largestSide)
     {
-        const std::string name = path.filename().string();
+        const std::string name = core::toUtf8(path.filename());
 
         std::ifstream file(path, std::ios::binary | std::ios::ate);
         const std::streamoff end = file ? static_cast<std::streamoff>(file.tellg()) : -1;

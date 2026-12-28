@@ -7,10 +7,10 @@
 #include "engine/assets/model_data.hpp"
 #include "engine/geometry_buffer.hpp"
 #include "engine/load_progress.hpp"
+#include "engine/model_import.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/device.hpp"
-#include "vellumix/math/aabb.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -27,6 +27,7 @@
 namespace vlx::engine
 {
     class LoadBudget;
+    class ModelImporter;
     class ModelReader;
     class ModelTextures;
     class Scene;
@@ -37,24 +38,6 @@ namespace vlx::engine
         std::vector<MaterialId> materials;
         std::vector<TextureId> textures;
         std::vector<assets::MeshInstance> instances;
-    };
-
-    struct ModelImport
-    {
-        struct MaterialGuess
-        {
-            std::string name;
-            assets::AlphaMode alphaMode{assets::AlphaMode::Opaque};
-            bool hasTexture{false};
-            bool canCompress{false};
-        };
-
-        std::vector<MaterialGuess> materials;
-        std::vector<std::string> meshes;
-        math::AABB bounds;
-        uint64_t triangleCount{0};
-        bool hasPackedSpecular{false};
-        assets::ImportSettings settings;
     };
 
     class ModelLoader
@@ -72,6 +55,7 @@ namespace vlx::engine
         void loadInBackground(std::span<const assets::AssetId> ids);
         MeshId loadPrimitive(Primitive primitive);
 
+        std::unique_ptr<ModelImporter> startImport(const std::filesystem::path& path) const;
         std::optional<ModelImport> readImport(const std::filesystem::path& path);
         bool changeSettings(const std::filesystem::path& path, const assets::ImportSettings& settings);
 

@@ -53,12 +53,12 @@ namespace vlx::engine::assets
 
     bool isImage(const std::filesystem::path& path)
     {
-        return std::ranges::find(k_imageExtensions, core::toLower(path.extension().string())) != k_imageExtensions.end();
+        return std::ranges::find(k_imageExtensions, core::toLower(core::toUtf8(path.extension()))) != k_imageExtensions.end();
     }
 
     bool loadTexture(const std::filesystem::path& path, TextureData& out)
     {
-        const std::string ext = core::toLower(path.extension().string());
+        const std::string ext = core::toLower(core::toUtf8(path.extension()));
 
         if(ext == ".dds")
         {
@@ -70,13 +70,13 @@ namespace vlx::engine::assets
             return loadImage(path, out);
         }
 
-        VLX_ERROR("Unsupported texture format '{}': {}", ext, path.string());
+        VLX_ERROR("Unsupported texture format '{}': {}", ext, core::toUtf8(path));
         return false;
     }
 
     bool loadSmallTexture(const std::filesystem::path& path, uint32_t largestSide, TextureData& out)
     {
-        return core::toLower(path.extension().string()) == ".dds" && loadDds(path, out, largestSide);
+        return core::toLower(core::toUtf8(path.extension())) == ".dds" && loadDds(path, out, largestSide);
     }
 
     uint64_t removeLargeLevels(TextureData& texture, uint32_t largestSide)

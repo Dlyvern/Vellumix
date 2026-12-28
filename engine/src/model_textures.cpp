@@ -7,7 +7,6 @@
 #include "vellumix/core/path.hpp"
 
 #include <algorithm>
-#include <array>
 #include <utility>
 
 namespace vlx::engine
@@ -221,7 +220,7 @@ namespace vlx::engine
         {
             const assets::MaterialData& material = m_materials[index];
 
-            for(const uint32_t texture : getTextures(material))
+            for(const uint32_t texture : material.getUsedTextures(m_settings.specularPacking))
             {
                 if(texture < changed.size() && changed[texture])
                 {
@@ -281,34 +280,7 @@ namespace vlx::engine
 
     bool ModelTextures::canCompress(const assets::MaterialData& material) const
     {
-        return std::ranges::any_of(getTextures(material), [this](uint32_t texture) { return texture < m_sources.size() && assets::isImage(m_sources[texture].path); });
-    }
-
-    bool ModelTextures::hasPackedSpecular() const
-    {
-        return std::ranges::any_of(m_materials, canUseSpecular);
-    }
-
-    bool ModelTextures::canUseSpecular(const assets::MaterialData& material)
-    {
-        constexpr uint32_t none = assets::MaterialData::k_noTexture;
-        return material.specularTexture != none && material.metallicTexture == none && material.roughnessTexture == none;
-    }
-
-    uint32_t ModelTextures::findOrmTexture(const assets::MaterialData& material) const
-    {
-        constexpr uint32_t none = assets::MaterialData::k_noTexture;
-
-        if(material.roughnessTexture != none && material.roughnessTexture == material.metallicTexture)
-            return material.roughnessTexture;
-
-        const bool isPacked = m_settings.specularPacking == assets::SpecularPacking::OcclusionRoughnessMetal;
-        return isPacked && canUseSpecular(material) ? material.specularTexture : none;
-    }
-
-    std::array<uint32_t, 4> ModelTextures::getTextures(const assets::MaterialData& material) const
-    {
-        return {material.baseColorTexture, material.normalTexture, material.emissiveTexture, findOrmTexture(material)};
+        return std::ranges::any_of(material.getUsedTextures(m_settings.specularPacking), [this](uint32_t texture) { return texture < m_sources.size() && assets::isImage(m_sources[texture].path); });
     }
 
     std::vector<std::optional<assets::TextureImport>> ModelTextures::findImports() const
@@ -341,7 +313,7 @@ namespace vlx::engine
 
             use(material.emissiveTexture, {.kind = assets::TextureKind::Color, .compressed = compressed});
             use(material.normalTexture, {.kind = assets::TextureKind::Normal, .compressed = compressed});
-            use(findOrmTexture(material), {.kind = assets::TextureKind::Data, .compressed = compressed});
+            use(material.findOrmTexture(m_settings.specularPacking), {.kind = assets::TextureKind::Data, .compressed = compressed});
         }
 
         return imports;
@@ -433,7 +405,7 @@ namespace vlx::engine
         if(material.emissive.valid() || data.emissiveTexture == assets::MaterialData::k_noTexture)
             material.emissiveColor = data.emissive;
 
-        const uint32_t orm = findOrmTexture(data);
+        const uint32_t orm = data.findOrmTexture(m_settings.specularPacking);
 
         if(orm < textureCount && !isMissing(orm, model))
         {

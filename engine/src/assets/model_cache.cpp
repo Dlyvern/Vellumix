@@ -14,7 +14,7 @@ namespace vlx::engine::assets
     namespace
     {
         constexpr uint32_t k_magic = 0x4D584C56;
-        constexpr uint32_t k_formatVersion = 4;
+        constexpr uint32_t k_formatVersion = 5;
         constexpr std::string_view k_folder = "models";
         constexpr std::string_view k_extension = ".vlxmodel";
     } //namespace

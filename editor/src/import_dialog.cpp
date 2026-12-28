@@ -23,9 +23,10 @@ namespace vlx::editor
         constexpr std::array<std::string_view, 4> k_detailNames{"Full", "High", "Normal", "Low"};
         constexpr float k_sliderStep = 0.01f;
         constexpr float k_sliderValueWidth = 44.0f;
+        constexpr const char* k_loadFailedText = "This model could not be loaded. The log says why.";
     } //namespace
 
-    ImportDialog::ImportDialog(engine::ModelLoader& models) : ui::Dialog("Import Settings"), m_models(models)
+    ImportDialog::ImportDialog(engine::ModelLoader& models, engine::assets::AssetDatabase& database) : ui::Dialog("Import Settings"), m_models(models), m_database(database)
     {
         constexpr float k_width = 760.0f;
         constexpr float k_contentHeight = 420.0f;
@@ -38,8 +39,15 @@ namespace vlx::editor
         content.setLayout({ui::Direction::Row, k_columnGap});
         addSummary(content);
         addLists(content);
+        addProgress(content);
 
-        addButton("Cancel").onClicked = [this] { close(); };
+        addButton("Cancel").onClicked = [this]
+        {
+            close();
+            stopImport();
+        };
+
+        onCancelled = [this] { stopImport(); };
 
         m_apply = &addButton("Apply");
         m_apply->setStyle(ui::ButtonStyle::Accent);
@@ -48,6 +56,12 @@ namespace vlx::editor
 
     void ImportDialog::show(const std::filesystem::path& model)
     {
+        if(needsImport(model))
+        {
+            importModel(model, {}, {});
+            return;
+        }
+
         std::optional<engine::ModelImport> import = m_models.readImport(model);
         const bool loaded = import.has_value();
 
@@ -55,14 +69,133 @@ namespace vlx::editor
         m_import = std::move(import).value_or(engine::ModelImport{});
 
         setTitle("Import Settings: " + core::toUtf8(model.filename()));
-        setText(loaded ? "" : "This model could not be loaded. The log says why.");
+        setText(loaded ? "" : k_loadFailedText);
+        m_apply->setText("Apply");
         m_apply->setEnabled(loaded);
 
-        m_tabs->setSelected(0);
-        showSummary();
-        showList();
         open();
-        m_list->requestFocus();
+        showProgress(false);
+        showImport();
+    }
+
+    void ImportDialog::importModel(const std::filesystem::path& model, const std::filesystem::path& folder, ImportedCallback onImported)
+    {
+        m_path = model;
+        m_folder = folder;
+        m_onImported = std::move(onImported);
+        m_importer = m_models.startImport(model);
+
+        setTitle("Import " + core::toUtf8(model.filename()));
+        m_apply->setText("Import");
+
+        open();
+        showImporter();
+    }
+
+    void ImportDialog::update()
+    {
+        std::erase_if(m_cancelledImporters, [](const std::unique_ptr<engine::ModelImporter>& importer) { return !importer->isBusy(); });
+
+        if(!m_importer)
+            return;
+
+        const engine::ModelImporter::State before = m_importer->getState();
+        m_importer->update();
+
+        if(m_importer->getState() != before)
+        {
+            showImporter();
+            return;
+        }
+
+        m_step->setText(m_importer->getStep());
+        m_progress->setValue(m_importer->getFraction());
+    }
+
+    bool ImportDialog::needsImport(const std::filesystem::path& model)
+    {
+        engine::assets::AssetMeta meta;
+        return engine::assets::loadAssetMeta(engine::assets::getMetaPath(model), meta) && meta.needsImport;
+    }
+
+    void ImportDialog::showImporter()
+    {
+        using State = engine::ModelImporter::State;
+
+        const State state = m_importer->getState();
+
+        if(state == State::Finished)
+        {
+            finishImport();
+            return;
+        }
+
+        setText(getImporterText());
+        m_apply->setEnabled(state == State::Ready || state == State::CopyFailed);
+        showProgress(state == State::Reading || state == State::Copying);
+
+        if(state == State::Ready || state == State::ReadFailed)
+        {
+            m_import = m_importer->getImport();
+            showImport();
+        }
+    }
+
+    void ImportDialog::showProgress(bool visible)
+    {
+        m_summary->setVisible(!visible);
+        m_lists->setVisible(!visible);
+        m_progressArea->setVisible(visible);
+
+        if(!visible)
+            return;
+
+        m_step->setText(m_importer->getStep());
+        m_progress->setValue(m_importer->getFraction());
+        requestFocus();
+    }
+
+    std::string ImportDialog::getImporterText() const
+    {
+        using State = engine::ModelImporter::State;
+
+        if(m_importer->getState() == State::ReadFailed)
+            return k_loadFailedText;
+
+        if(m_importer->getState() == State::CopyFailed)
+            return "The files could not be copied. The log says why.";
+
+        if(m_importer->isInProject())
+            return "This model is new in the project. You can change these settings later too.";
+
+        const std::filesystem::path folder = m_folder.lexically_relative(m_database.getRoot());
+        const std::string shownFolder = folder == "." ? "Content" : "Content/" + core::toUtf8(folder.generic_u8string());
+        return std::format("The model and its textures are copied into a new folder in {}.", shownFolder);
+    }
+
+    void ImportDialog::finishImport()
+    {
+        const std::unique_ptr<engine::ModelImporter> importer = std::move(m_importer);
+        const std::filesystem::path& model = importer->getModelPath();
+
+        if(!importer->isInProject())
+            m_database.scan(m_database.getRoot());
+
+        m_models.changeSettings(model, m_import.settings);
+        close();
+
+        if(const ImportedCallback onImported = std::exchange(m_onImported, {}))
+            onImported(model);
+    }
+
+    void ImportDialog::stopImport()
+    {
+        if(!m_importer)
+            return;
+
+        m_importer->cancel();
+        m_cancelledImporters.push_back(std::move(m_importer));
+        m_onImported = {};
     }
 
     void ImportDialog::addSummary(ui::Widget& parent)
@@ -71,7 +204,8 @@ namespace vlx::editor
         constexpr float k_boxHeight = 200.0f;
         constexpr float k_gap = 8.0f;
 
-        auto& column = parent.add<ui::Widget>();
+        m_summary = &parent.add<ui::Widget>();
+        ui::Widget& column = *m_summary;
         column.setLayout({ui::Direction::Column, k_gap});
         column.setSize({k_width, 0.0f});
 
@@ -91,13 +225,47 @@ namespace vlx::editor
         m_packing = &m_packingArea->add<ui::ComboBox>();
         m_packing->setItems({"Occlusion, roughness, metal", "Ordinary specular"});
         m_packing->onSelected = [this](size_t choice) { m_import.settings.specularPacking = static_cast<SpecularPacking>(choice); };
+
+        addMissingTextures(column);
+    }
+
+    void ImportDialog::addMissingTextures(ui::Widget& parent)
+    {
+        constexpr float k_gap = 4.0f;
+
+        m_missingArea = &parent.add<ui::Widget>();
+        m_missingArea->setLayout({ui::Direction::Column, k_gap, {0.0f, k_gap}});
+        m_missingArea->setStretch(1.0f);
+        m_missingArea->setTooltip("The model uses these files, but they are not where it expects them.\nPut them beside the model or into a folder named \"textures\" beside it, then import it again.");
+
+        m_missingCount = &m_missingArea->add<ui::Label>("");
+        m_missingCount->setStyle(ui::TextStyle::Warning);
+
+        m_missingList = &m_missingArea->add<ui::TreeView>();
+        m_missingList->setStretch(1.0f);
+    }
+
+    void ImportDialog::addProgress(ui::Widget& parent)
+    {
+        constexpr float k_gap = 12.0f;
+
+        m_progressArea = &parent.add<ui::Widget>();
+        m_progressArea->setLayout({ui::Direction::Column, k_gap});
+        m_progressArea->setStretch(1.0f);
+        m_progressArea->setVisible(false);
+
+        m_progressArea->add<ui::Widget>().setStretch(1.0f);
+        m_step = &m_progressArea->add<ui::Label>("");
+        m_progress = &m_progressArea->add<ui::ProgressBar>();
+        m_progressArea->add<ui::Widget>().setStretch(1.0f);
     }
 
     void ImportDialog::addLists(ui::Widget& parent)
     {
         constexpr float k_gap = 8.0f;
 
-        auto& column = parent.add<ui::Widget>();
+        m_lists = &parent.add<ui::Widget>();
+        ui::Widget& column = *m_lists;
         column.setLayout({ui::Direction::Column, k_gap});
         column.setStretch(1.0f);
 
@@ -193,6 +361,27 @@ namespace vlx::editor
         result.value = &result.row->add<ui::Label>("");
         result.value->setSize({k_sliderValueWidth, 0.0f});
         return result;
+    }
+
+    void ImportDialog::showImport()
+    {
+        m_tabs->setSelected(0);
+        showSummary();
+        showMissingTextures();
+        showList();
+        m_list->requestFocus();
+    }
+
+    void ImportDialog::showMissingTextures()
+    {
+        const std::vector<std::string>& textures = m_import.missingTextures;
+
+        m_missingArea->setVisible(!textures.empty());
+        m_missingCount->setText(std::format("{} {} not found", textures.size(), textures.size() == 1 ? "texture" : "textures"));
+        m_missingList->clear();
+
+        for(const std::string& texture : textures)
+            m_missingList->addItem(texture.substr(texture.find_last_of("/\\") + 1));
     }
 
     void ImportDialog::showSummary()
@@ -487,6 +676,13 @@ namespace vlx::editor
 
     void ImportDialog::apply()
     {
+        if(m_importer)
+        {
+            m_importer->copyInto(m_folder);
+            showImporter();
+            return;
+        }
+
         if(m_models.changeSettings(m_path, m_import.settings))
             close();
         else
