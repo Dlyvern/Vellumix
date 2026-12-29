@@ -6,6 +6,7 @@
 
 #include "constants.glsl"
 #include "ibl.glsl"
+#include "ibl_filter.glsl"
 
 layout(location = 0) out vec4 outColor;
 
@@ -36,19 +37,6 @@ vec3 sampleEnvironment(float level, vec3 direction)
     return mix(sampleEnvironment(lower, direction), sampleEnvironment(upper, direction), level - float(lower));
 }
 
-vec2 hammersley(uint index, uint count)
-{
-    return vec2(float(index) / float(count), float(bitfieldReverse(index)) * 2.3283064365386963e-10);
-}
-
-mat3 tangentFrame(vec3 n)
-{
-    vec3 up = abs(n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    vec3 tangent = normalize(cross(up, n));
-
-    return mat3(tangent, cross(n, tangent), n);
-}
-
 vec3 prefilter(vec3 n, float roughness)
 {
     float alpha = roughness * roughness;
@@ -61,19 +49,15 @@ vec3 prefilter(vec3 n, float roughness)
 
     for(uint i = 0u; i < k_sampleCount; ++i)
     {
-        vec2 xi = hammersley(i, k_sampleCount);
-        float cosTheta = sqrt((1.0 - xi.y) / (1.0 + (alpha2 - 1.0) * xi.y));
-        float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
-        float phi = 2.0 * k_pi * xi.x;
-
-        vec3 h = frame * vec3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
+        vec3 local = sampleGgx(hammersley(i, k_sampleCount), alpha2);
+        vec3 h = frame * local;
         vec3 l = 2.0 * dot(n, h) * h - n;
         float NdotL = dot(n, l);
 
         if(NdotL <= 0.0)
             continue;
 
-        float d = cosTheta * cosTheta * (alpha2 - 1.0) + 1.0;
+        float d = local.z * local.z * (alpha2 - 1.0) + 1.0;
         float pdf = alpha2 / (k_pi * d * d) * 0.25;
         float sampleSolidAngle = 1.0 / (float(k_sampleCount) * max(pdf, 1e-6));
         float level = 0.5 * log2(sampleSolidAngle / texelSolidAngle) + 1.0;
@@ -108,28 +92,15 @@ vec3 irradiance(vec3 n)
 
 void main()
 {
-    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    IblTexel texel = findIblTexel(ivec2(gl_FragCoord.xy));
     vec3 result = vec3(0.0);
 
-    for(uint i = 0u; i < k_iblRectCount; ++i)
-    {
-        ivec3 area = k_iblRects[i];
-        ivec2 local = pixel - area.xy;
-
-        if(any(lessThan(local, ivec2(0))) || any(greaterThanEqual(local, ivec2(area.z + 2))))
-            continue;
-
-        vec3 direction = octahedralDecode(octahedralWrap((vec2(local) - 0.5) / float(area.z)));
-
-        if(i == k_iblIrradianceRect)
-            result = irradiance(direction);
-        else if(i == 0u)
-            result = sampleEnvironment(0u, direction);
-        else
-            result = prefilter(direction, float(i) / float(k_iblLevelCount - 1u));
-
-        break;
-    }
+    if(texel.rect == k_iblIrradianceRect)
+        result = irradiance(texel.direction);
+    else if(texel.rect == 0u)
+        result = sampleEnvironment(0u, texel.direction);
+    else if(texel.rect < k_iblLevelCount)
+        result = prefilter(texel.direction, iblRoughness(texel.rect));
 
     outColor = vec4(clamp(result, vec3(0.0), vec3(k_maxLuminance)), 1.0);
 }

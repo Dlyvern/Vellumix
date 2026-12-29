@@ -1,5 +1,6 @@
 #include "engine/assets/asset_meta.hpp"
 
+#include "assets/asset_json.hpp"
 #include "json_number.hpp"
 
 #include "vellumix/core/log.hpp"
@@ -8,15 +9,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <array>
-#include <cstddef>
 #include <exception>
 #include <fstream>
 #include <optional>
 #include <string>
-#include <string_view>
-#include <system_error>
-#include <utility>
 
 namespace vlx::engine::assets
 {
@@ -24,44 +20,8 @@ namespace vlx::engine::assets
     {
         constexpr int k_formatVersion = 1;
 
-        template<typename T, size_t Count>
-        using Options = std::array<std::pair<std::string_view, T>, Count>;
-
-        constexpr Options<DetailLevel, 4> k_details{{{"full", DetailLevel::Full}, {"high", DetailLevel::High}, {"normal", DetailLevel::Normal}, {"low", DetailLevel::Low}}};
-        constexpr Options<AlphaMode, 2> k_surfaces{{{"solid", AlphaMode::Opaque}, {"cutout", AlphaMode::Mask}}};
-        constexpr Options<SpecularPacking, 2> k_packings{{{"occlusionRoughnessMetal", SpecularPacking::OcclusionRoughnessMetal}, {"ordinary", SpecularPacking::Ordinary}}};
-
-        template<typename T, size_t Count>
-        std::optional<T> readOption(const nlohmann::json& json, const char* key, const Options<T, Count>& options)
-        {
-            const auto found = json.find(key);
-
-            if(found == json.end())
-                return std::nullopt;
-
-            const std::string text = found->template get<std::string>();
-
-            for(const auto& [name, value] : options)
-            {
-                if(name == text)
-                    return value;
-            }
-
-            VLX_WARN("Unknown import setting '{}': '{}'", key, text);
-            return std::nullopt;
-        }
-
-        template<typename T, size_t Count>
-        std::string_view getText(T value, const Options<T, Count>& options)
-        {
-            for(const auto& [name, option] : options)
-            {
-                if(option == value)
-                    return name;
-            }
-
-            return {};
-        }
+        constexpr JsonOptions<DetailLevel, 4> k_details{{{"full", DetailLevel::Full}, {"high", DetailLevel::High}, {"normal", DetailLevel::Normal}, {"low", DetailLevel::Low}}};
+        constexpr JsonOptions<SpecularPacking, 2> k_packings{{{"occlusionRoughnessMetal", SpecularPacking::OcclusionRoughnessMetal}, {"ordinary", SpecularPacking::Ordinary}}};
 
         ImportSettings readImportSettings(const nlohmann::json& json)
         {
@@ -85,16 +45,15 @@ namespace vlx::engine::assets
             for(const auto& [name, settings] : materials.items())
             {
                 MaterialSettings& material = result.materials[name];
-                material.alphaMode = readOption(settings, "surface", k_surfaces);
+                material.file = readReference(settings);
+                material.alphaMode = readOption(settings, "surface", k_surfaceOptions);
 
                 if(const auto doubleSided = settings.find("doubleSided"); doubleSided != settings.end())
                     material.doubleSided = doubleSided->get<bool>();
 
                 material.compressTextures = settings.value("compressTextures", true);
                 material.subsurface = std::clamp(settings.value("subsurface", 0.0f), 0.0f, 1.0f);
-
-                const auto color = settings.value("subsurfaceColor", std::array{1.0f, 1.0f, 1.0f});
-                material.subsurfaceColor = {color[0], color[1], color[2]};
+                material.subsurfaceColor = readColor(settings, "subsurfaceColor", math::Vec3(1.0f));
                 material.flutter = std::clamp(settings.value("flutter", 0.0f), 0.0f, 1.0f);
             }
 
@@ -104,12 +63,12 @@ namespace vlx::engine::assets
         void writeImportSettings(const ImportSettings& settings, nlohmann::json& json)
         {
             if(settings.specularPacking != SpecularPacking::OcclusionRoughnessMetal)
-                json["specularPacking"] = getText(settings.specularPacking, k_packings);
+                json["specularPacking"] = getOptionText(settings.specularPacking, k_packings);
 
             for(const auto& [name, mesh] : settings.meshes)
             {
                 if(mesh.detail != DetailLevel::Normal)
-                    json["meshes"][name]["detail"] = getText(mesh.detail, k_details);
+                    json["meshes"][name]["detail"] = getOptionText(mesh.detail, k_details);
 
                 if(mesh.sway > 0.0f)
                     json["meshes"][name]["sway"] = toNumber(mesh.sway);
@@ -117,8 +76,11 @@ namespace vlx::engine::assets
 
             for(const auto& [name, material] : settings.materials)
             {
+                if(material.file)
+                    writeReference(*material.file, json["materials"][name]);
+
                 if(material.alphaMode)
-                    json["materials"][name]["surface"] = getText(*material.alphaMode, k_surfaces);
+                    json["materials"][name]["surface"] = getOptionText(*material.alphaMode, k_surfaceOptions);
 
                 if(material.doubleSided)
                     json["materials"][name]["doubleSided"] = *material.doubleSided;
@@ -129,8 +91,8 @@ namespace vlx::engine::assets
                 if(material.subsurface > 0.0f)
                     json["materials"][name]["subsurface"] = toNumber(material.subsurface);
 
-                if(const math::Vec3& color = material.subsurfaceColor; color != math::Vec3(1.0f))
-                    json["materials"][name]["subsurfaceColor"] = {toNumber(color.x), toNumber(color.y), toNumber(color.z)};
+                if(material.subsurfaceColor != math::Vec3(1.0f))
+                    json["materials"][name]["subsurfaceColor"] = toJson(material.subsurfaceColor);
 
                 if(material.flutter > 0.0f)
                     json["materials"][name]["flutter"] = toNumber(material.flutter);
@@ -189,6 +151,11 @@ namespace vlx::engine::assets
             out.id = *id;
             out.importSettings = readImportSettings(json);
             out.needsImport = json.value("needsImport", false);
+
+            const auto compressed = json.find("compressed");
+            out.textureSettings.compressed = compressed != json.end() ? std::optional(compressed->get<bool>()) : std::nullopt;
+            out.textureSettings.flipGreen = json.value("flipGreen", false);
+            out.textureSettings.maximumSize = std::max(json.value("maximumSize", k_fullSize), 1u);
             return true;
         }
         catch(const std::exception& error)
@@ -209,27 +176,19 @@ namespace vlx::engine::assets
 
         writeImportSettings(meta.importSettings, json);
 
-        std::filesystem::path temporary = path;
-        temporary += ".tmp";
+        if(meta.textureSettings.compressed)
+            json["compressed"] = *meta.textureSettings.compressed;
 
-        std::ofstream stream(temporary);
-        stream << json.dump(4) << '\n';
-        stream.close();
+        if(meta.textureSettings.flipGreen)
+            json["flipGreen"] = true;
 
-        std::error_code error;
+        if(meta.textureSettings.maximumSize != k_fullSize)
+            json["maximumSize"] = meta.textureSettings.maximumSize;
 
-        if(stream)
-            std::filesystem::rename(temporary, path, error);
+        if(saveJson(path, json))
+            return true;
 
-        if(!stream || error)
-        {
-            std::error_code removeError;
-            std::filesystem::remove(temporary, removeError);
-
-            VLX_ERROR("Failed to write asset meta: {}", core::toUtf8(path));
-            return false;
-        }
-
-        return true;
+        VLX_ERROR("Failed to write asset meta: {}", core::toUtf8(path));
+        return false;
     }
 } //namespace vlx::engine::assets

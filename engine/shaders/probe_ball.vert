@@ -25,7 +25,7 @@ void main()
     offset += count * ivec3(lessThan(offset, ivec3(0)));
 
     vec2 corner = k_corners[gl_VertexIndex % 6];
-    vec3 center = vec3(grid.firstCell + offset) * grid.spacing;
+    vec3 center = (vec3(grid.firstCell + offset) + loadProbePlace(pc.probes, uint(probe)).offset) * grid.spacing;
     vec3 position = center + (pc.right * corner.x + pc.up * corner.y) * (pc.radius * grid.spacing);
 
     gl_Position = pc.viewProjection * vec4(position, 1.0);

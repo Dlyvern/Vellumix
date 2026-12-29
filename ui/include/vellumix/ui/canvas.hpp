@@ -25,11 +25,14 @@ namespace vlx::ui
         void drawBorder(math::Vec2 position, math::Vec2 size, Color color, float thickness = 1.0f, float radius = 0.0f);
         void drawGradient(math::Vec2 position, math::Vec2 size, Color from, Color to, Direction direction);
         void drawLine(math::Vec2 from, math::Vec2 to, Color color, float thickness = 1.0f);
+        void drawCurve(math::Vec2 from, math::Vec2 fromControl, math::Vec2 toControl, math::Vec2 to, Color color, float thickness = 1.0f);
         void drawTriangle(math::Vec2 a, math::Vec2 b, math::Vec2 c, Color color);
         void drawTexture(uint32_t textureIndex, math::Vec2 position, math::Vec2 size, float radius = 0.0f);
+        void drawTexture(uint32_t textureIndex, math::Vec2 position, math::Vec2 size, const TextureLook& look);
         void drawBitmap(const Bitmap& bitmap, math::Vec2 position, math::Vec2 size, math::Vec2 uvMin, math::Vec2 uvMax, float radius = 0.0f);
         void drawBitmapCropped(const Bitmap& bitmap, math::Vec2 position, math::Vec2 size, float radius = 0.0f);
-        void drawText(const Font& font, math::Vec2 position, std::string_view text, Color color);
+        void drawBitmapFitted(const Bitmap& bitmap, math::Vec2 position, math::Vec2 size, float radius = 0.0f);
+        void drawText(const Font& font, math::Vec2 position, std::string_view text, Color color, float scale = 1.0f);
 
         const DrawData& getDrawData() const;
 

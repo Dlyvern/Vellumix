@@ -6,7 +6,7 @@
 
 namespace vlx::engine
 {
-    std::unique_ptr<gpu::Texture> uploadTexture(gpu::Device& device, const assets::TextureData& data, bool srgb)
+    gpu::TextureDesc describeTexture(const assets::TextureData& data, bool srgb)
     {
         gpu::TextureDesc desc;
         desc.format = srgb ? gpu::toSrgb(data.format) : data.format;
@@ -14,8 +14,12 @@ namespace vlx::engine
         desc.usage = gpu::TextureUsage::Sampled;
         desc.mipLevels = static_cast<uint32_t>(data.mipmaps.size());
         desc.data = data.bytes.data();
+        return desc;
+    }
 
-        return gpu::Texture::create(device, desc);
+    std::unique_ptr<gpu::Texture> uploadTexture(gpu::Device& device, const assets::TextureData& data, bool srgb, std::unique_ptr<gpu::TextureMemory> memory)
+    {
+        return gpu::Texture::create(device, describeTexture(data, srgb), std::move(memory));
     }
 
     bool uploadMesh(const std::shared_ptr<GeometryBuffer>& geometry, GeometryRange range, const assets::PackedMesh& data, std::span<const MaterialId> materials, Mesh& out)
@@ -26,22 +30,28 @@ namespace vlx::engine
             return false;
         }
 
+        out = makeMesh(geometry, std::move(range), data, materials);
+        return true;
+    }
+
+    Mesh makeMesh(const std::shared_ptr<GeometryBuffer>& geometry, GeometryRange range, const assets::PackedMesh& data, std::span<const MaterialId> materials)
+    {
         const uint32_t firstIndex = range.getFirstIndexWord() * data.getIndicesPerWord();
         const uint32_t firstGroup = range.getFirstGroup();
 
-        out.name = data.name;
-        out.geometry = geometry;
-        out.grid = data.grid;
-        out.bounds = data.bounds;
-        out.indexType = data.hasShortIndices ? gpu::IndexType::Uint16 : gpu::IndexType::Uint32;
-        out.firstVertex = range.getFirstVertex();
-        out.range = std::move(range);
-        out.sections.clear();
-        out.sections.reserve(data.parts.size());
+        Mesh mesh;
+        mesh.name = data.name;
+        mesh.geometry = geometry;
+        mesh.grid = data.grid;
+        mesh.bounds = data.bounds;
+        mesh.indexType = data.hasShortIndices ? gpu::IndexType::Uint16 : gpu::IndexType::Uint32;
+        mesh.firstVertex = range.getFirstVertex();
+        mesh.range = std::move(range);
+        mesh.sections.reserve(data.parts.size());
 
         for(const assets::MeshPart& part : data.parts)
         {
-            MeshSection& section = out.sections.emplace_back();
+            MeshSection& section = mesh.sections.emplace_back();
             section.firstIndex = firstIndex + part.indexOffset;
             section.indexCount = part.indexCount;
             section.groups = {firstGroup + part.groups.first, part.groups.count};
@@ -55,6 +65,6 @@ namespace vlx::engine
                 section.levels.push_back({firstIndex + level.indexOffset, level.indexCount, level.error, {firstGroup + level.groups.first, level.groups.count}});
         }
 
-        return true;
+        return mesh;
     }
 } //namespace vlx::engine

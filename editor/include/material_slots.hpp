@@ -1,0 +1,56 @@
+#ifndef VLX_EDITOR_MATERIAL_SLOTS_HPP
+#define VLX_EDITOR_MATERIAL_SLOTS_HPP
+
+#include "property_list.hpp"
+#include "scene_selection.hpp"
+
+#include "engine/asset_store.hpp"
+#include "engine/assets/asset_database.hpp"
+#include "engine/assets/asset_reference.hpp"
+#include "engine/model_loader.hpp"
+#include "engine/scene.hpp"
+
+#include "vellumix/ui/widget.hpp"
+
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+
+namespace vlx::editor
+{
+    class MaterialSlots : public ui::Widget
+    {
+    public:
+        MaterialSlots(SceneSelection& selection, const engine::AssetStore& assets, engine::ModelLoader& models, const engine::assets::AssetDatabase& database);
+
+        void update();
+        bool isEmpty() const;
+
+        std::function<void(const std::filesystem::path&)> onOpened;
+
+    private:
+        void showMesh(engine::MeshId id);
+        void addRow(engine::MaterialId modelMaterial, const std::string& name, bool isPrimitive);
+
+        engine::Entity getEntity() const;
+        const engine::assets::AssetReference* findChoice(const std::string& name) const;
+        std::optional<std::filesystem::path> findFile(engine::MaterialId modelMaterial, const std::string& name) const;
+        std::optional<std::filesystem::path> findModelFile(engine::MaterialId modelMaterial) const;
+        std::string getText(engine::MaterialId modelMaterial, const std::string& name, bool isPrimitive) const;
+
+        void choose(engine::MaterialId modelMaterial, const std::string& name, const std::filesystem::path& file);
+        void reset(const std::string& name);
+
+        SceneSelection& m_selection;
+        const engine::AssetStore& m_assets;
+        engine::ModelLoader& m_models;
+        const engine::assets::AssetDatabase& m_database;
+
+        const engine::Entity m_entity;
+        engine::MeshId m_mesh;
+        PropertyList* m_list{nullptr};
+    };
+} //namespace vlx::editor
+
+#endif //VLX_EDITOR_MATERIAL_SLOTS_HPP

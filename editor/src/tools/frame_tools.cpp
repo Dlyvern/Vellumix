@@ -22,7 +22,7 @@ namespace vlx::editor::tools
     {
         tools.add({
             .name = "frames_wait",
-            .description = "Wait until a number of frames is drawn, or until the picture has settled: all light probes are ready and auto exposure has adapted. Models and pipelines need no waiting, they are finished when their call returns. Frames are drawn at full speed while it waits.",
+            .description = "Wait until a number of frames is drawn, or until the picture has settled: all light probes are ready, light_probes_fill is done and auto exposure has adapted. Models and pipelines need no waiting, they are finished when their call returns. Frames are drawn at full speed while it waits.",
             .inputSchema = R"({
                 "type": "object",
                 "properties": {

@@ -24,6 +24,8 @@ namespace vlx::ui
         constexpr float k_markSize = 2.0f;
         constexpr float k_badgeMargin = 4.0f;
         constexpr math::Vec2 k_badgePadding(4.0f, 1.0f);
+        constexpr float k_progressMargin = 6.0f;
+        constexpr float k_progressHeight = 4.0f;
         constexpr float k_minTileSize = 24.0f;
         constexpr float k_maxTileSize = 512.0f;
         constexpr float k_minRenameWidth = 100.0f;
@@ -109,6 +111,18 @@ namespace vlx::ui
         m_view.requestRedraw();
     }
 
+    void GridItem::setProgress(std::optional<float> progress)
+    {
+        if(progress)
+            progress = std::isfinite(*progress) ? std::clamp(*progress, 0.0f, 1.0f) : 0.0f;
+
+        if(progress == m_progress)
+            return;
+
+        m_progress = progress;
+        m_view.requestRedraw();
+    }
+
     void GridItem::setId(uint64_t id)
     {
         m_id = id;
@@ -142,6 +156,11 @@ namespace vlx::ui
     const Bitmap* GridItem::getBitmap() const
     {
         return m_bitmap.get();
+    }
+
+    std::optional<float> GridItem::getProgress() const
+    {
+        return m_progress;
     }
 
     uint64_t GridItem::getId() const
@@ -419,6 +438,9 @@ namespace vlx::ui
             if(!item.getBadge().empty())
                 drawBadge(canvas, font, picture, item.getBadge());
 
+            if(item.getProgress())
+                drawProgress(canvas, picture, *item.getProgress());
+
             const math::Vec2 name = picture + math::Vec2(0.0f, size + k_padding);
             canvas.drawText(font, name, shorten(font, item.getText(), size, Elide::End), isEnabled() ? theme.text : theme.textDim);
 
@@ -435,6 +457,22 @@ namespace vlx::ui
 
             canvas.drawRect(position, font.measure(text) + k_badgePadding * 2.0f, theme.accent, theme.fieldRadius);
             canvas.drawText(font, position + k_badgePadding, text, theme.frame);
+        }
+
+        void drawProgress(Canvas& canvas, math::Vec2 picture, float progress)
+        {
+            const Theme& theme = getTheme();
+            const math::Vec2 size(m_grid.m_tileSize - k_progressMargin * 2.0f, k_progressHeight);
+            const math::Vec2 position = picture + math::Vec2(k_progressMargin, m_grid.m_tileSize - k_progressMargin - k_progressHeight);
+
+            canvas.drawRect(position, size, theme.border, k_progressHeight * 0.5f);
+
+            if(progress <= 0.0f)
+                return;
+
+            canvas.pushClip(position, {size.x * progress, size.y});
+            canvas.drawRect(position, size, theme.accent, k_progressHeight * 0.5f);
+            canvas.popClip();
         }
 
         void drawDropTarget(Canvas& canvas, std::optional<size_t> index)

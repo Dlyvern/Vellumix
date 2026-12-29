@@ -2,6 +2,7 @@
 #define VLX_ENGINE_ASSETS_TEXTURE_COMPRESSOR_HPP
 
 #include "engine/assets/texture_data.hpp"
+#include "engine/assets/texture_import.hpp"
 
 #include <array>
 #include <cstddef>
@@ -11,36 +12,10 @@
 
 namespace vlx::engine::assets
 {
-    enum class TextureKind : uint8_t
-    {
-        Normal,
-        Data,
-        Color,
-        Cutout
-    };
-
-    struct TextureImport
-    {
-        TextureKind kind{TextureKind::Data};
-        float alphaCutoff{0.0f};
-        bool compressed{true};
-
-        bool operator==(const TextureImport&) const = default;
-    };
-
     class TextureCompressor
     {
     public:
-        explicit TextureCompressor(const TextureImport& settings);
-
-        TextureData convert(const TextureData& image) const;
-
-        static gpu::Format getFormat(const TextureImport& settings);
-        static std::vector<MipLevel> getMipmaps(gpu::Format format, uint32_t width, uint32_t height);
-
-    private:
         using Pixel = std::array<uint8_t, 4>;
-        using AlphaMap = std::array<uint8_t, 256>;
 
         struct Image
         {
@@ -48,6 +23,17 @@ namespace vlx::engine::assets
             uint32_t height{0};
             std::span<const Pixel> pixels;
         };
+
+        explicit TextureCompressor(const TextureImport& settings);
+
+        TextureData convert(const TextureData& image) const;
+        std::vector<Pixel> shrink(const Image& image) const;
+
+        static gpu::Format getFormat(const TextureImport& settings);
+        static std::vector<MipLevel> getMipmaps(gpu::Format format, uint32_t width, uint32_t height);
+
+    private:
+        using AlphaMap = std::array<uint8_t, 256>;
 
         struct ColorTables
         {
@@ -60,8 +46,8 @@ namespace vlx::engine::assets
         static Pixel mixData(std::span<const Pixel, 4> pixels);
         static Pixel mixNormal(std::span<const Pixel, 4> pixels);
         static Pixel mixColor(std::span<const Pixel, 4> pixels, bool weighByAlpha);
+        static std::vector<Pixel> flipGreen(const Image& image);
 
-        std::vector<Pixel> shrink(const Image& image) const;
         void encode(const Image& image, const AlphaMap& alphaMap, std::byte* blocks) const;
         static void copy(const Image& image, const AlphaMap& alphaMap, std::byte* out);
 

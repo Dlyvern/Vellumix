@@ -10,7 +10,7 @@ namespace vlx::editor
 {
     ViewportView::ViewportView(graph::RenderGraph& renderGraph, float scale, SceneSelection& selection, history::History& history, const EditorSettings& settings) : m_renderGraph(renderGraph), m_scale(scale), m_gizmo(selection, history, settings)
     {
-
+        m_loadingNotice = &add<LoadingNotice>();
     }
 
     void ViewportView::setTarget(graph::TargetHandle target)
@@ -80,8 +80,24 @@ namespace vlx::editor
         return m_gizmo;
     }
 
+    LoadingNotice& ViewportView::getLoadingNotice()
+    {
+        return *m_loadingNotice;
+    }
+
+    void ViewportView::placeLoadingNotice()
+    {
+        constexpr float k_margin = 12.0f;
+
+        const math::Vec2 room = glm::max(getSize() - k_margin * 2.0f, math::Vec2(0.0f));
+        const math::Vec2 size = glm::min(m_loadingNotice->getPreferredSize(), room);
+        place(*m_loadingNotice, getSize() - size - k_margin, size);
+    }
+
     void ViewportView::onLayout()
     {
+        placeLoadingNotice();
+
         if(!m_target.valid() || m_fixedSize)
             return;
 

@@ -6,6 +6,7 @@
 #include "scene_document.hpp"
 
 #include "engine/assets/asset_database.hpp"
+#include "engine/model_loader.hpp"
 
 #include "vellumix/project/project.hpp"
 #include "vellumix/ui/button.hpp"
@@ -30,15 +31,22 @@ namespace vlx::editor
     class ContentBrowserView : public ui::Widget
     {
     public:
-        ContentBrowserView(engine::assets::AssetDatabase& database, SceneDocument& document);
+        ContentBrowserView(engine::assets::AssetDatabase& database, const engine::ModelLoader& models, SceneDocument& document);
 
         void setProject(const project::Project* project);
         void showItem(const std::filesystem::path& path);
+        void showProgress(bool visible);
         void update();
 
         std::function<void(const std::filesystem::path&)> onModelChosen;
+        std::function<void(const std::filesystem::path&)> onMaterialChosen;
+        std::function<void(const std::filesystem::path&)> onTextureChosen;
+        std::function<void(const std::filesystem::path&)> onNewMaterialRequested;
         std::function<void(const std::filesystem::path&)> onImportRequested;
         std::function<void(const std::filesystem::path&)> onImportSettingsRequested;
+
+    protected:
+        bool onRightClick(math::Vec2 position) override;
 
     private:
         static constexpr float k_tileSize = 96.0f;
@@ -62,9 +70,12 @@ namespace vlx::editor
         void openFolder(const std::string& key);
         void activate(const AssetFolders::Item& item);
         void openMenu(const AssetFolders::Item& item, math::Vec2 position);
+        void openFolderMenu(math::Vec2 position);
+        std::filesystem::path getCurrentFolder() const;
         std::string getEmptyText() const;
 
         engine::assets::AssetDatabase& m_database;
+        const engine::ModelLoader& m_models;
         SceneDocument& m_document;
         const project::Project* m_project{nullptr};
 
@@ -79,6 +90,7 @@ namespace vlx::editor
         std::string m_current;
         std::filesystem::path m_openScene;
         std::string m_defaultScene;
+        bool m_showsProgress{false};
 
         ui::Label* m_placeholder{nullptr};
         ui::Widget* m_browser{nullptr};

@@ -3,6 +3,8 @@
 
 #include "engine/scene.hpp"
 
+#include <cstdint>
+
 namespace vlx::editor
 {
     class SceneSelection
@@ -14,10 +16,12 @@ namespace vlx::editor
 
         engine::Scene* getScene() const;
         engine::Entity getEntity() const;
+        uint32_t getSceneSwitchCount() const;
 
     private:
         engine::Scene* m_scene{nullptr};
         engine::Entity m_entity;
+        uint32_t m_sceneSwitchCount{0};
     };
 } //namespace vlx::editor
 

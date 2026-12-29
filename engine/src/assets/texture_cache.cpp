@@ -4,6 +4,7 @@
 #include "vellumix/core/path.hpp"
 
 #include <format>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <system_error>
@@ -17,6 +18,9 @@ namespace vlx::engine::assets
         constexpr uint32_t k_formatVersion = 2;
         constexpr std::string_view k_folder = "textures";
         constexpr std::string_view k_extension = ".vlxtexture";
+        constexpr char k_channelEnd = '|';
+        constexpr uint8_t k_compressed = 1;
+        constexpr uint8_t k_flipGreen = 2;
     } //namespace
 
     TextureCache::TextureCache(const std::filesystem::path& cacheDirectory, const std::filesystem::path& assetsDirectory) : m_directory(cacheDirectory / k_folder), m_assets(assetsDirectory)
@@ -24,7 +28,39 @@ namespace vlx::engine::assets
 
     }
 
-    std::optional<TextureCacheKey> TextureCache::makeKey(const std::filesystem::path& source, const TextureImport& settings) const
+    std::optional<TextureCacheKey> TextureCache::makeKey(const TextureSource& source, const TextureImport& settings) const
+    {
+        TextureImport fullSize = settings;
+        fullSize.maximumSize = k_fullSize;
+
+        if(!source.channels)
+            return makeFileKey(source.path, fullSize);
+
+        TextureCacheKey combined{{}, {}, fullSize, TextureCompressor::getFormat(fullSize)};
+        uint64_t stamps = 0;
+
+        for(const std::filesystem::path& file : *source.channels)
+        {
+            if(!file.empty())
+            {
+                const std::optional<TextureCacheKey> key = makeFileKey(file, fullSize);
+
+                if(!key)
+                    return std::nullopt;
+
+                combined.path += key->path;
+                combined.source.size += key->source.size;
+                stamps = addToChecksum(stamps, &key->source, sizeof(key->source));
+            }
+
+            combined.path += k_channelEnd;
+        }
+
+        combined.source.time = static_cast<int64_t>(stamps);
+        return combined;
+    }
+
+    std::optional<TextureCacheKey> TextureCache::makeFileKey(const std::filesystem::path& source, const TextureImport& settings) const
     {
         if(m_assets.empty())
             return std::nullopt;
@@ -133,8 +169,16 @@ namespace vlx::engine::assets
 
             const TextureCacheKey key = readKey(reader);
 
-            std::error_code error;
-            return !std::filesystem::exists(m_assets / core::fromUtf8(key.path), error) && !error;
+            for(const auto part : std::views::split(key.path, k_channelEnd))
+            {
+                const std::string path(part.begin(), part.end());
+                std::error_code error;
+
+                if(!path.empty() && !std::filesystem::exists(m_assets / core::fromUtf8(path), error) && !error)
+                    return true;
+            }
+
+            return false;
         });
     }
 
@@ -144,7 +188,7 @@ namespace vlx::engine::assets
         writer.write(key.source);
         writer.write(static_cast<uint8_t>(key.settings.kind));
         writer.write(key.settings.alphaCutoff);
-        writer.write(static_cast<uint8_t>(key.settings.compressed));
+        writer.write(getSwitches(key.settings));
         writer.write(static_cast<uint32_t>(key.format));
     }
 
@@ -155,7 +199,10 @@ namespace vlx::engine::assets
         key.source = reader.read<FileStamp>();
         key.settings.kind = static_cast<TextureKind>(reader.read<uint8_t>());
         key.settings.alphaCutoff = reader.read<float>();
-        key.settings.compressed = reader.read<uint8_t>() != 0;
+
+        const uint8_t switches = reader.read<uint8_t>();
+        key.settings.compressed = (switches & k_compressed) != 0;
+        key.settings.flipGreen = (switches & k_flipGreen) != 0;
         key.format = static_cast<gpu::Format>(reader.read<uint32_t>());
         return key;
     }
@@ -178,12 +225,18 @@ namespace vlx::engine::assets
     std::filesystem::path TextureCache::getFile(const TextureCacheKey& key) const
     {
         const uint8_t kind = static_cast<uint8_t>(key.settings.kind);
+        const uint8_t switches = getSwitches(key.settings);
 
         uint64_t name = addToChecksum(0, key.path.data(), key.path.size());
         name = addToChecksum(name, &kind, sizeof(kind));
         name = addToChecksum(name, &key.settings.alphaCutoff, sizeof(key.settings.alphaCutoff));
-        name = addToChecksum(name, &key.settings.compressed, sizeof(key.settings.compressed));
+        name = addToChecksum(name, &switches, sizeof(switches));
 
         return m_directory / std::format("{:016x}{}", name, k_extension);
+    }
+
+    uint8_t TextureCache::getSwitches(const TextureImport& settings)
+    {
+        return static_cast<uint8_t>((settings.compressed ? k_compressed : 0) | (settings.flipGreen ? k_flipGreen : 0));
     }
 } //namespace vlx::engine::assets

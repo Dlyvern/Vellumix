@@ -146,7 +146,7 @@ namespace vlx::ui
         return true;
     }
 
-    bool ScrollArea::onScroll(float delta)
+    bool ScrollArea::onScroll(math::Vec2 position, float delta)
     {
         if(m_maxScroll <= 0.0f)
             return false;

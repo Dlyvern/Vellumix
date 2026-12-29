@@ -51,9 +51,11 @@ namespace vlx::engine
         graph::RenderGraph* m_graph{nullptr};
         gpu::GraphicsPipelineDesc m_pipeline;
         gpu::GraphicsPipelineDesc m_fxaaPipeline;
+        gpu::GraphicsPipelineDesc m_stretchPipeline;
         graph::TargetHandle m_input;
         graph::TargetHandle m_output;
         graph::TargetHandle m_fxaaInput;
+        graph::TargetHandle m_stretchInput;
         TonemapCurve m_curve{TonemapCurve::AgX};
         bool m_fxaa{false};
     };

@@ -11,8 +11,8 @@ namespace vlx::ui
 
     void drawTick(Canvas& canvas, math::Vec2 center, Color color);
     void drawCross(Canvas& canvas, math::Vec2 center, Color color);
-    void drawArrowDown(Canvas& canvas, math::Vec2 center, Color color);
-    void drawArrowRight(Canvas& canvas, math::Vec2 center, Color color);
+    void drawArrowDown(Canvas& canvas, math::Vec2 center, Color color, float scale = 1.0f);
+    void drawArrowRight(Canvas& canvas, math::Vec2 center, Color color, float scale = 1.0f);
 } //namespace vlx::ui
 
 #endif //VLX_UI_ICONS_HPP

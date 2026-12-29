@@ -41,14 +41,19 @@ namespace vlx::engine::assets
 
         const auto* source = reinterpret_cast<const Pixel*>(image.bytes.data());
         Image current{image.width, image.height, {source, static_cast<size_t>(image.width) * image.height}};
+        std::vector<Pixel> pixels;
+
+        if(m_settings.flipGreen)
+        {
+            pixels = flipGreen(current);
+            current.pixels = pixels;
+        }
 
         const bool keepsCoverage = m_settings.kind == TextureKind::Cutout;
         const double coverage = keepsCoverage ? getCoverage(current) : 0.0;
 
         AlphaMap alphaMap;
         std::iota(alphaMap.begin(), alphaMap.end(), uint8_t{0});
-
-        std::vector<Pixel> pixels;
 
         for(size_t level = 0; level < out.mipmaps.size(); ++level)
         {
@@ -191,6 +196,16 @@ namespace vlx::engine::assets
 
         mixed[3] = static_cast<uint8_t>((alpha + 2) / 4);
         return mixed;
+    }
+
+    std::vector<TextureCompressor::Pixel> TextureCompressor::flipGreen(const Image& image)
+    {
+        std::vector<Pixel> flipped(image.pixels.begin(), image.pixels.end());
+
+        for(Pixel& pixel : flipped)
+            pixel[1] = static_cast<uint8_t>(255 - pixel[1]);
+
+        return flipped;
     }
 
     std::vector<TextureCompressor::Pixel> TextureCompressor::shrink(const Image& image) const

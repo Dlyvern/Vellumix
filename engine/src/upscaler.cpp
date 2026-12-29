@@ -180,17 +180,35 @@ namespace vlx::engine
         return m_sharpness;
     }
 
+    void Upscaler::setPictureScale(float scale)
+    {
+        m_pictureScale = std::clamp(scale, 0.25f, 1.0f);
+    }
+
+    float Upscaler::getPictureScale() const
+    {
+        return m_pictureScale;
+    }
+
+    gpu::Extent2D Upscaler::getPictureExtent(gpu::Extent2D viewport) const
+    {
+        return divide(viewport, 1.0f / m_pictureScale);
+    }
+
     gpu::Extent2D Upscaler::getRenderExtent(gpu::Extent2D viewport) const
     {
-        if(viewport.width == 0 || viewport.height == 0)
-            return viewport;
+        return divide(getPictureExtent(viewport), getRatio());
+    }
 
-        const float ratio = getRatio();
+    gpu::Extent2D Upscaler::divide(gpu::Extent2D extent, float ratio)
+    {
+        if(extent.width == 0 || extent.height == 0)
+            return extent;
 
         return
         {
-            std::max(static_cast<uint32_t>(static_cast<float>(viewport.width) / ratio), 1u),
-            std::max(static_cast<uint32_t>(static_cast<float>(viewport.height) / ratio), 1u)
+            std::max(static_cast<uint32_t>(static_cast<float>(extent.width) / ratio), 1u),
+            std::max(static_cast<uint32_t>(static_cast<float>(extent.height) / ratio), 1u)
         };
     }
 
@@ -211,7 +229,7 @@ namespace vlx::engine
 
     void Upscaler::render(gpu::CommandList& commands)
     {
-        const gpu::Extent2D full = m_graph->getExtent(m_viewport);
+        const gpu::Extent2D full = getPictureExtent(m_graph->getExtent(m_viewport));
         const gpu::Extent2D size = m_graph->getExtent(m_color);
 
         if(getMode() == Upscaling::Off || full.width == 0 || full.height == 0 || size.width == 0 || size.height == 0)
@@ -405,7 +423,7 @@ namespace vlx::engine
             return 0;
 
         const gpu::Extent2D size = m_graph->getExtent(m_color);
-        const gpu::Extent2D full = m_graph->getExtent(m_viewport);
+        const gpu::Extent2D full = getPictureExtent(m_graph->getExtent(m_viewport));
         const math::Mat4 projection = m_camera->getProjectionMatrix();
         const uint32_t previous = m_current ^ 1u;
 

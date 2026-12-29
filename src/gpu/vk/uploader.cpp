@@ -51,20 +51,20 @@ namespace vlx::gpu::vk
             vkDestroySemaphore(m_context.getDevice(), m_timeline, nullptr);
     }
 
-    bool Uploader::uploadTexture(const TextureUpload& upload)
+    std::optional<uint64_t> Uploader::uploadTexture(const TextureUpload& upload)
     {
         const FormatBlock block = getFormatBlock(upload.format);
 
         if(block.bytes == 0)
         {
             VLX_ERROR("Can not upload a texture with an unknown format");
-            return false;
+            return std::nullopt;
         }
 
         Batch* batch = prepare(0);
 
         if(!batch)
-            return false;
+            return std::nullopt;
 
         VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
         barrier.srcStageMask = upload.layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -78,30 +78,36 @@ namespace vlx::gpu::vk
         barrier.image = upload.image;
         barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, upload.mipLevels, 0, 1};
 
-        recordBarrier(batch->commands, barrier);
+        if(upload.firstByte == 0)
+            recordBarrier(batch->commands, barrier);
 
         const auto* source = static_cast<const std::byte*>(upload.data);
+        const uint64_t size = getTextureSize(upload.format, upload.extent, upload.mipLevels);
+        const uint64_t end = upload.firstByte + std::min(upload.byteCount, size - upload.firstByte);
+        uint64_t position = upload.firstByte;
+        uint64_t levelStart = 0;
 
         for(uint32_t level = 0; level < upload.mipLevels; ++level)
         {
             const VkExtent2D mip = getMipExtent(upload.extent, level);
             const uint32_t rows = (mip.height + block.height - 1) / block.height;
-            const uint64_t rowSize = getMipSize(upload.format, upload.extent, level) / rows;
+            const uint64_t levelSize = getMipSize(upload.format, upload.extent, level);
+            const uint64_t rowSize = levelSize / rows;
 
-            uint32_t row = 0;
-
-            while(row < rows)
+            while(position < end && position < levelStart + levelSize)
             {
                 batch = prepare(rowSize);
 
                 if(!batch)
                 {
                     waitForAll();
-                    return false;
+                    return std::nullopt;
                 }
 
+                const uint32_t row = static_cast<uint32_t>((position - levelStart) / rowSize);
                 const uint64_t fittingRows = (k_batchSize - batch->used) / rowSize;
-                const uint32_t count = static_cast<uint32_t>(std::min<uint64_t>(rows - row, fittingRows));
+                const uint64_t wantedRows = (end - position + rowSize - 1) / rowSize;
+                const uint32_t count = static_cast<uint32_t>(std::min({uint64_t(rows - row), fittingRows, wantedRows}));
                 const uint32_t top = row * block.height;
 
                 VkBufferImageCopy region{};
@@ -112,11 +118,15 @@ namespace vlx::gpu::vk
 
                 vkCmdCopyBufferToImage(batch->commands, batch->staging, upload.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
-                write(*batch, source, count * rowSize);
-                source += count * rowSize;
-                row += count;
+                write(*batch, source + position, count * rowSize);
+                position += count * rowSize;
             }
+
+            levelStart += levelSize;
         }
+
+        if(position < size)
+            return position;
 
         barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
         barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -127,7 +137,7 @@ namespace vlx::gpu::vk
 
         recordBarrier(batch->commands, barrier);
 
-        return true;
+        return position;
     }
 
     bool Uploader::uploadBuffer(VkBuffer buffer, uint64_t offset, const void* data, uint64_t size)
@@ -156,6 +166,35 @@ namespace vlx::gpu::vk
         }
 
         return true;
+    }
+
+    void Uploader::reserveRoom()
+    {
+        for(size_t count = m_batches.size(); count < k_maxBatches; ++count)
+        {
+            if(!createBatch())
+                return;
+        }
+    }
+
+    uint64_t Uploader::getRoom()
+    {
+        constexpr uint64_t k_usable = k_batchSize - k_largestRow;
+
+        if(!readProgress())
+            return 0;
+
+        uint64_t room = (k_maxBatches - m_batches.size()) * k_usable;
+
+        for(const Batch& batch : m_batches)
+        {
+            if(&batch == m_recording)
+                room += k_usable - std::min(batch.used, k_usable);
+            else if(batch.ticket <= m_completed)
+                room += k_usable;
+        }
+
+        return room;
     }
 
     bool Uploader::flush()
@@ -320,13 +359,21 @@ namespace vlx::gpu::vk
         batch = {};
     }
 
-    Uploader::Batch* Uploader::findFreeBatch()
+    bool Uploader::readProgress()
     {
         if(VkResult result = vkGetSemaphoreCounterValue(m_context.getDevice(), m_timeline, &m_completed); result != VK_SUCCESS)
         {
             VLX_ERROR("Failed to read upload progress: {}", vkResultToString(result));
-            return nullptr;
+            return false;
         }
+
+        return true;
+    }
+
+    Uploader::Batch* Uploader::findFreeBatch()
+    {
+        if(!readProgress())
+            return nullptr;
 
         for(Batch& batch : m_batches)
             if(batch.ticket <= m_completed)

@@ -1,5 +1,7 @@
 #include "probe_grid.hpp"
 
+#include "probe_placement.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -9,6 +11,7 @@ namespace vlx::engine
     {
         constexpr float k_followDistance = 0.75f;
         constexpr double k_fadeSeconds = 0.3;
+        constexpr double k_settleSeconds = 2.0;
 
         int32_t wrap(int32_t value, int32_t count)
         {
@@ -25,32 +28,32 @@ namespace vlx::engine
         m_slots.assign(static_cast<size_t>(count.x) * count.y * count.z, {});
     }
 
-    void ProbeGrid::follow(const math::Vec3& position)
+    void ProbeGrid::follow(const math::Vec3& position, bool exactly)
     {
         if(m_slots.empty())
             return;
 
+        const float freeDistance = exactly ? 0.0f : k_followDistance;
         const math::Vec3 cell = position / m_spacing;
-        bool moved = !m_placed;
+        const math::IVec3 lastCenter = m_center;
 
         for(int axis = 0; axis < 3; ++axis)
         {
-            if(m_placed && std::abs(cell[axis] - static_cast<float>(m_center[axis])) <= k_followDistance)
-                continue;
-
-            m_center[axis] = static_cast<int32_t>(std::lround(cell[axis]));
-            moved = true;
+            if(!m_placed || std::abs(cell[axis] - static_cast<float>(m_center[axis])) > freeDistance)
+                m_center[axis] = static_cast<int32_t>(std::lround(cell[axis]));
         }
 
-        if(!moved)
+        if(m_placed && m_center == lastCenter)
             return;
 
+        const bool jumps = !m_placed || exactly || glm::any(glm::greaterThanEqual(glm::abs(m_center - lastCenter) * 2, m_count));
+
         m_firstCell = m_center - m_count / 2;
-        assignCells();
+        assignCells(!jumps);
         m_placed = true;
     }
 
-    void ProbeGrid::assignCells()
+    void ProbeGrid::assignCells(bool fadeIn)
     {
         for(int32_t z = 0; z < m_count.z; ++z)
         {
@@ -59,26 +62,72 @@ namespace vlx::engine
                 for(int32_t x = 0; x < m_count.x; ++x)
                 {
                     const math::IVec3 cell = m_firstCell + math::IVec3(x, y, z);
-                    Slot& slot = getSlot(cell);
+                    Slot& slot = m_slots[getIndex(cell)];
 
-                    if(!m_placed || slot.cell != cell)
-                        slot = {cell};
+                    if(m_placed && slot.cell == cell)
+                        continue;
+
+                    slot = {};
+                    slot.cell = cell;
+                    slot.offset = ProbePlacement::getFirstOffset(m_spacing);
+                    slot.nextOffset = slot.offset;
+                    slot.fadesIn = fadeIn;
                 }
             }
         }
     }
 
-    ProbeGrid::Slot& ProbeGrid::getSlot(const math::IVec3& cell)
+    uint32_t ProbeGrid::getIndex(const math::IVec3& cell) const
     {
-        return m_slots[wrap(cell.x, m_count.x) + m_count.x * (wrap(cell.y, m_count.y) + m_count.y * wrap(cell.z, m_count.z))];
+        return static_cast<uint32_t>(wrap(cell.x, m_count.x) + m_count.x * (wrap(cell.y, m_count.y) + m_count.y * wrap(cell.z, m_count.z)));
     }
 
     void ProbeGrid::markLooked(uint32_t slot, double time)
     {
         Slot& data = m_slots[slot];
+        data.offset = data.nextOffset;
         data.lookTime = time;
         data.hasNewPictures = true;
         data.hasChanged = false;
+    }
+
+    void ProbeGrid::markRestored(uint32_t slot, const math::Vec3& position, double time)
+    {
+        m_slots[slot].nextOffset = position - math::Vec3(m_slots[slot].cell) * m_spacing;
+        markLooked(slot, time);
+        markPlaced(slot);
+    }
+
+    void ProbeGrid::markLit(uint32_t slot, double time)
+    {
+        Slot& data = m_slots[slot];
+        data.relightTime = time;
+        data.hasNewPictures = false;
+        data.hasSavedLight = true;
+        markReady(data, time);
+    }
+
+    void ProbeGrid::markReady(Slot& slot, double time)
+    {
+        slot.readyTime = slot.fadesIn ? time : time - k_fadeSeconds;
+    }
+
+    void ProbeGrid::markPlaced(uint32_t slot)
+    {
+        m_slots[slot].needsPlaceCheck = false;
+        m_slots[slot].isPlaced = true;
+    }
+
+    bool ProbeGrid::move(uint32_t slot, const math::Vec3& offset)
+    {
+        Slot& data = m_slots[slot];
+
+        if(data.moves == ProbePlacement::k_maxMoves)
+            return false;
+
+        ++data.moves;
+        data.nextOffset = offset;
+        return true;
     }
 
     void ProbeGrid::markChanged(const math::AABB& area)
@@ -103,7 +152,12 @@ namespace vlx::engine
             for(int32_t y = low.y; y <= high.y; ++y)
             {
                 for(int32_t x = low.x; x <= high.x; ++x)
-                    getSlot({x, y, z}).hasChanged = true;
+                {
+                    Slot& slot = m_slots[getIndex({x, y, z})];
+                    slot.hasChanged = true;
+                    slot.needsPlaceCheck = true;
+                    slot.moves = 0;
+                }
             }
         }
     }
@@ -111,17 +165,17 @@ namespace vlx::engine
     float ProbeGrid::relight(uint32_t slot, double time, float reactionSpeed)
     {
         Slot& data = m_slots[slot];
-        const bool first = data.readyTime == k_never;
         const double seconds = time - data.relightTime;
+        const bool startsNew = data.readyTime == k_never || !data.isPlaced;
 
         data.relightTime = time;
         data.hasNewPictures = false;
+        data.hasSavedLight = false;
 
-        if(!first)
-            return static_cast<float>(1.0 - std::exp(-seconds * reactionSpeed));
+        if(data.readyTime == k_never)
+            markReady(data, time);
 
-        data.readyTime = time;
-        return 1.0f;
+        return startsNew ? 1.0f : static_cast<float>(1.0 - std::exp(-seconds * reactionSpeed));
     }
 
     bool ProbeGrid::hasLooked(uint32_t slot) const
@@ -134,9 +188,34 @@ namespace vlx::engine
         return m_slots[slot].hasChanged;
     }
 
+    bool ProbeGrid::hasToMove(uint32_t slot) const
+    {
+        return m_slots[slot].nextOffset != m_slots[slot].offset;
+    }
+
+    bool ProbeGrid::needsPlaceCheck(uint32_t slot) const
+    {
+        return m_slots[slot].needsPlaceCheck;
+    }
+
     bool ProbeGrid::needsRelight(uint32_t slot) const
     {
         return m_slots[slot].hasNewPictures;
+    }
+
+    bool ProbeGrid::isReady(uint32_t slot) const
+    {
+        return m_slots[slot].readyTime != k_never && m_slots[slot].isPlaced;
+    }
+
+    bool ProbeGrid::hasSavedLight(uint32_t slot) const
+    {
+        return m_slots[slot].hasSavedLight;
+    }
+
+    bool ProbeGrid::hasSettled(uint32_t slot, double time) const
+    {
+        return isReady(slot) && !hasSavedLight(slot) && time - m_slots[slot].readyTime >= k_settleSeconds;
     }
 
     double ProbeGrid::getLookTime(uint32_t slot) const
@@ -149,14 +228,33 @@ namespace vlx::engine
         return m_slots[slot].relightTime;
     }
 
+    std::optional<uint32_t> ProbeGrid::findSlot(const math::IVec3& cell) const
+    {
+        if(!m_placed)
+            return std::nullopt;
+
+        const uint32_t slot = getIndex(cell);
+        return m_slots[slot].cell == cell ? std::optional(slot) : std::nullopt;
+    }
+
     const math::IVec3& ProbeGrid::getCell(uint32_t slot) const
     {
         return m_slots[slot].cell;
     }
 
+    const math::Vec3& ProbeGrid::getOffset(uint32_t slot) const
+    {
+        return m_slots[slot].offset;
+    }
+
     math::Vec3 ProbeGrid::getPosition(uint32_t slot) const
     {
-        return math::Vec3(m_slots[slot].cell) * m_spacing;
+        return math::Vec3(m_slots[slot].cell) * m_spacing + m_slots[slot].offset;
+    }
+
+    math::Vec3 ProbeGrid::getLookPosition(uint32_t slot) const
+    {
+        return math::Vec3(m_slots[slot].cell) * m_spacing + m_slots[slot].nextOffset;
     }
 
     float ProbeGrid::getFade(uint32_t slot, double time) const
@@ -189,8 +287,13 @@ namespace vlx::engine
         return static_cast<uint32_t>(m_slots.size());
     }
 
+    uint32_t ProbeGrid::getLookedCount() const
+    {
+        return static_cast<uint32_t>(std::count_if(m_slots.begin(), m_slots.end(), [](const Slot& slot) { return slot.lookTime != k_never; }));
+    }
+
     uint32_t ProbeGrid::getReadyCount() const
     {
-        return static_cast<uint32_t>(std::count_if(m_slots.begin(), m_slots.end(), [](const Slot& slot) { return slot.readyTime != k_never; }));
+        return static_cast<uint32_t>(std::count_if(m_slots.begin(), m_slots.end(), [](const Slot& slot) { return slot.readyTime != k_never && slot.isPlaced; }));
     }
 } //namespace vlx::engine

@@ -1,22 +1,17 @@
 #include "engine/model_importer.hpp"
 
-#include "engine/assets/asset_meta.hpp"
+#include "engine/assets/material_file.hpp"
 #include "engine/assets/texture_data.hpp"
 
+#include "assets/material_unpacker.hpp"
 #include "assets/model_cache.hpp"
 #include "assets/texture_finder.hpp"
 #include "model_reader.hpp"
 
 #include "vellumix/core/log.hpp"
-#include "vellumix/core/path.hpp"
 
-#include <algorithm>
-#include <array>
 #include <chrono>
-#include <cstdint>
 #include <format>
-#include <fstream>
-#include <ranges>
 #include <span>
 #include <system_error>
 #include <utility>
@@ -36,8 +31,6 @@ namespace vlx::engine
 
         if(m_work.valid())
             m_work.wait();
-
-        removeCopies();
     }
 
     void ModelImporter::update()
@@ -53,22 +46,25 @@ namespace vlx::engine
         }
         else if(succeeded)
         {
-            m_copies.clear();
+            m_copies.keep();
+            m_import.settings = std::move(m_settings);
             m_state = State::Finished;
         }
         else
         {
-            removeCopies();
+            m_copies.remove();
             m_state = State::CopyFailed;
         }
     }
 
-    void ModelImporter::copyInto(const std::filesystem::path& folder)
+    void ModelImporter::copyInto(const std::filesystem::path& folder, const assets::ImportSettings& settings, std::optional<std::string> materialFolder)
     {
         if(m_state != State::Ready && m_state != State::CopyFailed)
             return;
 
         m_state = State::Copying;
+        m_settings = settings;
+        m_materialFolder = std::move(materialFolder);
         m_copiedShare = 0.0f;
         m_work = std::async(std::launch::async, [this, folder] { return copyFiles(folder); });
     }
@@ -152,14 +148,11 @@ namespace vlx::engine
 
         for(const assets::MaterialData& material : m_model.materialsData)
         {
-            const std::array used = material.getUsedTextures(m_import.settings.specularPacking);
             const bool isSeeThrough = material.baseColorTexture < textures.size() && hasAlpha(textures[material.baseColorTexture]);
 
             ModelImport::MaterialGuess& guess = m_import.materials.emplace_back();
             guess.name = material.name;
             guess.alphaMode = isSeeThrough ? assets::AlphaMode::Mask : material.alphaMode;
-            guess.hasTexture = material.baseColorTexture != assets::MaterialData::k_noTexture;
-            guess.canCompress = std::ranges::any_of(used, [&](uint32_t index) { return index < textures.size() && assets::isImage(textures[index].path); });
 
             m_import.hasPackedSpecular |= material.hasPackedSpecular();
         }
@@ -203,6 +196,9 @@ namespace vlx::engine
         for(size_t i = 0; i < texturePaths->size(); ++i)
             m_model.texturesData[i].path = std::move((*texturePaths)[i]);
 
+        if(!unpackMaterials())
+            return false;
+
         saveInCache(id);
         return true;
     }
@@ -234,10 +230,10 @@ namespace vlx::engine
             if(isFile(paths[i]))
                 continue;
 
-            if(!createFolder(paths[i].parent_path()))
+            if(!m_copies.createFolder(paths[i].parent_path()))
                 return std::nullopt;
 
-            if(textures[i].embedded.empty() ? !copyFile(textures[i].path, paths[i]) : !writeFile(textures[i].embedded, paths[i]))
+            if(textures[i].embedded.empty() ? !m_copies.copyFile(textures[i].path, paths[i]) : !m_copies.writeFile(textures[i].embedded, paths[i]))
                 return std::nullopt;
         }
 
@@ -247,17 +243,46 @@ namespace vlx::engine
 
     bool ModelImporter::copyModel(assets::AssetId id)
     {
-        if(!createFolder(m_modelPath.parent_path()))
+        if(!m_copies.createFolder(m_modelPath.parent_path()))
             return false;
 
         const std::filesystem::path metaPath = assets::getMetaPath(m_modelPath);
-        m_copies.push_back(metaPath);
+        m_copies.add(metaPath);
 
         assets::AssetMeta meta;
         meta.id = id;
         meta.needsImport = true;
 
-        return assets::saveAssetMeta(metaPath, meta) && copyFile(m_source, m_modelPath);
+        return assets::saveAssetMeta(metaPath, meta) && m_copies.copyFile(m_source, m_modelPath);
+    }
+
+    bool ModelImporter::unpackMaterials()
+    {
+        if(!m_materialFolder)
+            return true;
+
+        const std::optional<std::filesystem::path> folder = assets::findMaterialFolder(m_root, m_modelPath.parent_path(), *m_materialFolder);
+
+        if(!folder)
+        {
+            VLX_ERROR("'{}' is no folder for materials", *m_materialFolder);
+            return false;
+        }
+
+        assets::MaterialUnpacker unpacker(m_root, m_modelPath, *folder, m_settings, m_copies);
+
+        for(size_t i = 0; i < m_model.materialsData.size() && !m_cancelled; ++i)
+        {
+            const assets::MaterialData& material = m_model.materialsData[i];
+            std::optional<assets::AssetReference> file = unpacker.unpack(material, m_import.materials[i].alphaMode, m_model.texturesData);
+
+            if(!file)
+                return false;
+
+            m_settings.materials[material.name].file = std::move(file);
+        }
+
+        return !m_cancelled;
     }
 
     void ModelImporter::saveInCache(assets::AssetId id) const
@@ -289,64 +314,5 @@ namespace vlx::engine
         }
 
         return folder;
-    }
-
-    bool ModelImporter::createFolder(const std::filesystem::path& folder)
-    {
-        std::error_code error;
-
-        if(std::filesystem::is_directory(folder, error))
-            return true;
-
-        if(!folder.has_relative_path() || !createFolder(folder.parent_path()))
-            return false;
-
-        if(!std::filesystem::create_directory(folder, error))
-        {
-            VLX_ERROR("Failed to create the folder {}: {}", core::toUtf8(folder), error.message());
-            return false;
-        }
-
-        m_copies.push_back(folder);
-        return true;
-    }
-
-    bool ModelImporter::copyFile(const std::filesystem::path& from, const std::filesystem::path& to)
-    {
-        m_copies.push_back(to);
-
-        std::error_code error;
-
-        if(std::filesystem::copy_file(from, to, error))
-            return true;
-
-        VLX_ERROR("Failed to copy {} to {}: {}", core::toUtf8(from), core::toUtf8(to), error.message());
-        return false;
-    }
-
-    bool ModelImporter::writeFile(const std::vector<std::byte>& bytes, const std::filesystem::path& to)
-    {
-        m_copies.push_back(to);
-
-        std::ofstream stream(to, std::ios::binary);
-        stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        stream.close();
-
-        if(stream)
-            return true;
-
-        VLX_ERROR("Failed to write {}", core::toUtf8(to));
-        return false;
-    }
-
-    void ModelImporter::removeCopies()
-    {
-        for(const std::filesystem::path& copy : m_copies | std::views::reverse)
-        {
-            std::error_code error;
-            std::filesystem::remove(copy, error);
-        }
-
-        m_copies.clear();
     }
 } //namespace vlx::engine

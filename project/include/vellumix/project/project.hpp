@@ -18,6 +18,7 @@ namespace vlx::project
 
         std::filesystem::path getRoot() const;
         std::filesystem::path getAssetsDirectory() const;
+        std::filesystem::path getSettingsFile() const;
     };
 
     bool loadProject(const std::filesystem::path& path, Project& out);

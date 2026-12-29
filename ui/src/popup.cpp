@@ -114,7 +114,7 @@ namespace vlx::ui
         canvas.drawBorder({}, getSize(), theme.popupBorder, 1.0f, theme.radius);
     }
 
-    bool Popup::onScroll(float delta)
+    bool Popup::onScroll(math::Vec2 position, float delta)
     {
         return true;
     }

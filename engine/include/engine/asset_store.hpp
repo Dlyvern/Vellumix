@@ -13,9 +13,12 @@
 #include "vellumix/math/aabb.hpp"
 #include "vellumix/math/math.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace vlx::engine
@@ -27,6 +30,7 @@ namespace vlx::engine
     struct Material
     {
         std::string name;
+        assets::AssetId source;
         TextureId baseColor;
         TextureId normal;
         TextureId orm;
@@ -100,25 +104,49 @@ namespace vlx::engine
 
         MaterialId add(Material material)
         {
-            return m_materials.add(std::move(material));
+            const assets::AssetId source = material.source;
+            const MaterialId id = m_materials.add(std::move(material));
+
+            if(source.isValid())
+            {
+                ++m_revision;
+                ++m_sourceRevision;
+                m_materialsBySource.emplace(source, id);
+            }
+
+            return id;
         }
 
-        TextureId add(std::unique_ptr<gpu::Texture> texture)
+        TextureId add(std::unique_ptr<gpu::Texture> texture, uint64_t look = 0)
         {
-            return m_textures.add(std::move(texture));
+            return m_textures.add({std::move(texture), look});
         }
 
         void replace(MaterialId id, Material material)
         {
             ++m_revision;
 
-            if(Material* existing = m_materials.get(id))
-                *existing = std::move(material);
+            Material* existing = m_materials.get(id);
+
+            if(!existing)
+                return;
+
+            if(existing->source != material.source)
+            {
+                ++m_sourceRevision;
+                forgetSource(id);
+
+                if(material.source.isValid())
+                    m_materialsBySource.emplace(material.source, id);
+            }
+
+            *existing = std::move(material);
         }
 
         void setSettings(MeshId id, const assets::MeshSettings& settings)
         {
             ++m_revision;
+            ++m_meshRevision;
 
             if(Mesh* mesh = m_meshes.get(id))
             {
@@ -132,8 +160,20 @@ namespace vlx::engine
 
         const gpu::Texture* get(TextureId id) const
         {
-            const std::unique_ptr<gpu::Texture>* texture = m_textures.get(id);
-            return texture ? texture->get() : nullptr;
+            const StoredTexture* stored = m_textures.get(id);
+            return stored ? stored->texture.get() : nullptr;
+        }
+
+        uint64_t getLook(TextureId id) const
+        {
+            const StoredTexture* stored = m_textures.get(id);
+            return stored ? stored->look : 0;
+        }
+
+        MaterialId findMaterial(assets::AssetId source) const
+        {
+            const auto found = m_materialsBySource.find(source);
+            return found != m_materialsBySource.end() ? found->second : MaterialId{};
         }
 
         void remove(MeshId id)
@@ -145,6 +185,8 @@ namespace vlx::engine
         void remove(MaterialId id)
         {
             ++m_revision;
+            ++m_sourceRevision;
+            forgetSource(id);
             m_materials.remove(id);
         }
 
@@ -157,8 +199,11 @@ namespace vlx::engine
         void clear()
         {
             ++m_revision;
+            ++m_sourceRevision;
+            ++m_meshRevision;
             m_meshes.clear();
             m_materials.clear();
+            m_materialsBySource.clear();
             m_textures.clear();
         }
 
@@ -172,12 +217,37 @@ namespace vlx::engine
         uint32_t getMaterialCount() const { return m_materials.getCount(); }
         uint32_t getTextureCount() const { return m_textures.getCount(); }
         uint64_t getRevision() const { return m_revision; }
+        uint64_t getSourceRevision() const { return m_sourceRevision; }
+        uint64_t getMeshRevision() const { return m_meshRevision; }
 
     private:
+        struct StoredTexture
+        {
+            std::unique_ptr<gpu::Texture> texture;
+            uint64_t look{0};
+        };
+
+        void forgetSource(MaterialId id)
+        {
+            const Material* material = m_materials.get(id);
+
+            if(!material || !material->source.isValid())
+                return;
+
+            const auto [first, last] = m_materialsBySource.equal_range(material->source);
+            const auto found = std::find_if(first, last, [id](const auto& entry) { return entry.second == id; });
+
+            if(found != last)
+                m_materialsBySource.erase(found);
+        }
+
         core::Pool<Mesh, MeshId> m_meshes;
         core::Pool<Material, MaterialId> m_materials;
-        core::Pool<std::unique_ptr<gpu::Texture>, TextureId> m_textures;
+        std::unordered_multimap<assets::AssetId, MaterialId> m_materialsBySource;
+        core::Pool<StoredTexture, TextureId> m_textures;
         uint64_t m_revision{1};
+        uint64_t m_sourceRevision{1};
+        uint64_t m_meshRevision{1};
     };
 } //namespace vlx::engine
 

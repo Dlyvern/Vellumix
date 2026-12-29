@@ -79,6 +79,9 @@ namespace vlx::editor::tools
                     {"probe_memory_mb", scene.probeMemoryBytes / (1024 * 1024)},
                     {"probes_remembered", scene.cachedProbes},
                     {"probe_picture_memory_mb", scene.probeCacheBytes / (1024 * 1024)},
+                    {"probes_saved", scene.savedProbes},
+                    {"probe_disk_mb", scene.savedProbeBytes / (1024 * 1024)},
+                    {"probe_fill", toJson(sceneRenderer.getProbeFillStatus())},
                     {"video_memory_mb", {{"used", videoMemoryUsed / (1024 * 1024)}, {"budget", videoMemoryBudget / (1024 * 1024)}}},
                     {"frame_memory_kb", {{"used", frame.frameMemoryUsed / 1024}, {"peak", frame.frameMemoryPeak / 1024}, {"capacity", frame.frameMemoryCapacity / 1024}}},
                     {"process_memory_mb", memory.privateBytes / (1024 * 1024)}

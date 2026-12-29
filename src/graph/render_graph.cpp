@@ -51,7 +51,24 @@ namespace vlx::graph
         if(Target* depth = m_targets.get(pass->depth); depth && pass->keepDepth)
             depth->kept = true;
 
-        m_passes.push_back(std::move(pass));
+        m_passes.push_back({std::move(pass), m_currentGroup});
+    }
+
+    PassGroupHandle RenderGraph::beginGroup()
+    {
+        m_currentGroup = m_groups.add({});
+        return m_currentGroup;
+    }
+
+    void RenderGraph::endGroup()
+    {
+        m_currentGroup = {};
+    }
+
+    void RenderGraph::setEnabled(PassGroupHandle group, bool enabled)
+    {
+        if(PassGroup* found = m_groups.get(group))
+            found->enabled = enabled;
     }
 
     void RenderGraph::execute(core::CpuProfiler* profiler)
@@ -86,8 +103,14 @@ namespace vlx::graph
 
         updateBackbuffer();
 
-        for (const auto& pass : m_passes)
+        uint32_t passCount{0};
+
+        for(const auto& [pass, groupHandle] : m_passes)
         {
+            if(const PassGroup* group = m_groups.get(groupHandle); group && !group->enabled)
+                continue;
+
+            ++passCount;
             core::CpuZone cpuZone(profiler, pass->name);
             gpu::GpuZone gpuZone(commands, pass->name);
 
@@ -132,7 +155,7 @@ namespace vlx::graph
         m_swapchain.present();
 
         m_lastStats = m_queue->getLastFrameStats();
-        m_lastStats.passCount = static_cast<uint32_t>(m_passes.size());
+        m_lastStats.passCount = passCount;
         m_lastStats.acquireWaitMs = acquireWaitMs;
         m_lastStats.presentWaitMs = Milliseconds(Clock::now() - presentStart).count();
     }

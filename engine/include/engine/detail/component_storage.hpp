@@ -4,6 +4,7 @@
 #include "engine/entity_id.hpp"
 
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
 #include <memory>
@@ -88,6 +89,9 @@ namespace vlx::engine::detail
             for(size_t index = 0; index < m_dense.size(); ++index)
                 fn(m_entities[index], m_dense[index]);
         }
+
+        std::span<const EntityId> getEntities() const { return m_entities; }
+        std::span<const T> getComponents() const { return m_dense; }
 
     private:
         static constexpr uint32_t k_none = UINT32_MAX;

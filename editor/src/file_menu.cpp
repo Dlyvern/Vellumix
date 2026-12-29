@@ -28,6 +28,11 @@ namespace vlx::editor
         menu.addItem(*m_setDefault);
     }
 
+    void FileMenu::setSaveShortcut(ui::Shortcut shortcut)
+    {
+        m_save->setShortcut(shortcut);
+    }
+
     ui::Action& FileMenu::addAction(ui::Root& root, std::string text, ui::Shortcut shortcut, void (SceneDocument::*command)())
     {
         ui::Action& action = root.addAction(std::move(text), shortcut);

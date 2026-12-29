@@ -1,57 +1,141 @@
 set(engine_dir ${PROJECT_SOURCE_DIR}/engine)
 set(editor_dir ${PROJECT_SOURCE_DIR}/editor)
+set(ui_dir ${PROJECT_SOURCE_DIR}/ui)
 
 add_executable(vellumix_tests
     main.cpp
     scene_tests.cpp
     math_tests.cpp
+    asset_tests.cpp
+    draw_items_tests.cpp
     events_tests.cpp
     input_tests.cpp
     history_tests.cpp
     file_tests.cpp
     import_tests.cpp
+    material_tests.cpp
+    material_editor_tests.cpp
     physics_tests.cpp
+    probe_file_tests.cpp
+    probe_fill_tests.cpp
+    probe_light_tests.cpp
+    probe_storage_tests.cpp
+    probe_tests.cpp
+    scene_tree_tests.cpp
+    settings_tests.cpp
+    streaming_tests.cpp
+    texture_document_tests.cpp
+    texture_tests.cpp
+    ui_tests.cpp
+    ${engine_dir}/src/draw_items.cpp
     ${engine_dir}/src/entity.cpp
     ${engine_dir}/src/json_number.cpp
     ${engine_dir}/src/model_import.cpp
     ${engine_dir}/src/model_importer.cpp
     ${engine_dir}/src/model_reader.cpp
     ${engine_dir}/src/physics_runner.cpp
+    ${engine_dir}/src/probe_block.cpp
+    ${engine_dir}/src/probe_cache.cpp
+    ${engine_dir}/src/probe_file.cpp
+    ${engine_dir}/src/probe_fill.cpp
+    ${engine_dir}/src/probe_grid.cpp
+    ${engine_dir}/src/probe_grids.cpp
+    ${engine_dir}/src/probe_index.cpp
+    ${engine_dir}/src/probe_light.cpp
+    ${engine_dir}/src/probe_loader.cpp
+    ${engine_dir}/src/probe_photo.cpp
+    ${engine_dir}/src/probe_placement.cpp
+    ${engine_dir}/src/probe_storage.cpp
+    ${engine_dir}/src/probe_tour.cpp
+    ${engine_dir}/src/probe_writer.cpp
     ${engine_dir}/src/scene.cpp
+    ${engine_dir}/src/scene_look.cpp
     ${engine_dir}/src/simulation.cpp
     ${engine_dir}/src/world.cpp
     ${engine_dir}/src/assets/asset_database.cpp
     ${engine_dir}/src/assets/asset_id.cpp
+    ${engine_dir}/src/assets/asset_json.cpp
     ${engine_dir}/src/assets/asset_meta.cpp
     ${engine_dir}/src/assets/binary_file.cpp
+    ${engine_dir}/src/assets/created_files.cpp
     ${engine_dir}/src/assets/dds_loader.cpp
     ${engine_dir}/src/assets/fbx_loader.cpp
+    ${engine_dir}/src/assets/file_name.cpp
+    ${engine_dir}/src/assets/imported_texture.cpp
     ${engine_dir}/src/assets/material_data.cpp
+    ${engine_dir}/src/assets/material_file.cpp
+    ${engine_dir}/src/assets/material_unpacker.cpp
     ${engine_dir}/src/assets/mesh_optimizer.cpp
     ${engine_dir}/src/assets/mesh_packer.cpp
     ${engine_dir}/src/assets/model_cache.cpp
     ${engine_dir}/src/assets/model_data.cpp
     ${engine_dir}/src/assets/shared_corners.cpp
     ${engine_dir}/src/assets/stb_image.cpp
+    ${engine_dir}/src/assets/texture_cache.cpp
+    ${engine_dir}/src/assets/texture_compressor.cpp
     ${engine_dir}/src/assets/texture_data.cpp
+    ${engine_dir}/src/assets/texture_decoder.cpp
     ${engine_dir}/src/assets/texture_finder.cpp
+    ${engine_dir}/src/assets/texture_import.cpp
+    ${engine_dir}/src/assets/texture_picture.cpp
+    ${engine_dir}/src/assets/texture_source.cpp
+    ${engine_dir}/src/components/own_materials.cpp
     ${engine_dir}/src/components/transform.cpp
     ${engine_dir}/src/events/events.cpp
     ${engine_dir}/src/input/game_input.cpp
     ${engine_dir}/src/input/input_map.cpp
     ${engine_dir}/src/script/script_registry.cpp
     ${engine_dir}/src/script/script_runner.cpp
+    ${engine_dir}/src/settings/setting.cpp
+    ${engine_dir}/src/settings/setting_levels.cpp
+    ${engine_dir}/src/settings/setting_list.cpp
+    ${engine_dir}/src/settings/settings_file.cpp
+    ${engine_dir}/src/settings/settings_layers.cpp
+    ${engine_dir}/src/streaming/file_streamer.cpp
+    ${engine_dir}/src/streaming/stream_queue.cpp
+    ${editor_dir}/src/icons.cpp
+    ${editor_dir}/src/linear_color.cpp
+    ${editor_dir}/src/material_document.cpp
+    ${editor_dir}/src/material_graph.cpp
+    ${editor_dir}/src/scene_tree.cpp
+    ${editor_dir}/src/settings_files.cpp
     ${editor_dir}/src/settings_json.cpp
+    ${editor_dir}/src/texture_document.cpp
     ${editor_dir}/src/history/history.cpp
     ${editor_dir}/src/history/parent_change.cpp
     ${editor_dir}/src/history/transform_change.cpp
     ${editor_dir}/src/tools/base64.cpp
     ${editor_dir}/src/tools/json_convert.cpp
     ${editor_dir}/src/tools/tool_result.cpp
+    ${ui_dir}/src/action.cpp
+    ${ui_dir}/src/bitmap.cpp
+    ${ui_dir}/src/canvas.cpp
+    ${ui_dir}/src/dock_area.cpp
+    ${ui_dir}/src/dock_layout.cpp
+    ${ui_dir}/src/dock_panel.cpp
+    ${ui_dir}/src/font.cpp
+    ${ui_dir}/src/icons.cpp
+    ${ui_dir}/src/menu.cpp
+    ${ui_dir}/src/menu_bar.cpp
+    ${ui_dir}/src/node_view.cpp
+    ${ui_dir}/src/popup.cpp
+    ${ui_dir}/src/rename_field.cpp
+    ${ui_dir}/src/root.cpp
+    ${ui_dir}/src/scroll_area.cpp
+    ${ui_dir}/src/separator.cpp
+    ${ui_dir}/src/shorten.cpp
+    ${ui_dir}/src/shortcut.cpp
+    ${ui_dir}/src/text_field.cpp
+    ${ui_dir}/src/texture_id.cpp
+    ${ui_dir}/src/texture_view.cpp
+    ${ui_dir}/src/tooltip.cpp
+    ${ui_dir}/src/tree_view.cpp
+    ${ui_dir}/src/utf8.cpp
+    ${ui_dir}/src/widget.cpp
 )
 
-target_include_directories(vellumix_tests PRIVATE ${engine_dir}/include ${engine_dir}/src ${editor_dir}/include)
+target_include_directories(vellumix_tests PRIVATE ${engine_dir}/include ${engine_dir}/src ${editor_dir}/include ${ui_dir}/include)
 
-target_link_libraries(vellumix_tests PRIVATE vellumix::core vellumix::math vellumix::platform vellumix::physics vellumix::project nlohmann_json::nlohmann_json ufbx stb_image meshoptimizer doctest)
+target_link_libraries(vellumix_tests PRIVATE vellumix::core vellumix::math vellumix::platform vellumix::physics vellumix::project nlohmann_json::nlohmann_json ufbx stb_image meshoptimizer basisu_encoder doctest)
 
 add_custom_target(vellumix_run_tests COMMAND vellumix_tests USES_TERMINAL VERBATIM)

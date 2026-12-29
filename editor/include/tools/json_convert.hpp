@@ -3,6 +3,7 @@
 
 #include "tool_result.hpp"
 
+#include "engine/probe_fill_status.hpp"
 #include "vellumix/math/math.hpp"
 
 #include <nlohmann/json_fwd.hpp>
@@ -15,6 +16,7 @@ namespace vlx::editor::tools
 {
     double toNumber(float value);
     nlohmann::json toJson(const math::Vec3& value);
+    nlohmann::json toJson(const engine::ProbeFillStatus& status);
 
     bool read(const nlohmann::json& object, const char* key, float& value);
     bool read(const nlohmann::json& object, const char* key, math::Vec3& value);

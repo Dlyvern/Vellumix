@@ -3,6 +3,7 @@
 
 #include "history/history.hpp"
 #include "scene_selection.hpp"
+#include "scene_tree.hpp"
 
 #include "engine/model_loader.hpp"
 #include "engine/scene.hpp"
@@ -12,11 +13,9 @@
 #include "vellumix/ui/tree_view.hpp"
 #include "vellumix/ui/widget.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <string>
-#include <unordered_map>
+#include <optional>
 #include <vector>
 
 namespace vlx::editor
@@ -44,11 +43,6 @@ namespace vlx::editor
         void addMenus();
         void addCreateItems(ui::Menu& menu, bool asChild);
 
-        void clear();
-        void showScene();
-        void showChildren(ui::TreeItem* parent, const std::vector<engine::Entity>& entities);
-        void showEntity(ui::TreeItem& item, engine::Entity entity);
-        void removeMissing();
         void updateFilter();
         void updateFooter();
 
@@ -58,21 +52,18 @@ namespace vlx::editor
         void removeSelected();
         void openMenu(ui::TreeItem* item, math::Vec2 position);
 
-        engine::Entity getEntity(const ui::TreeItem* item) const;
-        ui::TreeItem* findItem(engine::Entity entity) const;
         bool matches(const ui::TreeItem& item) const;
 
         SceneSelection& m_selection;
         engine::ModelLoader& m_models;
         history::History& m_history;
 
-        engine::Scene* m_scene{nullptr};
-        uint64_t m_revision{0};
+        uint32_t m_sceneSwitchCount{0};
         engine::Entity m_shown;
-        std::unordered_map<uint64_t, ui::TreeItem*> m_items;
 
         ui::TextField* m_search{nullptr};
         ui::TreeView* m_tree{nullptr};
+        std::optional<SceneTree> m_sceneTree;
         ui::Label* m_footer{nullptr};
         ui::Action* m_remove{nullptr};
         ui::Action* m_unparent{nullptr};

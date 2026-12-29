@@ -36,7 +36,7 @@ namespace vlx::ui
     protected:
         void onLayout() override;
         void onDraw(Canvas& canvas) override;
-        bool onScroll(float delta) override;
+        bool onScroll(math::Vec2 position, float delta) override;
         bool onRightClick(math::Vec2 position) override;
         bool trapsFocus() const override;
         bool acceptsFocus() const override;

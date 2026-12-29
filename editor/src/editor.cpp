@@ -1,9 +1,5 @@
 #include "editor.hpp"
 
-#include "engine/assets/model_data.hpp"
-#include "engine/components/name.hpp"
-#include "engine/components/static_mesh.hpp"
-
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
 
@@ -11,13 +7,11 @@
 
 namespace vlx::editor
 {
-    std::unique_ptr<Editor> Editor::create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, const engine::script::ScriptRegistry& scripts, std::filesystem::path layoutFile, std::filesystem::path settingsFile)
+    std::unique_ptr<Editor> Editor::create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, core::ThreadPool& threadPool, const engine::script::ScriptRegistry& scripts, engine::SettingsLayers& settingsLayers, std::filesystem::path layoutFile)
     {
-        auto editor = std::unique_ptr<Editor>(new Editor(window, device, swapchain, renderGraph, profiler, assets, models, assetDatabase, std::move(settingsFile)));
+        auto editor = std::unique_ptr<Editor>(new Editor(window, device, swapchain, renderGraph, profiler, assets, models, assetDatabase, settingsLayers));
 
-        editor->m_settingsFile.load(editor->m_settings);
-
-        editor->m_ui = EditorUi::create({device, swapchain, window, renderGraph, assets, models, assetDatabase, scripts, editor->m_selection, editor->m_history, editor->m_document, editor->m_settings, editor->m_statsData, std::move(layoutFile)});
+        editor->m_ui = EditorUi::create({device, swapchain, window, renderGraph, assets, models, assetDatabase, threadPool, scripts, editor->m_selection, editor->m_history, editor->m_document, editor->m_probeFill, editor->m_settings, settingsLayers, editor->m_statsData, std::move(layoutFile)});
 
         if(!editor->m_ui)
             return nullptr;
@@ -28,15 +22,18 @@ namespace vlx::editor
         return editor;
     }
 
-    Editor::Editor(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, std::filesystem::path settingsFile) : m_window(window), m_models(models), m_swapchain(swapchain), m_renderGraph(renderGraph), m_profiler(profiler), m_settingsFile(std::move(settingsFile)), m_statsData(device, renderGraph, profiler), m_document(assets, models, assetDatabase)
+    Editor::Editor(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, engine::SettingsLayers& settingsLayers) : m_window(window), m_models(models), m_assetDatabase(assetDatabase), m_swapchain(swapchain), m_renderGraph(renderGraph), m_profiler(profiler), m_settingsLayers(settingsLayers), m_settings{settingsLayers.getSettings()}, m_statsData(device, renderGraph, profiler), m_document(assets, models, assetDatabase), m_probeFill(models, m_document)
     {
 
     }
 
     Editor::~Editor()
     {
+        m_probeFill.stop();
+        saveLightProbes();
+
         if(m_settingsChanged)
-            m_settingsFile.save(m_settings);
+            m_settingsLayers.save();
     }
 
     void Editor::connectUi()
@@ -46,7 +43,7 @@ namespace vlx::editor
         m_ui->onSettingsChanged = [this] { m_settingsChanged = true; };
         m_ui->onRestartRequested = [this] { requestRestart(); };
         m_ui->onFocusRequested = [this] { m_focusRequested = true; };
-        m_ui->onModelChosen = [this](const std::filesystem::path& path) { importModel(path); };
+        m_ui->onModelChosen = [this](const std::filesystem::path& path) { addChosenModel(path); };
         m_ui->onPicked = [this](uint32_t x, uint32_t y, bool focuses)
         {
             m_pickRequest = PickRequest{x, y};
@@ -94,6 +91,11 @@ namespace vlx::editor
         return m_history;
     }
 
+    LightProbeFill& Editor::getLightProbeFill()
+    {
+        return m_probeFill;
+    }
+
     void Editor::applyDisplaySettings()
     {
         m_statsData.resetFrameTimes();
@@ -124,7 +126,23 @@ namespace vlx::editor
         m_models.removeOutdatedImports();
     }
 
+    void Editor::addChosenModel(const std::filesystem::path& path)
+    {
+        importModel(path, [this, selected = m_selection.getEntity()](engine::Entity model)
+        {
+            const bool isStillFree = m_selection.getEntity() == selected && !m_ui->isEditingSelection();
+
+            if(isStillFree && model.getScene() == getScene())
+                m_selection.select(model);
+        });
+    }
+
     bool Editor::importModel(const std::filesystem::path& path)
+    {
+        return importModel(path, {});
+    }
+
+    bool Editor::importModel(const std::filesystem::path& path, engine::ModelLoader::AddedCallback onAdded)
     {
         engine::Scene* scene = getScene();
 
@@ -140,30 +158,8 @@ namespace vlx::editor
             return false;
         }
 
-        m_models.loadInBackground(path, [scene, name = core::toUtf8(path.stem())](const engine::Model& model) { addModel(*scene, model, name); });
+        m_models.addToScene(*scene, path, std::move(onAdded));
         return true;
-    }
-
-    void Editor::addModel(engine::Scene& scene, const engine::Model& model, const std::string& name)
-    {
-        engine::Entity root;
-
-        if(model.instances.size() > 1)
-        {
-            root = scene.createEntity();
-            root.add<engine::components::Name>(engine::components::Name{name});
-        }
-
-        for(const engine::assets::MeshInstance& instance : model.instances)
-        {
-            engine::Entity entity = scene.createEntity();
-            entity.setParent(root);
-            entity.transform().position = instance.position;
-            entity.transform().rotation = instance.rotation;
-            entity.transform().scale = instance.scale;
-            entity.add<engine::components::Name>(engine::components::Name{instance.name});
-            entity.add<engine::components::StaticMesh>(engine::components::StaticMesh{model.meshes[instance.meshIndex]});
-        }
     }
 
     void Editor::finishLoading()
@@ -207,16 +203,16 @@ namespace vlx::editor
     void Editor::requestQuit()
     {
         m_ui->finishEditing();
-        m_document.requestQuit();
+        m_ui->askToSaveMaterials([this] { m_document.requestQuit(); });
 
-        if(m_document.isDialogOpen() && m_window.isMinimized())
+        if((m_ui->isAskingToSave() || m_document.isDialogOpen()) && m_window.isMinimized())
             m_window.restore();
     }
 
     void Editor::requestRestart()
     {
         m_ui->finishEditing();
-        m_document.requestRestart();
+        m_ui->askToSaveMaterials([this] { m_document.requestRestart(); });
     }
 
     bool Editor::isQuitting() const
@@ -272,6 +268,9 @@ namespace vlx::editor
         }
         else
         {
+            m_probeFill.stop();
+            saveLightProbes();
+            m_models.finishAdding();
             m_editHistory = std::exchange(m_history, {});
             m_playSession->start();
         }
@@ -298,6 +297,28 @@ namespace vlx::editor
         m_selection.clear();
         m_history.clear();
         m_models.freeUnused();
+
+        if(!m_sceneRenderer)
+            return;
+
+        if(const std::optional<engine::assets::AssetId> scene = m_document.findSceneId())
+            m_sceneRenderer->openProbeFile(m_assetDatabase.getCacheDirectory(), *scene);
+        else
+            m_sceneRenderer->closeProbeFile();
+    }
+
+    void Editor::saveLightProbes()
+    {
+        std::optional<engine::assets::AssetId> scene = m_document.takeSavedScene();
+
+        if(m_probeFill.takeEnded())
+        {
+            VLX_INFO("Light probes: {}", m_probeFill.describe());
+            scene = m_document.findSceneId();
+        }
+
+        if(scene && m_sceneRenderer && !isPlaying())
+            m_sceneRenderer->saveProbeFile(m_assetDatabase.getCacheDirectory(), *scene);
     }
 
     void Editor::updateTitle()
@@ -323,13 +344,14 @@ namespace vlx::editor
         m_ui->update();
         updatePlay();
         updateMouseLock();
+        saveLightProbes();
         applySceneReplaced();
         updateTitle();
         m_history.endFrame(m_ui->isInteracting());
 
         if(m_settingsChanged && !m_ui->isSettingsOpen())
         {
-            m_settingsFile.save(m_settings);
+            m_settingsLayers.save();
             m_settingsChanged = false;
         }
     }
@@ -343,9 +365,19 @@ namespace vlx::editor
             m_selection.clear();
     }
 
+    void Editor::renderPreviews(gpu::CommandList& commands)
+    {
+        m_ui->renderPreviews(commands);
+    }
+
     void Editor::render(gpu::CommandList& commands)
     {
         m_ui->render(commands);
+    }
+
+    bool Editor::isViewportVisible() const
+    {
+        return m_ui->isViewportVisible();
     }
 
     bool Editor::isViewportHovered() const
@@ -399,9 +431,11 @@ namespace vlx::editor
         m_ui->setCamera(camera);
     }
 
-    void Editor::setSceneRenderer(const engine::SceneRenderer* sceneRenderer)
+    void Editor::setSceneRenderer(engine::SceneRenderer* sceneRenderer)
     {
+        m_sceneRenderer = sceneRenderer;
         m_statsData.setSceneRenderer(sceneRenderer);
+        m_probeFill.setSceneRenderer(sceneRenderer);
         m_ui->setSceneRenderer(sceneRenderer);
     }
 

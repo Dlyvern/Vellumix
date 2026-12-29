@@ -18,6 +18,7 @@ add_library(vellumix_ui STATIC
     src/label.cpp
     src/menu.cpp
     src/menu_bar.cpp
+    src/node_view.cpp
     src/number_field.cpp
     src/panel.cpp
     src/pixel_renderer.cpp
@@ -35,6 +36,7 @@ add_library(vellumix_ui STATIC
     src/tab_bar.cpp
     src/text_field.cpp
     src/texture_id.cpp
+    src/texture_view.cpp
     src/title_bar.cpp
     src/tooltip.cpp
     src/tree_view.cpp

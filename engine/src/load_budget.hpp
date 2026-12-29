@@ -1,6 +1,7 @@
 #ifndef VLX_ENGINE_LOAD_BUDGET_HPP
 #define VLX_ENGINE_LOAD_BUDGET_HPP
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -15,18 +16,27 @@ namespace vlx::engine
             return {};
         }
 
-        static LoadBudget ofOneFrame()
+        static LoadBudget ofOneFrame(uint64_t uploadRoom)
         {
             constexpr std::chrono::milliseconds k_time{4};
+            constexpr uint64_t k_bytes = 16 * 1024 * 1024;
 
             LoadBudget budget;
             budget.m_deadline = Clock::now() + k_time;
+            budget.m_bytes = std::min(k_bytes, uploadRoom);
             return budget;
         }
 
         void spend(uint64_t bytes)
         {
-            m_spentBytes += bytes;
+            m_bytes -= std::min(bytes, m_bytes);
+        }
+
+        uint64_t getNextPart() const
+        {
+            constexpr uint64_t k_part = 4 * 1024 * 1024;
+
+            return isUnlimited() ? UINT64_MAX : std::min(k_part, m_bytes);
         }
 
         bool isUnlimited() const
@@ -36,9 +46,7 @@ namespace vlx::engine
 
         bool isSpent() const
         {
-            constexpr uint64_t k_bytes = 16 * 1024 * 1024;
-
-            return m_deadline && (m_spentBytes >= k_bytes || Clock::now() >= *m_deadline);
+            return m_deadline && (m_bytes == 0 || Clock::now() >= *m_deadline);
         }
 
     private:
@@ -47,7 +55,7 @@ namespace vlx::engine
         LoadBudget() = default;
 
         std::optional<Clock::time_point> m_deadline;
-        uint64_t m_spentBytes{0};
+        uint64_t m_bytes{UINT64_MAX};
     };
 } //namespace vlx::engine
 

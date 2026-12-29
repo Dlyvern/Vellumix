@@ -59,6 +59,7 @@ namespace vlx::editor
 
         Shape shape;
         shape.mesh = mesh;
+        shape.ownMaterials = entity.get<engine::components::OwnMaterials>();
         shape.model = entity.getWorldMatrix();
         shape.plant = m_renderer.findMovingPlant(entity);
         shape.bounds = shape.plant ? shape.plant->bounds : math::transform(mesh->bounds, shape.model);
@@ -102,7 +103,7 @@ namespace vlx::editor
 
         for(const engine::MeshSection& section : mesh.sections)
         {
-            const engine::Material* material = m_assets.get(section.material);
+            const engine::Material* material = m_assets.get(shape.ownMaterials ? shape.ownMaterials->replace(section.material, m_assets) : section.material);
             const bool isMasked = material && material->alphaMode == engine::assets::AlphaMode::Mask;
             const gpu::GraphicsPipelineDesc& pipeline = getPipeline(isMasked, shape.plant.has_value());
 

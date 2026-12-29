@@ -23,6 +23,7 @@ namespace vlx::ui
         Color border{Color::fromHex(0x363b42)};
         Color borderHovered{Color::fromHex(0x5f5c53)};
 
+        Color background{Color::fromHex(0x1e2126)};
         Color popup{Color::fromHex(0x24282c)};
         Color popupBorder{Color::fromHex(0x4a4a46)};
         Color shade{0, 0, 0, 153};

@@ -70,6 +70,20 @@ namespace vlx::ui
         requestLayout();
     }
 
+    void DockPanel::setTemporary(bool temporary)
+    {
+        m_temporary = temporary;
+    }
+
+    void DockPanel::setCollapsed(bool collapsed)
+    {
+        if(collapsed == m_collapsed)
+            return;
+
+        m_collapsed = collapsed;
+        m_area->showChanges();
+    }
+
     Widget& DockPanel::getContent()
     {
         return *m_content;
@@ -103,6 +117,16 @@ namespace vlx::ui
     bool DockPanel::isMain() const
     {
         return m_main;
+    }
+
+    bool DockPanel::isTemporary() const
+    {
+        return m_temporary;
+    }
+
+    bool DockPanel::isCollapsed() const
+    {
+        return m_collapsed;
     }
 
     math::Vec2 DockPanel::measure() const

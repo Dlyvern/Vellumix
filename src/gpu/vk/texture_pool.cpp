@@ -12,7 +12,7 @@
 
 namespace vlx::gpu::vk
 {
-    TexturePool::TexturePool(Context& context, BindlessSet& bindless, Uploader& uploader, DeletionQueue& deletions) : m_context(context), m_bindless(bindless), m_uploader(uploader), m_deletions(deletions)
+    TexturePool::TexturePool(Context& context, BindlessSet& bindless, Uploader& uploader, DeletionQueue& deletions, BackgroundMemory& memory) : m_context(context), m_bindless(bindless), m_uploader(uploader), m_deletions(deletions), m_memory(memory)
     {
 
     }
@@ -55,24 +55,24 @@ namespace vlx::gpu::vk
         return m_defaultTexture;
     }
 
-    TextureHandle TexturePool::create(const TextureInfo& info)
+    bool TexturePool::isValid(const TextureInfo& info) const
     {
         if(info.extent.height == 0 || info.extent.width == 0)
         {
             VLX_ERROR("Invalid size to create texture");
-            return {};
+            return false;
         }
 
         if(std::max(info.extent.width, info.extent.height) > m_context.getMaxTextureSize())
         {
             VLX_ERROR("Texture of {}x{} is larger than this GPU supports (max {})", info.extent.width, info.extent.height, m_context.getMaxTextureSize());
-            return {};
+            return false;
         }
 
         if(info.format == VK_FORMAT_UNDEFINED)
         {
             VLX_ERROR("Invalid format for texture");
-            return {};
+            return false;
         }
 
         const uint32_t maxMipLevels = std::bit_width(std::max(info.extent.width, info.extent.height));
@@ -80,20 +80,20 @@ namespace vlx::gpu::vk
         if(info.mipLevels == 0 || info.mipLevels > maxMipLevels)
         {
             VLX_ERROR("Invalid mip level count {} for {}x{} texture", info.mipLevels, info.extent.width, info.extent.height);
-            return {};
+            return false;
         }
 
         if(info.data && info.dataSize == 0)
         {
             VLX_ERROR("Texture has data but dataSize is 0");
-            return {};
+            return false;
         }
 
-        TextureSlot textureSlot{};
-        textureSlot.extent = info.extent;
-        textureSlot.format = info.format;
-        textureSlot.mipLevels = info.mipLevels;
+        return true;
+    }
 
+    VkImageCreateInfo TexturePool::makeImageInfo(const TextureInfo& info)
+    {
         VkImageCreateInfo imageCI{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         imageCI.extent = {info.extent.width, info.extent.height, 1};
         imageCI.usage = info.usage;
@@ -105,14 +105,33 @@ namespace vlx::gpu::vk
         imageCI.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         imageCI.samples = VK_SAMPLE_COUNT_1_BIT;
         imageCI.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        return imageCI;
+    }
 
-        VmaAllocationCreateInfo allocInfo = {};
-        allocInfo.usage = VMA_MEMORY_USAGE_AUTO;
-
-        if(VkResult result = vmaCreateImage(m_context.getAllocator(), &imageCI, &allocInfo, &textureSlot.image, &textureSlot.allocation, nullptr); result != VK_SUCCESS)
-        {
-            VLX_ERROR("Failed to create image {}", vkResultToString(result));
+    TextureHandle TexturePool::create(const TextureInfo& info, const AllocatedImage& prepared)
+    {
+        if(!isValid(info))
             return {};
+
+        TextureSlot textureSlot{};
+        textureSlot.image = prepared.image;
+        textureSlot.allocation = prepared.allocation;
+        textureSlot.extent = info.extent;
+        textureSlot.format = info.format;
+        textureSlot.mipLevels = info.mipLevels;
+
+        if(!textureSlot.image)
+        {
+            const VkImageCreateInfo imageCI = makeImageInfo(info);
+
+            VmaAllocationCreateInfo allocInfo = {};
+            allocInfo.usage = VMA_MEMORY_USAGE_AUTO;
+
+            if(VkResult result = vmaCreateImage(m_context.getAllocator(), &imageCI, &allocInfo, &textureSlot.image, &textureSlot.allocation, nullptr); result != VK_SUCCESS)
+            {
+                VLX_ERROR("Failed to create image {}", vkResultToString(result));
+                return {};
+            }
         }
 
         const VkImageAspectFlags aspect = info.format == VK_FORMAT_D32_SFLOAT
@@ -203,6 +222,7 @@ namespace vlx::gpu::vk
             return;
         }
 
+        m_memory.announceDestroy(slot->allocation);
         m_deletions.add([this, slot = *slot, index = handle.index]
         {
             const TextureSlot* defaultTexture = get(m_defaultTexture);
@@ -210,8 +230,7 @@ namespace vlx::gpu::vk
             if(slot.sampled && defaultTexture)
                 m_bindless.setTexture(index, defaultTexture->view);
 
-            vkDestroyImageView(m_context.getDevice(), slot.view, nullptr);
-            vmaDestroyImage(m_context.getAllocator(), slot.image, slot.allocation);
+            m_memory.destroy({slot.image, slot.allocation}, slot.view);
             reuse(index);
         });
     }
@@ -262,18 +281,50 @@ namespace vlx::gpu::vk
             return false;
         }
 
+        slot.uploadedBytes = 0;
+        return uploadPart(slot, info.data, info.dataSize);
+    }
+
+    bool TexturePool::uploadPart(TextureSlot& slot, const void* data, uint64_t byteCount)
+    {
         TextureUpload textureUpload;
         textureUpload.image = slot.image;
-        textureUpload.format = info.format;
-        textureUpload.extent = info.extent;
-        textureUpload.mipLevels = info.mipLevels;
+        textureUpload.format = slot.format;
+        textureUpload.extent = slot.extent;
+        textureUpload.mipLevels = slot.mipLevels;
         textureUpload.layout = slot.layout;
-        textureUpload.data = info.data;
+        textureUpload.data = data;
+        textureUpload.firstByte = slot.uploadedBytes;
+        textureUpload.byteCount = byteCount;
 
-        if(!m_uploader.uploadTexture(textureUpload))
+        const std::optional<uint64_t> uploaded = m_uploader.uploadTexture(textureUpload);
+
+        if(!uploaded)
             return false;
 
-        slot.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        const bool isComplete = *uploaded == getTextureSize(slot.format, slot.extent, slot.mipLevels);
+
+        slot.uploadedBytes = *uploaded;
+        slot.layout = isComplete ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         return true;
+    }
+
+    bool TexturePool::uploadNextPart(TextureHandle handle, const void* data, uint64_t maxBytes)
+    {
+        TextureSlot* slot = get(handle);
+
+        if(!slot || !slot->sampled)
+        {
+            VLX_ERROR("Only sampled textures can be uploaded in parts");
+            return false;
+        }
+
+        return maxBytes == 0 || getMissingBytes(handle) == 0 || uploadPart(*slot, data, maxBytes);
+    }
+
+    uint64_t TexturePool::getMissingBytes(TextureHandle handle) const
+    {
+        const TextureSlot* slot = get(handle);
+        return slot ? getTextureSize(slot->format, slot->extent, slot->mipLevels) - slot->uploadedBytes : 0;
     }
 } //namespace vlx::gpu::vk

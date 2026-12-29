@@ -2,6 +2,7 @@
 #define VLX_EDITOR_ENTITY_DRAWER_HPP
 
 #include "engine/asset_store.hpp"
+#include "engine/components/own_materials.hpp"
 #include "engine/scene.hpp"
 #include "engine/scene_renderer.hpp"
 
@@ -23,6 +24,7 @@ namespace vlx::editor
         struct Shape
         {
             const engine::Mesh* mesh{nullptr};
+            const engine::components::OwnMaterials* ownMaterials{nullptr};
             math::Mat4 model{1.0f};
             math::AABB bounds;
             std::optional<engine::SceneRenderer::MovingPlant> plant;

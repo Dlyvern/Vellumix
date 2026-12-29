@@ -13,6 +13,11 @@
 #include <utility>
 #include <vector>
 
+namespace vlx::ui
+{
+    class Label;
+} //namespace vlx::ui
+
 namespace vlx::editor
 {
     template<typename T>
@@ -42,6 +47,7 @@ namespace vlx::editor
         PropertyRow& describe(std::string text);
         PropertyRow& enableIf(std::function<bool()> condition);
         PropertyRow& showIf(std::function<bool()> condition);
+        PropertyRow& shortenName();
 
         void update();
         ui::Widget& getContent();
@@ -49,6 +55,7 @@ namespace vlx::editor
         std::function<void()> onUpdate;
 
     private:
+        ui::Label* m_name{nullptr};
         ui::Widget* m_content{nullptr};
         std::function<bool()> m_isEnabled;
         std::function<bool()> m_isShown;
@@ -70,6 +77,7 @@ namespace vlx::editor
         PropertyRow& addCheckbox(std::string name, Property<bool> value);
         PropertyRow& addCheckbox(std::string name, std::function<bool()> get, std::function<void(bool)> set);
         PropertyRow& addColor(std::string name, Property<math::Vec3> linear);
+        PropertyRow& addColor(std::string name, std::function<math::Vec3()> getLinear, std::function<void(math::Vec3)> setLinear);
 
         PropertyRow& addChoice(std::string name, std::vector<float> choices, std::string suffix, std::function<float()> get, std::function<void(float)> set);
         PropertyRow& addChoice(std::string name, std::vector<float> choices, std::string suffix, Property<float> value);

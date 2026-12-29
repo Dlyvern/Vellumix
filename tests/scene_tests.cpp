@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <vector>
 
 namespace vlx::tests
 {
@@ -143,6 +145,76 @@ namespace vlx::tests
 
         Entity(child).destroy();
         CHECK(scene.getEntityCount() == 4);
+    }
+
+    static std::vector<Entity> getChangedSince(Scene& scene, uint64_t revision)
+    {
+        const auto changes = scene.getChangesSince(revision);
+        REQUIRE(changes);
+
+        std::vector<Entity> result;
+
+        for(const Scene::Change& change : *changes)
+            result.emplace_back(&scene, change.entity);
+
+        return result;
+    }
+
+    TEST_CASE("Scene: every reader gets the changes since its own last look")
+    {
+        Scene scene("Test");
+        Entity table = scene.createEntity();
+        Entity cup = scene.createEntity();
+        Entity lamp = scene.createEntity();
+        scene.createEntity();
+
+        const uint64_t first = scene.getRevision();
+        CHECK(getChangedSince(scene, first).empty());
+
+        cup.add<Name>({"Cup"});
+        const uint64_t second = scene.getRevision();
+        REQUIRE(cup.setParent(table));
+        Entity(lamp).destroy();
+
+        CHECK(getChangedSince(scene, first) == std::vector{cup, lamp});
+        CHECK(getChangedSince(scene, second) == std::vector{cup, lamp});
+
+        const uint64_t third = scene.getRevision();
+        table.transform().position = {1.0f, 2.0f, 3.0f};
+        CHECK(getChangedSince(scene, third).empty());
+
+        cup.remove<Name>();
+        CHECK(getChangedSince(scene, third) == std::vector{cup});
+        CHECK(getChangedSince(scene, second) == std::vector{cup, lamp, cup});
+    }
+
+    TEST_CASE("Scene: a reader that is too far behind is told to read everything")
+    {
+        Scene scene("Test");
+
+        for(int i = 0; i < 10; ++i)
+            scene.createEntity();
+
+        CHECK_FALSE(scene.getChangesSince(0));
+        CHECK_FALSE(scene.getChangesSince(scene.getRevision() + 1));
+
+        const uint64_t start = scene.getRevision();
+
+        for(int i = 0; i < 100; ++i)
+        {
+            const uint64_t before = scene.getRevision();
+            Entity spawned = scene.createEntity();
+            spawned.add<Name>({"Spawned"});
+            Entity(spawned).destroy();
+            CHECK(getChangedSince(scene, before) == std::vector{spawned});
+        }
+
+        CHECK_FALSE(scene.getChangesSince(start));
+
+        const uint64_t full = scene.getRevision();
+        scene.clear();
+        CHECK_FALSE(scene.getChangesSince(full));
+        CHECK_FALSE(scene.clone()->getChangesSince(full));
     }
 
     TEST_CASE("Scene: the play mode copy has the same entities and its changes stay in the copy")

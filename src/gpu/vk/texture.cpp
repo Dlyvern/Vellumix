@@ -7,13 +7,69 @@
 #include "vk_format.hpp"
 #include <vulkan/vulkan_core.h>
 
+#include <optional>
+#include <utility>
+
 namespace vlx::gpu
 {
     struct Texture::Impl
     {
+        static std::optional<vk::TextureInfo> describe(const TextureDesc& desc);
+
         vk::TexturePool* pool{nullptr};
         TextureHandle handle;
     };
+
+    struct TextureMemory::Impl
+    {
+        bool fits(const vk::TextureInfo& info) const;
+
+        vk::BackgroundMemory* memory{nullptr};
+        vk::TextureInfo info;
+        vk::AllocatedImage image;
+    };
+
+    bool TextureMemory::Impl::fits(const vk::TextureInfo& other) const
+    {
+        return info.format == other.format && info.extent.width == other.extent.width && info.extent.height == other.extent.height && info.usage == other.usage && info.mipLevels == other.mipLevels;
+    }
+
+    TextureMemory::TextureMemory(std::unique_ptr<Impl> impl) : m_impl(std::move(impl))
+    {
+
+    }
+
+    TextureMemory::~TextureMemory()
+    {
+        if(!m_impl->image.image)
+            return;
+
+        m_impl->memory->announceDestroy(m_impl->image.allocation);
+        m_impl->memory->destroy(m_impl->image, VK_NULL_HANDLE);
+    }
+
+    std::unique_ptr<TextureMemory> TextureMemory::create(Device& device, const TextureDesc& desc)
+    {
+        const std::optional<vk::TextureInfo> info = Texture::Impl::describe(desc);
+
+        if(!info || !device.impl().texturePool->isValid(*info))
+            return nullptr;
+
+        auto impl = std::make_unique<Impl>();
+        impl->memory = device.impl().backgroundMemory.get();
+        impl->info = *info;
+        impl->image = impl->memory->createImage(vk::TexturePool::makeImageInfo(*info));
+
+        if(!impl->image.image)
+            return nullptr;
+
+        return std::unique_ptr<TextureMemory>(new TextureMemory(std::move(impl)));
+    }
+
+    TextureMemory::Impl& TextureMemory::impl()
+    {
+        return *m_impl;
+    }
 
     Texture::Impl& Texture::impl()
     {
@@ -25,18 +81,15 @@ namespace vlx::gpu
 
     }
 
-    std::unique_ptr<Texture> Texture::create(Device& device, const TextureDesc& desc)
+    std::optional<vk::TextureInfo> Texture::Impl::describe(const TextureDesc& desc)
     {
         const bool isSrgb = desc.format == Format::BGRA8Srgb || desc.format == Format::RGBA8Srgb;
 
         if(desc.usage == TextureUsage::StorageColorTarget && (isSrgb || desc.mipLevels > 1))
         {
             VLX_ERROR("A texture that compute shaders write can not have an sRGB format or mip levels");
-            return nullptr;
+            return std::nullopt;
         }
-
-        auto impl = std::make_unique<Impl>();
-        impl->pool = device.impl().texturePool.get();
 
         vk::TextureInfo textureInfo{};
         textureInfo.extent = {.width = desc.extent.width, .height = desc.extent.height};
@@ -60,10 +113,28 @@ namespace vlx::gpu
         else
         {
             VLX_ERROR("Invalid texture usage");
+            return std::nullopt;
+        }
+
+        return textureInfo;
+    }
+
+    std::unique_ptr<Texture> Texture::create(Device& device, const TextureDesc& desc, std::unique_ptr<TextureMemory> memory)
+    {
+        const std::optional<vk::TextureInfo> textureInfo = Impl::describe(desc);
+
+        if(!textureInfo)
+            return nullptr;
+
+        if(memory && !memory->impl().fits(*textureInfo))
+        {
+            VLX_ERROR("The prepared memory belongs to another kind of texture");
             return nullptr;
         }
 
-        impl->handle = impl->pool->create(textureInfo);
+        auto impl = std::make_unique<Impl>();
+        impl->pool = device.impl().texturePool.get();
+        impl->handle = impl->pool->create(*textureInfo, memory ? std::exchange(memory->impl().image, {}) : vk::AllocatedImage{});
 
         if(!impl->handle.valid())
             return nullptr;
@@ -104,4 +175,19 @@ namespace vlx::gpu
         return m_impl->pool->update(m_impl->handle, data, dataSize);
     }
 
+    bool Texture::uploadNextPart(const void* data, uint64_t maxBytes)
+    {
+        if(!data)
+        {
+            VLX_ERROR("Texture upload without data");
+            return false;
+        }
+
+        return m_impl->pool->uploadNextPart(m_impl->handle, data, maxBytes);
+    }
+
+    uint64_t Texture::getMissingBytes() const
+    {
+        return m_impl->pool->getMissingBytes(m_impl->handle);
+    }
 } //namespace vlx::gpu

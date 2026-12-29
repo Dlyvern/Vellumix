@@ -12,6 +12,12 @@ namespace vlx::gpu
 {
     enum class BufferUsage { Vertex, Index, Readback, Storage };
 
+    enum class BufferUpdates
+    {
+        Rarely,
+        EveryFrame
+    };
+
     enum class BufferState
     {
         ComputeWrite,
@@ -25,12 +31,29 @@ namespace vlx::gpu
         BufferUsage usage{BufferUsage::Vertex};
         const void* data{nullptr};
         uint64_t size{0};
+        BufferUpdates updates{BufferUpdates::Rarely};
+    };
+
+    class BufferMemory
+    {
+    public:
+        static std::unique_ptr<BufferMemory> create(Device& device, const BufferDesc& desc);
+        ~BufferMemory();
+        BufferMemory(const BufferMemory&) = delete;
+        BufferMemory& operator=(const BufferMemory&) = delete;
+
+        struct Impl;
+        Impl& impl();
+
+    private:
+        explicit BufferMemory(std::unique_ptr<Impl> impl);
+        std::unique_ptr<Impl> m_impl;
     };
 
     class Buffer
     {
     public:
-        static std::unique_ptr<Buffer> create(Device& device, const BufferDesc& desc);
+        static std::unique_ptr<Buffer> create(Device& device, const BufferDesc& desc, std::unique_ptr<BufferMemory> memory = nullptr);
         ~Buffer();
         Buffer(const Buffer&) = delete;
         Buffer& operator=(const Buffer&) = delete;

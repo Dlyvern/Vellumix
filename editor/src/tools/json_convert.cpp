@@ -38,6 +38,20 @@ namespace vlx::editor::tools
         return nlohmann::json::array({toNumber(value.x), toNumber(value.y), toNumber(value.z)});
     }
 
+    nlohmann::json toJson(const engine::ProbeFillStatus& status)
+    {
+        constexpr std::array<const char*, 7> k_stateNames{"idle", "filling", "lighting", "finished", "stopped", "memory_full", "disk_full"};
+
+        return
+        {
+            {"state", k_stateNames[static_cast<size_t>(status.state)]},
+            {"places_found", status.foundPlaces},
+            {"places_filled", status.filledPlaces},
+            {"places_unchecked", status.uncheckedPlaces},
+            {"places_lit", status.litPlaces}
+        };
+    }
+
     bool read(const nlohmann::json& object, const char* key, float& value)
     {
         const auto found = object.find(key);

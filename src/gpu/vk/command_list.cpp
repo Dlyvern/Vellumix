@@ -6,6 +6,7 @@
 #include "vk_format.hpp"
 
 #include <algorithm>
+#include <vector>
 
 namespace vlx::gpu
 {
@@ -256,6 +257,45 @@ namespace vlx::gpu
         vkCmdCopyBuffer(m_impl->commandBuffer, source->buffer, target->buffer, 1, &region);
 
         m_impl->addBarrier(target->buffer, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+    }
+
+    void CommandList::copyToBuffer(const Buffer& source, const Buffer& buffer, std::span<const BufferRegion> regions)
+    {
+        const vk::BufferSlot* sourceSlot = m_impl->bufferPool->get(source.impl().handle);
+        const vk::BufferSlot* targetSlot = m_impl->bufferPool->get(buffer.impl().handle);
+
+        if(regions.empty())
+            return;
+
+        if(!sourceSlot || !targetSlot || m_impl->rendering)
+        {
+            VLX_ERROR("Buffers can only be copied while they exist and outside of beginRendering and endRendering");
+            return;
+        }
+
+        const uint64_t size = std::min(sourceSlot->size, targetSlot->size);
+        std::vector<VkBufferCopy> copies;
+        copies.reserve(regions.size());
+
+        for(const BufferRegion& region : regions)
+        {
+            if(region.size == 0 || region.offset > size || region.size > size - region.offset)
+            {
+                VLX_ERROR("Copying {} bytes at {} does not fit into the buffers", region.size, region.offset);
+                return;
+            }
+
+            copies.push_back({region.offset, region.offset, region.size});
+        }
+
+        constexpr VkPipelineStageFlags2 k_everything = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+
+        m_impl->addBarrier(sourceSlot->buffer, k_everything, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        m_impl->addBarrier(targetSlot->buffer, k_everything, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+
+        vkCmdCopyBuffer(m_impl->commandBuffer, sourceSlot->buffer, targetSlot->buffer, static_cast<uint32_t>(copies.size()), copies.data());
+
+        m_impl->addBarrier(targetSlot->buffer, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, k_everything, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
     }
 
     FrameMemory CommandList::allocateFrameMemory(uint64_t size, uint64_t alignment)

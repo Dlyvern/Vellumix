@@ -2,6 +2,7 @@
 #define VLX_ENGINE_MODEL_READER_HPP
 
 #include "engine/assets/asset_id.hpp"
+#include "engine/assets/material_file.hpp"
 #include "engine/assets/model_data.hpp"
 
 #include "assets/model_cache.hpp"
@@ -33,11 +34,13 @@ namespace vlx::engine
             std::filesystem::path path;
             assets::AssetId id;
             std::filesystem::path cacheDirectory;
+            assets::MaterialPaths materials;
         };
 
         struct Result
         {
             assets::ModelData model;
+            assets::MaterialFiles materials;
             std::optional<assets::ModelCacheKey> cacheKey;
             bool cached{false};
             double levelMs{0.0};

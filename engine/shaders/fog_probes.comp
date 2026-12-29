@@ -57,7 +57,7 @@ float brightestNeighbour(ProbeData probes, ProbeGrid grid, uint probe)
 
         uint other = probeIndex(grid, neighbour);
 
-        if(probes.fades.items[other] > 0.0)
+        if(loadProbePlace(probes, other).fade > 0.0)
             brightest = max(brightest, brightness(averageProbeLight(probes, other)));
     }
 

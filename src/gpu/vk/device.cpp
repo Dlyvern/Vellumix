@@ -32,6 +32,7 @@ namespace vlx::gpu
         }
 
         m_impl->deletions->run();
+        m_impl->backgroundMemory->waitForAll();
     }
 
     MemoryStats Device::getMemoryStats() const
@@ -63,11 +64,22 @@ namespace vlx::gpu
             stats.allocatedBytes += budgets[i].statistics.allocationBytes;
         }
 
+        stats.freeingBytes = m_impl->backgroundMemory->getFreeingBytes();
         stats.textureCount = m_impl->texturePool->getCount();
         stats.bufferCount = m_impl->bufferPool->getCount();
         stats.pipelineCount = m_impl->pipelinePool->getCount();
 
         return stats;
+    }
+
+    void Device::reserveUploadRoom()
+    {
+        m_impl->uploader->reserveRoom();
+    }
+
+    uint64_t Device::getUploadRoom() const
+    {
+        return m_impl->uploader->getRoom();
     }
 
     const std::string& Device::getGpuName() const
@@ -105,18 +117,20 @@ namespace vlx::gpu
             return nullptr;
 
         auto deletions = std::make_unique<vk::DeletionQueue>();
-        auto texturePool = std::make_unique<vk::TexturePool>(*context, *bindlessSet, *uploader, *deletions);
+        auto backgroundMemory = std::make_unique<vk::BackgroundMemory>(*context);
+        auto texturePool = std::make_unique<vk::TexturePool>(*context, *bindlessSet, *uploader, *deletions, *backgroundMemory);
 
         if(!texturePool->createDefaultTexture())
             return nullptr;
 
         auto pipelinePool = std::make_unique<vk::PipelinePool>(*context, *bindlessSet, *deletions);
-        auto bufferPool = std::make_unique<vk::BufferPool>(*context, *uploader, *deletions);
+        auto bufferPool = std::make_unique<vk::BufferPool>(*context, *uploader, *deletions, *backgroundMemory);
 
         auto impl = std::make_unique<Impl>();
         impl->context = std::move(context);
         impl->uploader = std::move(uploader);
         impl->deletions = std::move(deletions);
+        impl->backgroundMemory = std::move(backgroundMemory);
         impl->bindlessSet = std::move(bindlessSet);
         impl->texturePool = std::move(texturePool);
         impl->pipelinePool = std::move(pipelinePool);

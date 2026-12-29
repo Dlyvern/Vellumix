@@ -25,6 +25,8 @@ namespace vlx::editor::icons
     void drawFolder(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawModel(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawScene(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawTexture(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawMaterial(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
 
     void drawPlay(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawStop(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);

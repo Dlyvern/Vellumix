@@ -32,8 +32,7 @@ namespace vlx::editor
 
     namespace
     {
-        constexpr float k_nameWidth = 64.0f;
-        constexpr float k_physicsNameWidth = 84.0f;
+        constexpr float k_nameWidth = 104.0f;
         constexpr float k_gap = 8.0f;
 
         template<typename... Components>
@@ -54,7 +53,8 @@ namespace vlx::editor
         }
     } //namespace
 
-    InspectorView::InspectorView(SceneSelection& selection, engine::AssetStore& assets, const engine::script::ScriptRegistry& registry, history::History& history) : m_selection(selection), m_assets(assets), m_registry(registry), m_history(history)
+    InspectorView::InspectorView(SceneSelection& selection, engine::AssetStore& assets, engine::ModelLoader& models, const engine::assets::AssetDatabase& database, const engine::script::ScriptRegistry& registry, history::History& history, LightProbeFill& probeFill)
+        : m_selection(selection), m_assets(assets), m_models(models), m_database(database), m_registry(registry), m_history(history), m_probeFill(probeFill)
     {
         setLayout({ui::Direction::Column, 0.0f, math::Vec2(k_gap)});
 
@@ -89,6 +89,12 @@ namespace vlx::editor
         for(PropertyList* list : m_lists)
             if(list->getParent()->isVisible())
                 list->update();
+
+        if(m_materials)
+        {
+            m_materials->update();
+            m_materialSection->setVisible(!m_materials->isEmpty());
+        }
     }
 
     void InspectorView::showEntity(engine::Entity entity, uint32_t found)
@@ -107,6 +113,8 @@ namespace vlx::editor
         m_outdated = false;
         m_content = nullptr;
         m_name = nullptr;
+        m_materialSection = nullptr;
+        m_materials = nullptr;
         m_lists.clear();
 
         m_placeholder->setVisible(!entity.isValid());
@@ -122,7 +130,10 @@ namespace vlx::editor
         addTransform();
 
         if(entity.get<components::StaticMesh>())
+        {
             addStaticMesh();
+            addMaterials();
+        }
 
         if(entity.get<components::Camera>())
             addCamera();
@@ -201,7 +212,7 @@ namespace vlx::editor
     void InspectorView::addTransform()
     {
         const engine::Entity entity = m_entity;
-        PropertyList& list = addProperties(addSection("Transform", icons::drawEntity), k_nameWidth);
+        PropertyList& list = addProperties(addSection("Transform", icons::drawEntity));
 
         const auto getPosition = [this, entity] { return getTransform(entity).position; };
         const auto setPosition = [this, entity](math::Vec3 position)
@@ -238,13 +249,13 @@ namespace vlx::editor
         list.addVector("Position", {.speed = 0.05f, .decimals = 3}, getPosition, setPosition, [setPosition] { setPosition(math::Vec3(0.0f)); });
         list.addVector("Rotation", {.speed = 0.5f, .decimals = 1, .suffix = "\xC2\xB0"}, getRotation, setRotation, [setRotation] { setRotation(math::Vec3(0.0f)); });
         list.addVector("Scale", {.speed = 0.01f, .decimals = 3}, getScale, setScale, resetScale);
-        list.addCheckbox("Uniform", makeProperty(m_uniformScale)).describe("Changing one axis of the scale changes all three");
+        list.addCheckbox("Uniform scale", makeProperty(m_uniformScale)).describe("Changing one axis of the scale changes all three");
     }
 
     void InspectorView::addStaticMesh()
     {
         const Property<engine::MeshId> mesh = bind(&components::StaticMesh::mesh);
-        PropertyList& list = addProperties(addSection("Static Mesh", icons::drawMesh), k_nameWidth);
+        PropertyList& list = addProperties(addSection("Static Mesh", icons::drawMesh));
         PropertyRow& row = list.addRow("Mesh");
 
         auto& button = row.getContent().add<ui::Button>("");
@@ -271,20 +282,29 @@ namespace vlx::editor
         };
     }
 
+    void InspectorView::addMaterials()
+    {
+        m_materialSection = &addSection("Materials", icons::drawMaterial);
+        m_materials = &m_materialSection->getContent().add<MaterialSlots>(m_selection, m_assets, m_models, m_database);
+        m_materials->onOpened = [this](const std::filesystem::path& material)
+        {
+            if(onMaterialOpened)
+                onMaterialOpened(material);
+        };
+    }
+
     void InspectorView::addCamera()
     {
-        constexpr float k_wideNameWidth = 92.0f;
-
         using Camera = components::Camera;
         const Property<float> nearPlane = bind(&Camera::nearPlane);
         const Property<float> farPlane = bind(&Camera::farPlane);
-        PropertyList& list = addProperties(addRemovableSection<Camera>("Camera", icons::drawCamera), k_wideNameWidth);
+        PropertyList& list = addProperties(addRemovableSection<Camera>("Camera", icons::drawCamera));
 
         list.addNumber("Field of view", {.min = 1.0f, .max = 179.0f, .speed = 0.2f, .decimals = 1, .suffix = "\xC2\xB0"}, bind(&Camera::fieldOfView))
             .describe("How much the camera sees from top to bottom. 60 is common for games, less zooms in.");
-        list.addNumber("Near", {.min = 0.001f, .max = 1000.0f, .speed = 0.001f, .decimals = 3, .suffix = " m", .growing = true}, nearPlane, [nearPlane, farPlane](float value) { nearPlane() = std::min(value, farPlane()); })
+        list.addNumber("Near limit", {.min = 0.001f, .max = 1000.0f, .speed = 0.001f, .decimals = 3, .suffix = " m", .growing = true}, nearPlane, [nearPlane, farPlane](float value) { nearPlane() = std::min(value, farPlane()); })
             .describe("Things closer than this are cut off");
-        list.addNumber("Far", {.min = 0.01f, .max = 100000.0f, .speed = 0.1f, .decimals = 1, .suffix = " m", .growing = true}, farPlane, [nearPlane, farPlane](float value) { farPlane() = std::max(value, nearPlane()); })
+        list.addNumber("Far limit", {.min = 0.01f, .max = 100000.0f, .speed = 0.1f, .decimals = 1, .suffix = " m", .growing = true}, farPlane, [nearPlane, farPlane](float value) { farPlane() = std::max(value, nearPlane()); })
             .describe("Things farther away than this are cut off");
 
         PropertyRow& row = list.addRow("Used");
@@ -313,7 +333,7 @@ namespace vlx::editor
     void InspectorView::addDirectionalLight()
     {
         using Light = components::DirectionalLight;
-        PropertyList& list = addProperties(addRemovableSection<Light>("Directional Light", icons::drawLight), k_nameWidth);
+        PropertyList& list = addProperties(addRemovableSection<Light>("Directional Light", icons::drawLight));
 
         list.addColor("Color", bind(&Light::color));
         list.addNumber("Intensity", {.min = 0.0f, .max = 200000.0f, .speed = 100.0f, .decimals = 0, .suffix = " lx"}, bind(&Light::illuminance))
@@ -324,7 +344,7 @@ namespace vlx::editor
     void InspectorView::addPointLight()
     {
         using Light = components::PointLight;
-        PropertyList& list = addProperties(addRemovableSection<Light>("Point Light", icons::drawLight), k_nameWidth);
+        PropertyList& list = addProperties(addRemovableSection<Light>("Point Light", icons::drawLight));
 
         list.addColor("Color", bind(&Light::color));
         list.addNumber("Intensity", {.min = 0.0f, .max = 100000.0f, .speed = 0.1f, .decimals = 1, .suffix = " cd", .growing = true}, bind(&Light::intensity))
@@ -340,15 +360,15 @@ namespace vlx::editor
         const Property<float> inner = bind(&Light::innerConeAngle);
         const Property<float> outer = bind(&Light::outerConeAngle);
         const NumberStyle angle{.min = 0.0f, .max = 89.0f, .speed = 0.2f, .decimals = 1, .suffix = "\xC2\xB0"};
-        PropertyList& list = addProperties(addRemovableSection<Light>("Spot Light", icons::drawLight), k_nameWidth);
+        PropertyList& list = addProperties(addRemovableSection<Light>("Spot Light", icons::drawLight));
 
         list.addColor("Color", bind(&Light::color));
         list.addNumber("Intensity", {.min = 0.0f, .max = 100000.0f, .speed = 0.1f, .decimals = 1, .suffix = " cd", .growing = true}, bind(&Light::intensity))
             .describe("Luminous intensity in candela. Candle ~1, 800 lm bulb ~64");
         list.addNumber("Range", {.min = 0.01f, .max = 1000.0f, .speed = 0.05f, .suffix = " m"}, bind(&Light::range));
-        list.addNumber("Inner", angle, [inner] { return math::degrees(inner()); }, [inner, outer](float degrees) { inner() = std::min(math::radians(degrees), outer()); })
+        list.addNumber("Inner angle", angle, [inner] { return math::degrees(inner()); }, [inner, outer](float degrees) { inner() = std::min(math::radians(degrees), outer()); })
             .describe("Half of the angle that gets the full light");
-        list.addNumber("Outer", angle, [outer] { return math::degrees(outer()); }, [inner, outer](float degrees) { outer() = std::max(math::radians(degrees), inner()); })
+        list.addNumber("Outer angle", angle, [outer] { return math::degrees(outer()); }, [inner, outer](float degrees) { outer() = std::max(math::radians(degrees), inner()); })
             .describe("Half of the angle where the light ends");
         list.addCheckbox("Shadows", bind(&Light::castShadow))
             .describe("Shadows get blurry when the outer cone is wider than about 60 degrees.");
@@ -358,33 +378,31 @@ namespace vlx::editor
     {
         using Sky = components::Sky;
         const NumberStyle share{.min = 0.0f, .max = 1.0f, .speed = 0.005f};
-        PropertyList& list = addProperties(addRemovableSection<Sky>("Sky", icons::drawSky), k_nameWidth);
+        PropertyList& list = addProperties(addRemovableSection<Sky>("Sky", icons::drawSky));
 
         list.addNumber("Haze", {.min = 0.0f, .max = 20.0f, .speed = 0.01f}, bind(&Sky::haze))
             .describe("Dust and moisture in the air. Clear day ~1, hazy ~4, 0 is pure blue air");
-        list.addColor("Ground", bind(&Sky::groundColor))
+        list.addColor("Ground color", bind(&Sky::groundColor))
             .describe("Average colour of the land far away.\nIt tints the horizon and the light that comes from below.");
         list.addNumber("Sun size", {.min = 0.05f, .max = 20.0f, .speed = 0.005f, .suffix = "\xC2\xB0"}, bind(&Sky::sunDiskSize))
             .describe("Diameter of the sun disk in the sky. The real sun is 0.545\xC2\xB0.\nIts direction and brightness come from the directional light.");
-        list.addNumber("Clouds", share, bind(&Sky::cloudCoverage))
+        list.addNumber("Cloud cover", share, bind(&Sky::cloudCoverage))
             .describe("How much of the sky the low clouds cover. 0 = none, 0.4 = scattered, 1 = overcast");
-        list.addNumber("Density", {.min = 0.0f, .max = 4.0f, .speed = 0.01f}, bind(&Sky::cloudDensity));
-        list.addNumber("Altitude", {.min = 200.0f, .max = 6000.0f, .speed = 10.0f, .decimals = 0, .suffix = " m"}, bind(&Sky::cloudAltitude))
+        list.addNumber("Cloud density", {.min = 0.0f, .max = 4.0f, .speed = 0.01f}, bind(&Sky::cloudDensity));
+        list.addNumber("Cloud altitude", {.min = 200.0f, .max = 6000.0f, .speed = 10.0f, .decimals = 0, .suffix = " m"}, bind(&Sky::cloudAltitude))
             .describe("Height of the bottom of the low clouds");
-        list.addNumber("Cirrus", share, bind(&Sky::highClouds))
+        list.addNumber("High clouds", share, bind(&Sky::highClouds))
             .describe("Thin high clouds at 9 km. They stay lit after sunset");
-        list.addNumber("Wind", {.min = 0.0f, .max = 200.0f, .speed = 0.1f, .decimals = 1, .suffix = " m/s"}, bind(&Sky::windSpeed));
-        list.addNumber("Wind dir", {.min = -360.0f, .max = 360.0f, .speed = 0.5f, .decimals = 0, .suffix = "\xC2\xB0"}, bind(&Sky::windDirection))
+        list.addNumber("Wind speed", {.min = 0.0f, .max = 200.0f, .speed = 0.1f, .decimals = 1, .suffix = " m/s"}, bind(&Sky::windSpeed));
+        list.addNumber("Wind direction", {.min = -360.0f, .max = 360.0f, .speed = 0.5f, .decimals = 0, .suffix = "\xC2\xB0"}, bind(&Sky::windDirection))
             .describe("Direction the clouds move to. 0\xC2\xB0 = +X, 90\xC2\xB0 = +Z");
     }
 
     void InspectorView::addLightProbes()
     {
-        constexpr float k_wideNameWidth = 104.0f;
-
         using Probes = components::LightProbes;
         const NumberStyle strength{.min = 0.0f, .max = 4.0f, .speed = 0.01f};
-        PropertyList& list = addProperties(addRemovableSection<Probes>("Light Probes", icons::drawLightProbes), k_wideNameWidth);
+        PropertyList& list = addProperties(addRemovableSection<Probes>("Light Probes", icons::drawLightProbes));
 
         list.addChoice("Spacing", {0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f}, " m", bind(&Probes::spacing))
             .describe("Distance between probes. Closer catches smaller rooms and thinner walls, half the distance is 8 times the probes.\nA new value starts all probes again.");
@@ -398,12 +416,42 @@ namespace vlx::editor
             .describe("How strongly a probe behind a wall is ignored. 0 lets light through walls.");
         list.addNumber("Reaction speed", {.min = 0.1f, .max = 60.0f, .speed = 0.05f, .decimals = 1}, bind(&Probes::reactionSpeed))
             .describe("How fast the light follows a change. At 4 it takes about a second.");
+
+        addProbeFill(list);
+    }
+
+    void InspectorView::addProbeFill(PropertyList& list)
+    {
+        PropertyRow& row = list.addRow("Whole scene");
+        auto& button = row.getContent().add<ui::Button>("");
+        button.setStretch(1.0f);
+        button.onClicked = [this]
+        {
+            if(m_probeFill.isFilling())
+                m_probeFill.stop();
+            else
+                m_probeFill.start();
+        };
+
+        row.describe("Takes the pictures of every place next to a surface now, so nothing has to fill in while you fly or play.\nIt starts at the camera, goes through every opening and then looks for closed rooms. After that it calculates the light everywhere, meanwhile the viewport stands still.\nPictures and light are saved with the scene. After a change of the scene or the sun press it again, only missing pictures are taken.");
+        row.onUpdate = [this, &button]
+        {
+            const bool filling = m_probeFill.isFilling();
+            const std::string text = filling ? "Stop" : "Fill Whole Scene";
+            button.setEnabled(filling || m_probeFill.findObstacle().empty());
+
+            if(text != button.getText())
+                button.setText(text);
+        };
+
+        list.addText([this] { return m_probeFill.describe(); })
+            .describe("Each place takes about 14 KB on the disk, 5 GB of the disk always stay free.\nA scene without a file has to fit into Edit > Settings > Light probes > Memory for visited places, so save it first.\nA larger Spacing needs far fewer places, twice the distance about a quarter.");
     }
 
     void InspectorView::addFog()
     {
         using Fog = components::Fog;
-        PropertyList& list = addProperties(addRemovableSection<Fog>("Fog", icons::drawFog), k_nameWidth);
+        PropertyList& list = addProperties(addRemovableSection<Fog>("Fog", icons::drawFog));
 
         list.addColor("Color", bind(&Fog::color))
             .describe("Colour of the fog itself. Its light comes from the sun, the sky and lamps, so at night it only glows near lamps.");
@@ -411,7 +459,7 @@ namespace vlx::editor
             .describe("How thick the fog is. 0.02 = you see about 200 m, twice as much = half as far. 0 = no fog");
         list.addNumber("Height", {.min = -10000.0f, .max = 10000.0f, .speed = 0.05f, .suffix = " m"}, bind(&Fog::height))
             .describe("Below this height the fog is at full density, above it gets thinner.");
-        list.addNumber("Fade", {.min = 0.01f, .max = 10000.0f, .speed = 0.05f, .suffix = " m"}, bind(&Fog::fade))
+        list.addNumber("Fade distance", {.min = 0.01f, .max = 10000.0f, .speed = 0.05f, .suffix = " m"}, bind(&Fog::fade))
             .describe("How far above the height only a third of the fog is left.\nSmall = mist that lies on the ground, large = fog up to the sky.");
         list.addNumber("Sun glow", {.min = 0.0f, .max = 0.95f, .speed = 0.005f}, bind(&Fog::sunGlow))
             .describe("How strongly the fog glows around the sun and around lamps. 0 = equally bright on all sides");
@@ -420,12 +468,12 @@ namespace vlx::editor
     void InspectorView::addWind()
     {
         using Wind = components::Wind;
-        PropertyList& list = addProperties(addRemovableSection<Wind>("Wind", icons::drawWind), k_nameWidth);
+        PropertyList& list = addProperties(addRemovableSection<Wind>("Wind", icons::drawWind));
 
         list.addNumber("Direction", {.min = -360.0f, .max = 360.0f, .speed = 0.5f, .decimals = 0, .suffix = "\xC2\xB0"}, bind(&Wind::direction))
             .describe("Where the wind blows to. 0\xC2\xB0 = +X, 90\xC2\xB0 = +Z");
         list.addNumber("Strength", {.min = 0.0f, .max = 60.0f, .speed = 0.05f, .decimals = 1, .suffix = " m/s"}, bind(&Wind::strength))
-            .describe("Light breeze ~2, fresh wind ~8, storm ~20, 0 = no wind.\nOnly meshes with a Sway above 0 bend and only materials with a Flutter above 0 tremble, see the Import Settings of the model.\nThe clouds have their own wind in the Sky.");
+            .describe("Light breeze ~2, fresh wind ~8, storm ~20, 0 = no wind.\nOnly meshes with a Sway above 0 bend (Import Settings of the model) and only materials with a Flutter above 0 tremble (material file).\nThe clouds have their own wind in the Sky.");
         list.addNumber("Gusts", {.min = 0.0f, .max = 1.0f, .speed = 0.005f}, bind(&Wind::gusts))
             .describe("Waves of strong and weak wind that travel through the scene.\n0 = the same wind everywhere, 1 = from nearly calm to nearly twice the Strength.");
     }
@@ -436,13 +484,13 @@ namespace vlx::editor
         const Property<bool> kinematic = bind(&Body::kinematic);
         const auto isDynamic = [kinematic] { return !kinematic(); };
         const NumberStyle damping{.min = 0.0f, .max = 100.0f, .speed = 0.005f};
-        PropertyList& list = addProperties(addRemovableSection<Body>("Rigid Body", icons::drawRigidBody), k_physicsNameWidth);
+        PropertyList& list = addProperties(addRemovableSection<Body>("Rigid Body", icons::drawRigidBody));
 
         list.addText([] { return "Needs a collider, here or in a child"; })
             .showIf([entity = m_entity] { return !hasCollider(entity); });
         list.addNumber("Mass", {.min = 0.001f, .max = 1000000.0f, .speed = 0.05f, .suffix = " kg", .growing = true}, bind(&Body::mass))
             .enableIf(isDynamic);
-        list.addNumber("Gravity", {.min = -100.0f, .max = 100.0f, .speed = 0.01f, .suffix = " x"}, bind(&Body::gravityScale))
+        list.addNumber("Gravity scale", {.min = -100.0f, .max = 100.0f, .speed = 0.01f, .suffix = " x"}, bind(&Body::gravityScale))
             .describe("How strongly gravity pulls this body. 1 = normal, 0 = floats, below 0 = falls up")
             .enableIf(isDynamic);
         list.addNumber("Damping", damping, bind(&Body::linearDamping))
@@ -453,7 +501,7 @@ namespace vlx::editor
             .enableIf(isDynamic);
         list.addCheckbox("Kinematic", kinematic)
             .describe("Only scripts move it, not physics. It pushes and carries other bodies.\nMove it in onFixedUpdate, otherwise bodies on it slide.");
-        list.addCheckbox("Fast", bind(&Body::continuousCollision))
+        list.addCheckbox("Fast object", bind(&Body::continuousCollision))
             .describe("For small fast things like bullets: checks the whole way, so they do not fly through thin walls. Costs more.")
             .enableIf(isDynamic);
     }
@@ -463,7 +511,7 @@ namespace vlx::editor
         using Box = components::BoxCollider;
         const Property<math::Vec3> center = bind(&Box::center);
         const Property<math::Vec3> size = bind(&Box::size);
-        PropertyList& list = addProperties(addRemovableSection<Box>("Box Collider", icons::drawCollider), k_physicsNameWidth);
+        PropertyList& list = addProperties(addRemovableSection<Box>("Box Collider", icons::drawCollider));
 
         list.addVector("Center", {.speed = 0.01f}, center, [center](math::Vec3 value) { center() = value; }, [this, center] { center() = fitCollider().getBox().center; });
         list.addVector("Size", {.min = 0.001f, .speed = 0.01f}, size, [size](math::Vec3 value) { size() = value; }, [this, size] { size() = fitCollider().getBox().size; })
@@ -475,7 +523,7 @@ namespace vlx::editor
     {
         using Sphere = components::SphereCollider;
         const Property<math::Vec3> center = bind(&Sphere::center);
-        PropertyList& list = addProperties(addRemovableSection<Sphere>("Sphere Collider", icons::drawCollider), k_physicsNameWidth);
+        PropertyList& list = addProperties(addRemovableSection<Sphere>("Sphere Collider", icons::drawCollider));
 
         list.addVector("Center", {.speed = 0.01f}, center, [center](math::Vec3 value) { center() = value; }, [this, center] { center() = fitCollider().getSphere().center; });
         list.addNumber("Radius", {.min = 0.001f, .max = 100000.0f, .speed = 0.01f, .decimals = 3, .suffix = " m"}, bind(&Sphere::radius))
@@ -488,7 +536,7 @@ namespace vlx::editor
         using Capsule = components::CapsuleCollider;
         const Property<math::Vec3> center = bind(&Capsule::center);
         const NumberStyle length{.min = 0.001f, .max = 100000.0f, .speed = 0.01f, .decimals = 3, .suffix = " m"};
-        PropertyList& list = addProperties(addRemovableSection<Capsule>("Capsule Collider", icons::drawCollider), k_physicsNameWidth);
+        PropertyList& list = addProperties(addRemovableSection<Capsule>("Capsule Collider", icons::drawCollider));
 
         list.addVector("Center", {.speed = 0.01f}, center, [center](math::Vec3 value) { center() = value; }, [this, center] { center() = fitCollider().getCapsule().center; });
         list.addNumber("Radius", length, bind(&Capsule::radius));
@@ -602,7 +650,7 @@ namespace vlx::editor
         addMenuItem<components::Fog>(menu, "Fog", sceneHas<components::Fog>(entity) ? inScene : "")
             .setTooltip("Fog over the whole scene, or mist that lies on the ground.\nOne is enough, it does not matter where: the height is a setting of the fog.\nAdd Light Probes too, so that the fog in closed rooms gets as dark as the room.");
         addMenuItem<components::Wind>(menu, "Wind", sceneHas<components::Wind>(entity) ? inScene : "")
-            .setTooltip("Bends the plants of the whole scene. One is enough, it does not matter where.\nChoose the plants in the Import Settings of their model: Meshes > Sway bends them, Materials > Flutter makes their leaves tremble.");
+            .setTooltip("Bends the plants of the whole scene. One is enough, it does not matter where.\nSway bends a plant: Import Settings of its model > Meshes.\nFlutter makes its leaves tremble: open its material file.");
     }
 
     void InspectorView::fillScriptMenu(ui::Menu& menu)
@@ -674,9 +722,9 @@ namespace vlx::editor
         return section;
     }
 
-    PropertyList& InspectorView::addProperties(ui::Section& section, float nameWidth)
+    PropertyList& InspectorView::addProperties(ui::Section& section)
     {
-        m_lists.push_back(&section.getContent().add<PropertyList>(nameWidth));
+        m_lists.push_back(&section.getContent().add<PropertyList>(k_nameWidth));
         return *m_lists.back();
     }
 

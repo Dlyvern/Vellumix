@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace vlx::gpu::vk
@@ -23,6 +24,8 @@ namespace vlx::gpu::vk
         uint32_t mipLevels{1};
         VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
         const void* data{nullptr};
+        uint64_t firstByte{0};
+        uint64_t byteCount{UINT64_MAX};
     };
 
     class Uploader
@@ -33,9 +36,11 @@ namespace vlx::gpu::vk
         Uploader(const Uploader&) = delete;
         Uploader& operator=(const Uploader&) = delete;
 
-        bool uploadTexture(const TextureUpload& upload);
+        std::optional<uint64_t> uploadTexture(const TextureUpload& upload);
         bool uploadBuffer(VkBuffer buffer, uint64_t offset, const void* data, uint64_t size);
 
+        void reserveRoom();
+        uint64_t getRoom();
         bool flush();
         void waitForAll();
 
@@ -43,6 +48,7 @@ namespace vlx::gpu::vk
         static constexpr uint64_t k_batchSize = 8 * 1024 * 1024;
         static constexpr uint64_t k_copyAlignment = 16;
         static constexpr size_t k_maxBatches = 4;
+        static constexpr uint64_t k_largestRow = 256 * 1024;
 
         struct Batch
         {
@@ -62,6 +68,7 @@ namespace vlx::gpu::vk
         bool createBatch();
         void destroyBatch(Batch& batch);
 
+        bool readProgress();
         Batch* findFreeBatch();
         Batch* beginBatch();
         Batch* prepare(uint64_t size);

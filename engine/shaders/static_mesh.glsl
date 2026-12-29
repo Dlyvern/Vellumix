@@ -86,6 +86,24 @@ float sunShadowOn(Surface surface)
     return min(sunShadowHere(sunShinesThrough ? -surface.geometricNormal : surface.geometricNormal), contactShadow());
 }
 
+SoftSurface makeSoftSurface(Surface surface, Shading shading)
+{
+    SoftSurface soft;
+    soft.position = surface.position;
+    soft.view = shading.v;
+    soft.normal = surface.normal;
+    soft.geometricNormal = surface.geometricNormal;
+    soft.openDirection = surface.openDirection;
+    soft.diffuse = surface.albedo * (1.0 - surface.metallic);
+    soft.f0 = shading.f0;
+    soft.roughness = shading.roughness;
+    soft.openness = surface.occlusion;
+    soft.shinesThrough = surface.shinesThrough;
+    soft.subsurface = surface.subsurface;
+
+    return soft;
+}
+
 MeshSurface loadMeshSurface()
 {
     MaterialData material = pc.materials.items[inMaterialIndex];

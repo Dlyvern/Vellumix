@@ -99,7 +99,7 @@ namespace vlx::ui
 
         virtual void onDraw(Canvas& canvas) {}
         virtual Modifiers getModifiers() const;
-        virtual bool onScroll(float delta) { return false; }
+        virtual bool onScroll(math::Vec2 position, float delta) { return false; }
         virtual void onMouseEnter() {}
         virtual void onMouseLeave() {}
         virtual void onMouseMove(math::Vec2 position) {}

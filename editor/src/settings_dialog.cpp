@@ -7,11 +7,11 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <memory>
-#include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace vlx::editor
 {
@@ -24,24 +24,21 @@ namespace vlx::editor
         constexpr float k_gap = 12.0f;
         constexpr float k_pagesWidth = 170.0f;
         constexpr double k_megabyte = 1024.0 * 1024.0;
-
-        constexpr std::array<const char*, 5> k_pageNames{"Display", "Quality", "Scene look", "Light probes", "Debugging"};
-
-        constexpr std::array<const char*, 5> k_pageNotes{
-            "How frames get onto the monitor.",
-            "What the picture costs. The highest level is always the full picture.",
-            "Brightness, colours and glow of the picture.",
-            "Light that bounces off walls and comes in through windows. Spacing and strengths are set on the Light Probes component, because they belong to the scene.",
-            "For finding problems. Nothing on this page is saved."};
+        constexpr math::Vec2 k_groupPadding{0.0f, 8.0f};
+        constexpr const char* k_separator = " \xC2\xB7 ";
+        constexpr std::array<const char*, 5> k_presetNames{"Default", "Low", "Medium", "High", "Ultra"};
     } //namespace
 
-    const std::array<SettingsDialog::Preset, 4> SettingsDialog::k_presets{{
-        {"Low", engine::Upscaling::Performance, 1024, 512, engine::SoftSunQuality::Low, engine::ContactShadowQuality::Low, engine::AmbientOcclusionQuality::Low, engine::ReflectionQuality::Low, engine::BouncedLightQuality::Low, engine::CloudQuality::Low, engine::FogQuality::Low, engine::WindShadowQuality::Low, engine::DetailLevel::Low},
-        {"Medium", engine::Upscaling::Quality, 2048, 512, engine::SoftSunQuality::Medium, engine::ContactShadowQuality::Medium, engine::AmbientOcclusionQuality::Medium, engine::ReflectionQuality::Medium, engine::BouncedLightQuality::Medium, engine::CloudQuality::Medium, engine::FogQuality::Medium, engine::WindShadowQuality::Medium, engine::DetailLevel::Normal},
-        {"High", engine::Upscaling::Off, 2048, 1024, engine::SoftSunQuality::High, engine::ContactShadowQuality::High, engine::AmbientOcclusionQuality::High, engine::ReflectionQuality::High, engine::BouncedLightQuality::High, engine::CloudQuality::High, engine::FogQuality::High, engine::WindShadowQuality::High, engine::DetailLevel::High},
-        {"Ultra", engine::Upscaling::Off, 4096, 2048, engine::SoftSunQuality::High, engine::ContactShadowQuality::High, engine::AmbientOcclusionQuality::High, engine::ReflectionQuality::High, engine::BouncedLightQuality::High, engine::CloudQuality::High, engine::FogQuality::High, engine::WindShadowQuality::High, engine::DetailLevel::Full}}};
+    const std::array<SettingsDialog::PageText, 7> SettingsDialog::k_pages{{
+        {"Editor", "Display", "How frames get onto the monitor. Only for you, on this computer."},
+        {"Editor", "Quality", "What the picture costs in the editor, only for you. The highest level is always the full picture."},
+        {"Editor", "Light probes", "Light that bounces off walls and comes in through windows, only for you. Spacing and strengths are set on the Light Probes component, because they belong to the scene."},
+        {"Editor", "Debugging", "For finding problems. Nothing on this page is saved."},
+        {"This game", "Look", "Brightness, colours and glow of the picture. Saved in the project, so everybody who opens it sees the same."},
+        {"This game", "Quality", "What this game starts with. Saved in the project. Where you chose something else for the editor, you see your own choice."},
+        {"This game", "Light probes", "What this game starts with. Saved in the project. Where you chose something else for the editor, you see your own choice."}}};
 
-    SettingsDialog::SettingsDialog(EditorSettings& settings, const gpu::Device& device, const gpu::Swapchain& swapchain, const ui::Font& font, const ui::Font& titleFont) : ui::Dialog("Settings"), m_settings(settings), m_device(device), m_swapchain(swapchain), m_font(font)
+    SettingsDialog::SettingsDialog(EditorSettings& settings, engine::SettingsLayers& layers, const gpu::Device& device, const gpu::Swapchain& swapchain, const ui::Font& font, const ui::Font& titleFont) : ui::Dialog("Settings"), m_settings(settings), m_layers(layers), m_device(device), m_swapchain(swapchain), m_font(font), m_titleFont(titleFont)
     {
         setTitleFont(titleFont);
         setWidth(k_width);
@@ -56,22 +53,7 @@ namespace vlx::editor
         body.setLayout({ui::Direction::Row, k_gap});
         body.setStretch(1.0f);
 
-        m_pages = &body.add<ui::TreeView>();
-        m_pages->setSize({k_pagesWidth, 0.0f});
-
-        for(size_t i = 0; i < k_pageNames.size(); ++i)
-            m_pages->addItem(k_pageNames[i]).setId(i);
-
-        m_pages->onSelected = [this](ui::TreeItem* item)
-        {
-            if(!item)
-                return;
-
-            m_page = static_cast<Page>(item->getId());
-            m_search->setText("");
-            m_area->setScroll(0.0f);
-            showRows();
-        };
+        addPages(body);
 
         auto& side = body.add<ui::Widget>();
         side.setLayout({ui::Direction::Column, k_gap});
@@ -85,12 +67,7 @@ namespace vlx::editor
         m_heading->setStretch(1.0f);
 
         m_resetPage = &header.add<ui::Button>("Reset this page");
-        m_resetPage->onClicked = [this]
-        {
-            for(const Entry& entry : m_entries)
-                if(entry.page == m_page && entry.row->isChanged())
-                    entry.row->reset();
-        };
+        m_resetPage->onClicked = [this] { resetPage(); };
 
         m_note = &side.add<ui::Label>("");
         m_note->setStyle(ui::TextStyle::Dim);
@@ -101,11 +78,16 @@ namespace vlx::editor
         m_area->setStretch(1.0f);
         m_area->getContent().setLayout({ui::Direction::Column});
 
-        addDisplay();
-        addQuality();
-        addSceneLook();
-        addLightProbes();
+        addDisplay(Page::Display);
+        addGpu();
+        addQuality(Page::Quality);
+        addLightProbes(Page::LightProbes);
         addDebugging();
+        addSceneLook();
+        addGroup(Page::GameQuality, "Display");
+        addDisplay(Page::GameQuality);
+        addQuality(Page::GameQuality);
+        addLightProbes(Page::GameLightProbes);
 
         m_empty = &m_area->getContent().add<ui::Label>("No setting matches this search");
         m_empty->setStyle(ui::TextStyle::Dim);
@@ -133,6 +115,7 @@ namespace vlx::editor
         if(const ui::Widget* parent = getParent())
             setContentHeight(std::clamp(parent->getSize().y - k_windowMargin, k_minHeight, k_height));
 
+        readLayers();
         showRows();
         open();
         m_search->requestFocus();
@@ -143,7 +126,7 @@ namespace vlx::editor
         if(!isOpen())
             return;
 
-        bool pageChanged = false;
+        bool pageChanged = hasPresets(m_page) && m_layers.hasOwnQuality(getLayer(m_page));
 
         for(const Entry& entry : m_entries)
         {
@@ -160,29 +143,66 @@ namespace vlx::editor
 
     }
 
+    void SettingsDialog::addPages(ui::Widget& parent)
+    {
+        m_pages = &parent.add<ui::TreeView>();
+        m_pages->setSize({k_pagesWidth, 0.0f});
+
+        ui::TreeItem* place = nullptr;
+
+        for(size_t i = 0; i < k_pages.size(); ++i)
+        {
+            if(!place || place->getText() != k_pages[i].place)
+            {
+                place = &m_pages->addItem(k_pages[i].place);
+                place->setOpen(true);
+            }
+
+            ui::TreeItem& item = place->addItem(k_pages[i].name);
+            item.setId(i);
+            m_pageItems.push_back(&item);
+        }
+
+        m_pages->setSelected(m_pageItems[static_cast<size_t>(m_page)]);
+        m_pages->onSelected = [this](ui::TreeItem* item)
+        {
+            if(!item)
+                return;
+
+            if(item->getChildCount() > 0)
+            {
+                item = &item->getChild(0);
+                m_pages->setSelected(item);
+            }
+
+            m_page = static_cast<Page>(item->getId());
+            m_search->setText("");
+            m_area->setScroll(0.0f);
+            showRows();
+        };
+    }
+
     void SettingsDialog::addPresets(ui::Widget& parent)
     {
         constexpr float k_buttonGap = 6.0f;
 
         m_presetBar = &parent.add<ui::Widget>();
         m_presetBar->setLayout({ui::Direction::Row, k_buttonGap, {}, ui::Align::Center});
-        m_presetBar->setTooltip("Sets upscaling, model and shadow detail, both shadow resolutions, soft shadow quality, contact shadow quality, ambient occlusion quality, reflection quality, bounced light quality, cloud quality, fog quality and wind shadow quality at once. It does not switch soft sun shadows, contact shadows, reflections or bounced light on or off.\nEvery value can still be changed afterwards.");
+        m_presetBar->setTooltip("Sets upscaling, model and shadow detail, both shadow resolutions and the quality of soft shadows, contact shadows, wind shadows, ambient occlusion, reflections, bounced light, clouds and fog at once.\nLow also switches soft sun shadows, contact shadows, reflections and bounced light off. The other levels do not switch them on again.\nDefault = your choices are removed: the editor uses what the game uses, and the game uses what Vellumix uses.\nEvery value can still be changed afterwards.");
         m_presetBar->add<ui::Label>("Overall quality").setStyle(ui::TextStyle::Dim);
 
-        for(size_t i = 0; i < k_presets.size(); ++i)
+        for(size_t i = 0; i < k_presetNames.size(); ++i)
         {
-            m_presetButtons[i] = &m_presetBar->add<ui::Button>(k_presets[i].name);
-            m_presetButtons[i]->onClicked = [this, i] { applyPreset(k_presets[i]); };
+            m_presetButtons[i] = &m_presetBar->add<ui::Button>(k_presetNames[i]);
+            m_presetButtons[i]->onClicked = [this, i] { applyLevel(i > 0 ? std::optional(i - 1) : std::nullopt); };
         }
 
         m_customPreset = &m_presetBar->add<ui::Label>("Custom");
         m_customPreset->setStyle(ui::TextStyle::Accent);
     }
 
-    void SettingsDialog::addDisplay()
+    void SettingsDialog::addDisplay(Page page)
     {
-        using S = EditorSettings;
-
         const auto reportDisplay = [this]
         {
             if(onDisplayChanged)
@@ -201,18 +221,20 @@ namespace vlx::editor
             return "Unknown";
         };
 
-        addToggle(Page::Display, "Vsync", "Waits for the monitor before a frame is shown. No tearing, and the frame rate stops at the rate of the monitor.", [](S& s) -> bool& { return s.vsync; })
+        addToggle(page, "vsync", "Vsync", "Waits for the monitor before a frame is shown. No tearing, and the frame rate stops at the rate of the monitor.")
             .afterEdit(reportDisplay);
-        addNumber<int>(Page::Display, "Frame rate limit", "0 = no limit. Keeps the GPU and the fans calm when Vsync is off.", {.min = 0.0f, .max = 1000.0f, .speed = 1.0f, .decimals = 0, .suffix = " fps"}, [](S& s) -> int& { return s.maxFps; })
+        addNumber(page, "max_fps", "Frame rate limit", "0 = no limit. Keeps the GPU and the fans calm when Vsync is off.", {.speed = 1.0f, .decimals = 0, .suffix = " fps"})
             .afterEdit(reportDisplay);
-        addStatus(Page::Display, "Present mode", "How the graphics card hands frames to the monitor right now. It follows Vsync.", getPresentMode);
-        addGpu();
+
+        if(page == Page::Display)
+            addStatus(page, "Present mode", "How the graphics card hands frames to the monitor right now. It follows Vsync.", getPresentMode);
     }
 
     void SettingsDialog::addGpu()
     {
+        const engine::Setting& setting = engine::getSetting("gpu");
         SettingRow& row = addRow(Page::Display, "Graphics card", "Every card of this computer that can run the editor. Automatic prefers a dedicated card. The editor starts again after a change.");
-        bind<std::string>(row, [](EditorSettings& s) -> std::string& { return s.gpu; });
+        bind(row, Page::Display, setting);
 
         const std::vector<std::string>& names = m_device.getGpuNames();
 
@@ -222,9 +244,9 @@ namespace vlx::editor
         auto& box = row.getContent().add<ui::ComboBox>();
         box.setItems(std::move(items));
         box.setStretch(1.0f);
-        box.onSelected = [this, &row, &names](size_t index)
+        box.onSelected = [this, &row, &names, &setting](size_t index)
         {
-            m_settings.gpu = index > 0 ? names[index - 1] : "";
+            edit(Page::Display, setting, index > 0 ? names[index - 1] : std::string());
             row.reportEdit();
         };
 
@@ -243,166 +265,228 @@ namespace vlx::editor
         });
     }
 
-    void SettingsDialog::addQuality()
+    void SettingsDialog::addQuality(Page page)
     {
-        using S = EditorSettings;
-        using Occlusion = engine::AmbientOcclusionSettings;
-        using Mirrors = engine::ReflectionSettings;
+        const auto needs = [this, page](auto isUsed, const char* obstacle)
+        {
+            return [this, page, isUsed, obstacle]() -> std::string { return isUsed(getShown(page)) ? "" : obstacle; };
+        };
 
-        const auto needsUpscaling = [this]() -> std::string { return m_settings.upscaling == engine::Upscaling::Off ? "Only used while Upscaling is on." : ""; };
-        const auto needsSun = [this]() -> std::string { return m_settings.shadows.enabled ? "" : "Off, because Sun shadows is off."; };
-        const auto needsShadows = [this]() -> std::string { return m_settings.shadows.enabled || m_settings.shadows.localLights ? "" : "Off, because Sun shadows and Lamp shadows are off."; };
-        const auto needsOcclusion = [this]() -> std::string { return m_settings.ambientOcclusion.enabled ? "" : "Off, because Ambient occlusion is off."; };
-        const auto needsReflections = [this]() -> std::string { return m_settings.reflections.enabled ? "" : "Off, because Reflections is off."; };
-        const auto needsSoftSun = [this]() -> std::string { return m_settings.shadows.softSun && m_settings.shadows.enabled ? "" : "Off, because Soft sun shadows or Sun shadows is off."; };
-        const auto needsContactShadows = [this]() -> std::string { return m_settings.contactShadows.enabled && m_settings.shadows.enabled ? "" : "Off, because Contact shadows or Sun shadows is off."; };
+        const auto needsUpscaling = needs([](const engine::Settings& s) { return s.upscaling != engine::Upscaling::Off; }, "Only used while Upscaling is on.");
+        const auto needsNoUpscaling = needs([](const engine::Settings& s) { return s.upscaling == engine::Upscaling::Off; }, "Not used while Upscaling is on: it smooths the edges itself.");
+        const auto needsHistory = needs([](const engine::Settings& s) { return s.antiAliasing == engine::AntiAliasing::Taa || s.upscaling != engine::Upscaling::Off; }, "Only used with TAA or Upscaling.");
+        const auto needsSun = needs([](const engine::Settings& s) { return s.shadows.enabled; }, "Off, because Sun shadows is off.");
+        const auto needsLamps = needs([](const engine::Settings& s) { return s.shadows.localLights; }, "Off, because Lamp shadows is off.");
+        const auto needsShadows = needs([](const engine::Settings& s) { return s.shadows.enabled || s.shadows.localLights; }, "Off, because Sun shadows and Lamp shadows are off.");
+        const auto needsSoftSun = needs([](const engine::Settings& s) { return s.shadows.softSun && s.shadows.enabled; }, "Off, because Soft sun shadows or Sun shadows is off.");
+        const auto needsContactShadows = needs([](const engine::Settings& s) { return s.contactShadows.enabled && s.shadows.enabled; }, "Off, because Contact shadows or Sun shadows is off.");
+        const auto needsOcclusion = needs([](const engine::Settings& s) { return s.ambientOcclusion.enabled; }, "Off, because Ambient occlusion is off.");
+        const auto needsBouncedLight = needs([](const engine::Settings& s) { return s.bouncedLight.enabled; }, "Off, because Bounced light is off.");
+        const auto needsReflections = needs([](const engine::Settings& s) { return s.reflections.enabled; }, "Off, because Reflections is off.");
 
-        addOptions<engine::Upscaling>(Page::Quality, "Upscaling", "Draws the scene with fewer pixels and builds the full picture from the last frames. Faster, most of all at 4K. At 1080p the scene is drawn with 720 lines (Quality), 635 (Balanced) or 540 (Performance).", {"Off", "Quality", "Balanced", "Performance"}, [](S& s) -> engine::Upscaling& { return s.upscaling; });
-        addOptions<engine::UpscalingMethod>(Page::Quality, "Upscaler", "What builds the full picture. FSR 3.1 is from AMD and works on every graphics card. DLSS is from NVIDIA and needs an RTX card: if it can not start, this goes back to FSR and the console says why.", {"FSR 3.1", "DLSS"}, [](S& s) -> engine::UpscalingMethod& { return s.upscalingMethod; })
+        const std::vector<std::string> details{"Full", "High", "Normal", "Low"};
+        const std::vector<std::string> qualities{"Low", "Medium", "High"};
+
+        addGroup(page, "Picture");
+        addOptions(page, "upscaling", "Upscaling", "Draws the scene with fewer pixels and builds the full picture from the last frames. Faster, most of all at 4K. At 1080p the scene is drawn with 720 lines (Quality), 635 (Balanced) or 540 (Performance).", {"Off", "Quality", "Balanced", "Performance"});
+        addOptions(page, "upscaler", "Upscaler", "What builds the full picture. FSR 3.1 is from AMD and works on every graphics card. DLSS is from NVIDIA and needs an RTX card: if it can not start, this goes back to FSR and the console says why.", {"FSR 3.1", "DLSS"})
             .blockIf(needsUpscaling);
-        addOptions<engine::AntiAliasing>(Page::Quality, "Anti-aliasing", "Smooths the stairs on edges. FXAA finds edges in the finished picture and blends them: fast, a little softer. TAA mixes every frame with the ones before it: smoothest edges, less flicker.", {"Off", "FXAA", "TAA"}, [](S& s) -> engine::AntiAliasing& { return s.antiAliasing; })
-            .blockIf([this]() -> std::string { return m_settings.upscaling == engine::Upscaling::Off ? "" : "Not used while Upscaling is on: it smooths the edges itself."; });
-        addNumber<float>(Page::Quality, "Sharpness", "Makes the picture crisp again after TAA or Upscaling. 0 = off, 0.3 is natural, 1 is too much for most scenes.", {.min = 0.0f, .max = 1.0f, .speed = 0.005f}, [](S& s) -> float& { return s.sharpness; })
-            .blockIf([this]() -> std::string { return m_settings.antiAliasing == engine::AntiAliasing::Taa || m_settings.upscaling != engine::Upscaling::Off ? "" : "Only used with TAA or Upscaling."; });
-        addOptions<engine::DetailLevel>(Page::Quality, "Model detail", "When far away models switch to simpler versions. Full = never, every triangle is drawn: can be very slow in big scenes. High, Normal, Low = a simpler version may differ by half a pixel, one pixel or two pixels on the screen. Shadows and light probes have their own choice. Single meshes can be changed in the import settings of their model.", {"Full", "High", "Normal", "Low"}, [](S& s) -> engine::DetailLevel& { return s.modelDetail; });
+        addNumber(page, "render_scale", "Render scale", "How many pixels of the picture are drawn, per side. 50 % draws only every fourth pixel and stretches the result: much faster, but blurry. Upscaling looks better for the same number of pixels, so try that first. Both together are the fastest.", {.speed = 0.25f, .decimals = 0, .suffix = " %"});
+        addOptions(page, "anti_aliasing", "Anti-aliasing", "Smooths the stairs on edges. FXAA finds edges in the finished picture and blends them: fast, a little softer. TAA mixes every frame with the ones before it: smoothest edges, less flicker.", {"Off", "FXAA", "TAA"})
+            .blockIf(needsNoUpscaling);
+        addNumber(page, "sharpness", "Sharpness", "Makes the picture crisp again after TAA or Upscaling. 0 = off, 0.3 is natural, 1 is too much for most scenes.", {.speed = 0.005f})
+            .blockIf(needsHistory);
+        addToggle(page, "bloom", "Bloom", "Bright things get a soft glow around them. How strong and how wide is set in This game > Look.");
 
-        addToggle(Page::Quality, "Sun shadows", "Shadows of the sun.", [](S& s) -> bool& { return s.shadows.enabled; });
-        addChoice<uint32_t>(Page::Quality, "Sun shadow resolution", "Sharper shadow edges. The sun has 4 shadow maps of this size: 2048 takes 64 MB of video memory, 4096 takes 256 MB.", {512, 1024, 2048, 4096}, "", [](S& s) -> uint32_t& { return s.shadows.resolution; })
-            .blockIf(needsSun);
-        addOptions<engine::DetailLevel>(Page::Quality, "Shadow detail", "When models switch to simpler versions in the shadows of the sun and of lamps. Full = never, every triangle is drawn: can be very slow in big scenes. High, Normal, Low = a simpler version may differ by half a pixel, one pixel or two pixels of the shadow picture.", {"Full", "High", "Normal", "Low"}, [](S& s) -> engine::DetailLevel& { return s.shadows.detail; })
+        addGroup(page, "Models");
+        addOptions(page, "model_detail", "Model detail", "When far away models switch to simpler versions. Full = never, every triangle is drawn: can be very slow in big scenes. High, Normal, Low = a simpler version may differ by half a pixel, one pixel or two pixels on the screen. Shadows and light probes have their own choice. Single meshes can be changed in the import settings of their model.", details);
+
+        addGroup(page, "Textures");
+        addOptions(page, "texture_quality", "Texture quality", "The largest size a texture may have, on its longer side: 2048 pixels (High), 1024 (Normal) or 512 (Low). Full = as large as the file. Smaller textures need much less video memory and load faster, but look blurry from close up. The files are not changed.", details);
+
+        addGroup(page, "Shadows");
+        addOptions(page, "shadow_detail", "Shadow detail", "When models switch to simpler versions in the shadows of the sun and of lamps. Full = never, every triangle is drawn: can be very slow in big scenes. High, Normal, Low = a simpler version may differ by half a pixel, one pixel or two pixels of the shadow picture.", details)
             .blockIf(needsShadows);
-        addNumber<float>(Page::Quality, "Sun shadow distance", "Things farther away than this have no sun shadow.", {.min = 1.0f, .max = 2000.0f, .speed = 1.0f, .decimals = 0, .suffix = " m"}, [](S& s) -> float& { return s.shadows.distance; })
+        addOptions(page, "wind_shadow_quality", "Wind shadow quality", "How often the shadows of lamps, and of the sun in the fog, are drawn again while the wind moves the plants in them: every fourth frame, every second or every frame. Less often is faster, but those shadows move in small steps. The sun shadows on the ground always move in every frame. Costs nothing without wind.", qualities);
+
+        addGroup(page, "Sun shadows");
+        addToggle(page, "shadows", "Sun shadows", "Shadows of the sun.");
+        addChoice(page, "shadow_resolution", "Sun shadow resolution", "Sharper shadow edges. The sun has 4 shadow maps of this size: 2048 takes 64 MB of video memory, 4096 takes 256 MB.")
             .blockIf(needsSun);
-        addToggle(Page::Quality, "Soft sun shadows", "The farther away the thing that casts a sun shadow, the softer the edge, as in reality: sharp under a chair, blurry below a roof or a tree. How soft depends on \"Sun size\" on the Sky component. For the sun, not for lamps.", [](S& s) -> bool& { return s.shadows.softSun; })
+        addNumber(page, "shadow_distance", "Sun shadow distance", "Things farther away than this have no sun shadow.", {.speed = 1.0f, .decimals = 0, .suffix = " m"})
             .blockIf(needsSun);
-        addOptions<engine::SoftSunQuality>(Page::Quality, "Soft shadow quality", "Places looked at in the shadow map for every pixel in a soft edge: 24, 48 or 96. Fewer is faster, but wide edges get grainy.", {"Low", "Medium", "High"}, [](S& s) -> engine::SoftSunQuality& { return s.shadows.softSunQuality; })
+        addToggle(page, "soft_sun_shadows", "Soft sun shadows", "The farther away the thing that casts a sun shadow, the softer the edge, as in reality: sharp under a chair, blurry below a roof or a tree. How soft depends on \"Sun size\" on the Sky component. For the sun, not for lamps.")
+            .blockIf(needsSun);
+        addOptions(page, "soft_sun_shadow_quality", "Soft shadow quality", "Places looked at in the shadow map for every pixel in a soft edge: 24, 48 or 96. Fewer is faster, but wide edges get grainy.", qualities)
             .blockIf(needsSoftSun);
-        addToggle(Page::Quality, "Contact shadows", "Fine sun shadows right where things touch: under pebbles, bolts, leaves and the edge of a box. The normal sun shadow is too coarse for them and starts a little beside the object. Only what is on the screen can cast them. For the sun, not for lamps.", [](S& s) -> bool& { return s.contactShadows.enabled; })
+        addToggle(page, "contact_shadows", "Contact shadows", "Fine sun shadows right where things touch: under pebbles, bolts, leaves and the edge of a box. The normal sun shadow is too coarse for them and starts a little beside the object. Only what is on the screen can cast them. For the sun, not for lamps.")
             .blockIf(needsSun);
-        addOptions<engine::ContactShadowQuality>(Page::Quality, "Contact shadow quality", "Places looked at on the way to the sun, for every pixel: at most 16, 32 or 64. Fewer is faster, but thin things close to the camera lose their shadow.", {"Low", "Medium", "High"}, [](S& s) -> engine::ContactShadowQuality& { return s.contactShadows.quality; })
+        addOptions(page, "contact_shadow_quality", "Contact shadow quality", "Places looked at on the way to the sun, for every pixel: at most 16, 32 or 64. Fewer is faster, but thin things close to the camera lose their shadow.", qualities)
             .blockIf(needsContactShadows);
-        addToggle(Page::Quality, "Lamp shadows", "Shadows of spot and point lights. All of them share 32 tiles: a spot takes 1, a point light 6. Lights that are large and close to the camera come first, the rest shine without shadows.", [](S& s) -> bool& { return s.shadows.localLights; });
-        addChoice<uint32_t>(Page::Quality, "Lamp shadow resolution", "Per tile. 512 takes 32 MB of video memory, 1024 takes 128 MB, 2048 takes 512 MB. Nothing is allocated until a light needs it.", {512, 1024, 2048}, "", [](S& s) -> uint32_t& { return s.shadows.localResolution; })
-            .blockIf([this]() -> std::string { return m_settings.shadows.localLights ? "" : "Off, because Lamp shadows is off."; });
-        addOptions<engine::WindShadowQuality>(Page::Quality, "Wind shadow quality", "How often the shadows of lamps, and of the sun in the fog, are drawn again while the wind moves the plants in them: every fourth frame, every second or every frame. Less often is faster, but those shadows move in small steps. The sun shadows on the ground always move in every frame. Costs nothing without wind.", {"Low", "Medium", "High"}, [](S& s) -> engine::WindShadowQuality& { return s.shadows.windQuality; });
 
-        addToggle(Page::Quality, "Ambient occlusion", "Darkens corners, gaps and the ground under things, where little light from around gets in. Only the light of the sky, the light probes and the flat ambient light gets darker, never the light of the sun or a lamp.", [](S& s) -> bool& { return s.ambientOcclusion.enabled; });
-        addOptions<engine::AmbientOcclusionQuality>(Page::Quality, "Ambient occlusion quality", "Places looked at around every pixel: 16, 36 or 64. Lower is faster and more noisy.", {"Low", "Medium", "High"}, [](S& s) -> engine::AmbientOcclusionQuality& { return s.ambientOcclusion.quality; })
-            .blockIf(needsOcclusion);
-        addNumber<float>(Page::Quality, "Ambient occlusion strength", "1 = as dark as in reality, above it is a matter of taste, 0 = off.", {.min = 0.0f, .max = Occlusion::k_maxStrength, .speed = 0.01f}, [](S& s) -> float& { return s.ambientOcclusion.strength; })
-            .blockIf(needsOcclusion);
+        addGroup(page, "Lamp shadows");
+        addToggle(page, "local_shadows", "Lamp shadows", "Shadows of spot and point lights. All of them share 32 tiles: a spot takes 1, a point light 6. Lights that are large and close to the camera come first, the rest shine without shadows.");
+        addChoice(page, "local_shadow_resolution", "Lamp shadow resolution", "Per tile. 512 takes 32 MB of video memory, 1024 takes 128 MB, 2048 takes 512 MB. Nothing is allocated until a light needs it.")
+            .blockIf(needsLamps);
 
-        addToggle(Page::Quality, "Reflections", "Screen-space reflections (SSR). Shiny surfaces mirror the things around them: polished metal sharp, rougher surfaces soft. Only what is on the screen can be mirrored, elsewhere the soft reflection of the sky and the light probes stays. Slow in scenes full of shiny metal, most of all at 4K. Seen in the Lit view.", [](S& s) -> bool& { return s.reflections.enabled; });
-        addOptions<engine::ReflectionQuality>(Page::Quality, "Reflection quality", "High follows one ray for every pixel. Medium follows one ray for every four pixels and still smooths every pixel: small bumps in metal look smoother. Low does everything for every fourth pixel: fastest and takes the least video memory, but thin lines in shiny surfaces get stairs.", {"Low", "Medium", "High"}, [](S& s) -> engine::ReflectionQuality& { return s.reflections.quality; })
+        addGroup(page, "Light");
+        addToggle(page, "ambient_occlusion", "Ambient occlusion", "Darkens corners, gaps and the ground under things, where little light from around gets in. Only the light of the sky, the light probes and the flat ambient light gets darker, never the light of the sun or a lamp.");
+        addOptions(page, "ambient_occlusion_quality", "Ambient occlusion quality", "Places looked at around every pixel: 16, 36 or 64. Lower is faster and more noisy.", qualities)
+            .blockIf(needsOcclusion);
+        addToggle(page, "bounced_light", "Bounced light", "Screen-space bounced light (SSGI). Things that are close together light and colour each other: a red wall gives the floor a red glow, a lamp strip lights the wall beside it. Finer than the light probes. Only what is on the screen can do that, elsewhere the light of the probes and the sky stays. Seen in the Lit view.");
+        addOptions(page, "bounced_light_quality", "Bounced light quality", "High follows one ray for every pixel. Medium follows one ray for every four pixels, Low for every sixteen, and both smooth only every fourth pixel: faster, less video memory, softer in small corners.", qualities)
+            .blockIf(needsBouncedLight);
+
+        addGroup(page, "Reflections");
+        addToggle(page, "reflections", "Reflections", "Screen-space reflections (SSR). Shiny surfaces mirror the things around them: polished metal sharp, rougher surfaces soft. Only what is on the screen can be mirrored, elsewhere the soft reflection of the sky and the light probes stays. Slow in scenes full of shiny metal, most of all at 4K. Seen in the Lit view.");
+        addOptions(page, "reflection_quality", "Reflection quality", "High follows one ray for every pixel. Medium follows one ray for every four pixels and still smooths every pixel: small bumps in metal look smoother. Low does everything for every fourth pixel: fastest and takes the least video memory, but thin lines in shiny surfaces get stairs.", qualities)
             .blockIf(needsReflections);
-
-        addToggle(Page::Quality, "Bounced light", "Screen-space bounced light (SSGI). Things that are close together light and colour each other: a red wall gives the floor a red glow, a lamp strip lights the wall beside it. Finer than the light probes. Only what is on the screen can do that, elsewhere the light of the probes and the sky stays. Seen in the Lit view.", [](S& s) -> bool& { return s.bouncedLight.enabled; });
-        addOptions<engine::BouncedLightQuality>(Page::Quality, "Bounced light quality", "High follows one ray for every pixel. Medium follows one ray for every four pixels, Low for every sixteen, and both smooth only every fourth pixel: faster, less video memory, softer in small corners.", {"Low", "Medium", "High"}, [](S& s) -> engine::BouncedLightQuality& { return s.bouncedLight.quality; })
-            .blockIf([this]() -> std::string { return m_settings.bouncedLight.enabled ? "" : "Off, because Bounced light is off."; });
-
-        addOptions<engine::CloudQuality>(Page::Quality, "Cloud quality", "Steps through the cloud layer per pixel: 32, 56 or 96. Only matters in a scene with a Sky.", {"Low", "Medium", "High"}, [](S& s) -> engine::CloudQuality& { return s.sky.cloudQuality; });
-        addOptions<engine::FogQuality>(Page::Quality, "Fog quality", "How fine the light in the fog is worked out. Medium and Low are faster and need less video memory, sun rays and lamp cones get softer edges. Only matters in a scene with a Fog.", {"Low", "Medium", "High"}, [](S& s) -> engine::FogQuality& { return s.fog.quality; });
-        addToggle(Page::Quality, "Aerial perspective","Far geometry fades into the colour of the air. Needs a Sky in the scene.", [](S& s) -> bool& { return s.sky.aerialPerspective; });
-
-        addNumber<float>(Page::Quality, "Shadow detail near the camera", "0 spreads the shadow detail evenly over the distance, 1 puts most of it close to the camera. Old name: Split lambda.", {.min = 0.0f, .max = 1.0f, .speed = 0.005f}, [](S& s) -> float& { return s.shadows.splitLambda; })
-            .setAdvanced().blockIf(needsSun);
-        addNumber<float>(Page::Quality, "Shadow offset", "Lifts shadows off the surface so that no stripes appear. Too much and shadows come loose from the objects. Old name: Normal bias.", {.min = 0.0f, .max = 10.0f, .speed = 0.05f, .suffix = " texels"}, [](S& s) -> float& { return s.shadows.normalBias; })
-            .setAdvanced().blockIf(needsShadows);
-        addNumber<float>(Page::Quality, "Shadow softness", "How wide the edge of a shadow is blurred. Old name: Filter radius.", {.min = 0.0f, .max = 4.0f, .speed = 0.05f, .suffix = " texels"}, [](S& s) -> float& { return s.shadows.filterRadius; })
-            .setAdvanced().blockIf(needsShadows);
-        addNumber<float>(Page::Quality, "Contact shadow length", "How long a contact shadow can get. Longer also fills larger gaps, but costs more and can put shadows behind things that do not cast any.", {.min = engine::ContactShadowSettings::k_minLength, .max = engine::ContactShadowSettings::k_maxLength, .speed = 0.005f, .suffix = " m"}, [](S& s) -> float& { return s.contactShadows.length; })
-            .setAdvanced().blockIf(needsContactShadows);
-        addNumber<float>(Page::Quality, "Ambient occlusion radius", "How far away things can still darken a surface. Small = thin dark lines in corners, large = soft wide shade.", {.min = Occlusion::k_minRadius, .max = Occlusion::k_maxRadius, .speed = 0.01f, .suffix = " m"}, [](S& s) -> float& { return s.ambientOcclusion.radius; })
-            .setAdvanced().blockIf(needsOcclusion);
-        addNumber<float>(Page::Quality, "Reflection roughness limit", "Surfaces rougher than this keep only the soft reflection of the sky and the light probes. 1 = every surface sends rays: the full picture, but slow in every scene. 0.6 leaves out dull surfaces, where the difference is small.", {.min = Mirrors::k_minRoughnessLimit, .max = Mirrors::k_maxRoughnessLimit, .speed = 0.005f}, [](S& s) -> float& { return s.reflections.roughnessLimit; })
+        addNumber(page, "reflection_roughness_limit", "Reflection roughness limit", "Surfaces rougher than this keep only the soft reflection of the sky and the light probes. 1 = every surface sends rays: the full picture, but slow in every scene. 0.6 leaves out dull surfaces, where the difference is small.", {.speed = 0.005f})
             .setAdvanced().blockIf(needsReflections);
+
+        addGroup(page, "Sky and fog");
+        addOptions(page, "cloud_quality", "Cloud quality", "Steps through the cloud layer per pixel: 32, 56 or 96. Only matters in a scene with a Sky.", qualities);
+        addOptions(page, "fog_quality", "Fog quality", "How fine the light in the fog is worked out. Medium and Low are faster and need less video memory, sun rays and lamp cones get softer edges. Only matters in a scene with a Fog.", qualities);
+        addToggle(page, "aerial_perspective", "Aerial perspective", "Far geometry fades into the colour of the air. Needs a Sky in the scene.");
     }
 
     void SettingsDialog::addSceneLook()
     {
-        using S = EditorSettings;
+        constexpr Page k_page = Page::GameLook;
 
-        const NumberStyle range{.min = -6.0f, .max = 18.0f, .speed = 0.05f, .decimals = 1, .suffix = " EV"};
+        const NumberStyle exposureStyle{.speed = 0.05f, .decimals = 1, .suffix = " EV"};
+        const engine::Setting& exposure = engine::getSetting("exposure");
         const auto needsAutomatic = [this]() -> std::string { return m_settings.autoExposure.enabled ? "" : "Only used with Auto exposure."; };
         const auto needsBloom = [this]() -> std::string { return m_settings.bloom.enabled ? "" : "Off, because Bloom is off."; };
+        const auto needsShadows = [this]() -> std::string { return m_settings.shadows.enabled || m_settings.shadows.localLights ? "" : "Off, because Sun shadows and Lamp shadows are off."; };
+        const auto needsSun = [this]() -> std::string { return m_settings.shadows.enabled ? "" : "Off, because Sun shadows is off."; };
+        const auto needsContactShadows = [this]() -> std::string { return m_settings.contactShadows.enabled && m_settings.shadows.enabled ? "" : "Off, because Contact shadows or Sun shadows is off."; };
+        const auto needsOcclusion = [this]() -> std::string { return m_settings.ambientOcclusion.enabled ? "" : "Off, because Ambient occlusion is off."; };
 
-        addToggle(Page::SceneLook, "Auto exposure", "The camera adapts to the brightness of the picture, like an eye. Turning it off keeps the exposure it has at that moment.", [](S& s) -> bool& { return s.autoExposure.enabled; });
-        addNumber<float>(Page::SceneLook, "Exposure", "Brightness the camera is set to (EV100), higher is darker. Sunny day about 15, bright office 7, room with a few lamps 2 to 4, night 0.", {.min = -6.0f, .max = 18.0f, .speed = 0.05f, .suffix = " EV"}, [](S& s) -> float& { return s.exposure; })
+        addGroup(k_page, "Exposure");
+        addToggle(k_page, "auto_exposure", "Auto exposure", "The camera adapts to the brightness of the picture, like an eye. Turning it off keeps the exposure it has at that moment.")
+            .afterEdit([this, &exposure]
+            {
+                if(m_settings.autoExposure.enabled)
+                    m_layers.reset(getLayer(k_page), exposure.getName());
+                else
+                    edit(k_page, exposure, m_settings.exposure);
+            });
+        addNumber(k_page, "exposure", "Exposure", "Brightness the camera is set to (EV100), higher is darker. Sunny day about 15, bright office 7, room with a few lamps 2 to 4, night 0.", {.speed = 0.05f, .suffix = " EV"})
             .blockIf([this]() -> std::string { return m_settings.autoExposure.enabled ? "Set by the camera while Auto exposure is on." : ""; });
-        addNumber<float>(Page::SceneLook, "Exposure compensation", "Added to what the camera picks. +1 is twice as bright, -1 half as bright.", {.min = -5.0f, .max = 5.0f, .speed = 0.02f, .suffix = " EV"}, [](S& s) -> float& { return s.autoExposure.compensation; })
+        addNumber(k_page, "exposure_compensation", "Exposure compensation", "Added to what the camera picks. +1 is twice as bright, -1 half as bright.", {.speed = 0.02f, .suffix = " EV"})
             .blockIf(needsAutomatic);
-        addOptions<engine::TonemapCurve>(Page::SceneLook, "Tonemap", "How very bright colours are brought onto the screen.", {"AgX", "PBR Neutral", "Clamp"}, [](S& s) -> engine::TonemapCurve& { return s.tonemapCurve; });
-        addToggle(Page::SceneLook, "Bloom", "Bright things get a soft glow around them.", [](S& s) -> bool& { return s.bloom.enabled; });
-        addNumber<float>(Page::SceneLook, "Bloom strength", "Share of the picture replaced by its blurred copy. A real lens scatters a few percent, 0.04 is natural.", {.min = 0.0f, .max = 0.5f, .speed = 0.001f, .decimals = 3}, [](S& s) -> float& { return s.bloom.strength; })
-            .blockIf(needsBloom);
-
-        addNumber<float>(Page::SceneLook, "Darkest exposure", "Auto exposure does not go below this. It keeps dark places dark: lower it to see more at night. Old name: Lowest EV.", range, [](S& s) -> float& { return s.autoExposure.minimum; })
-            .setAdvanced().blockIf(needsAutomatic).afterEdit([this] { m_settings.autoExposure.minimum = std::min(m_settings.autoExposure.minimum, m_settings.autoExposure.maximum); });
-        addNumber<float>(Page::SceneLook, "Brightest exposure", "Auto exposure does not go above this, so very bright places stay bright. Old name: Highest EV.", range, [](S& s) -> float& { return s.autoExposure.maximum; })
-            .setAdvanced().blockIf(needsAutomatic).afterEdit([this] { m_settings.autoExposure.maximum = std::max(m_settings.autoExposure.maximum, m_settings.autoExposure.minimum); });
-        addNumber<float>(Page::SceneLook, "Adaptation speed", "At 3 the camera has adapted after about a second, at 1 after three.", {.min = 0.1f, .max = 20.0f, .speed = 0.02f, .decimals = 1}, [](S& s) -> float& { return s.autoExposure.speed; })
+        addNumber(k_page, "exposure_min", "Darkest exposure", "Auto exposure does not go below this. It keeps dark places dark: lower it to see more at night. Old name: Lowest EV.", exposureStyle, [this, &exposure] { return math::Vec2(exposure.getMinimum(), m_settings.autoExposure.maximum); })
             .setAdvanced().blockIf(needsAutomatic);
-        addNumber<float>(Page::SceneLook, "Bloom radius", "0 = tight glow around bright things, 1 = wide haze.", {.min = 0.0f, .max = 1.0f, .speed = 0.005f}, [](S& s) -> float& { return s.bloom.radius; })
+        addNumber(k_page, "exposure_max", "Brightest exposure", "Auto exposure does not go above this, so very bright places stay bright. Old name: Highest EV.", exposureStyle, [this, &exposure] { return math::Vec2(m_settings.autoExposure.minimum, exposure.getMaximum()); })
+            .setAdvanced().blockIf(needsAutomatic);
+        addNumber(k_page, "exposure_speed", "Adaptation speed", "At 3 the camera has adapted after about a second, at 1 after three.", {.speed = 0.02f, .decimals = 1})
+            .setAdvanced().blockIf(needsAutomatic);
+
+        addGroup(k_page, "Tonemap");
+        addOptions(k_page, "tonemap", "Tonemap", "How very bright colours are brought onto the screen.", {"AgX", "PBR Neutral", "Clamp"});
+
+        addGroup(k_page, "Bloom");
+        addNumber(k_page, "bloom_strength", "Bloom strength", "Share of the picture replaced by its blurred copy. A real lens scatters a few percent, 0.04 is natural.", {.speed = 0.001f, .decimals = 3})
+            .blockIf(needsBloom);
+        addNumber(k_page, "bloom_radius", "Bloom radius", "0 = tight glow around bright things, 1 = wide haze.", {.speed = 0.005f})
             .setAdvanced().blockIf(needsBloom);
-        addNumber<float>(Page::SceneLook, "Flat ambient light", "Fake light: the same amount on every surface, from no source and without shadows. 0 = off. Stands in for bounced light, or for the light of the sky in a scene without a Sky: day about 15000. Old name: Ambient.", {.min = 0.0f, .max = 100000.0f, .speed = 0.1f, .suffix = " lx", .growing = true}, [](S& s) -> float& { return s.ambient; })
+
+        addGroup(k_page, "Light");
+        addNumber(k_page, "ambient_occlusion_strength", "Ambient occlusion strength", "1 = as dark as in reality, above it is a matter of taste, 0 = off.", {.speed = 0.01f})
+            .blockIf(needsOcclusion);
+        addNumber(k_page, "ambient_occlusion_radius", "Ambient occlusion radius", "How far away things can still darken a surface. Small = thin dark lines in corners, large = soft wide shade.", {.speed = 0.01f, .suffix = " m"})
+            .setAdvanced().blockIf(needsOcclusion);
+        addNumber(k_page, "ambient", "Flat ambient light", "Fake light: the same amount on every surface, from no source and without shadows. 0 = off. Stands in for bounced light, or for the light of the sky in a scene without a Sky: day about 15000. Old name: Ambient.", {.speed = 0.1f, .suffix = " lx", .growing = true})
             .setAdvanced();
-        addNumber<float>(Page::SceneLook, "Glow strength", "Multiplies the glow of every glowing material. Imported materials glow at 500 cd/m2, about as bright as a monitor. Old name: Emissive strength.", {.min = 0.0f, .max = 100.0f, .speed = 0.01f, .suffix = " x", .growing = true}, [](S& s) -> float& { return s.emissiveStrength; })
+        addNumber(k_page, "emissive_strength", "Glow strength", "Multiplies the glow of every glowing material. Imported materials glow at 500 cd/m2, about as bright as a monitor. Old name: Emissive strength.", {.speed = 0.01f, .suffix = " x", .growing = true})
             .setAdvanced();
+
+        addGroup(k_page, "Shadows");
+        addNumber(k_page, "shadow_filter_radius", "Shadow softness", "How wide the edge of a shadow is blurred. Old name: Filter radius.", {.speed = 0.05f, .suffix = " texels"})
+            .blockIf(needsShadows);
+        addNumber(k_page, "shadow_normal_bias", "Shadow offset", "Lifts shadows off the surface so that no stripes appear. Too much and shadows come loose from the objects. Old name: Normal bias.", {.speed = 0.05f, .suffix = " texels"})
+            .setAdvanced().blockIf(needsShadows);
+        addNumber(k_page, "shadow_split_lambda", "Shadow detail near the camera", "0 spreads the shadow detail evenly over the distance, 1 puts most of it close to the camera. Old name: Split lambda.", {.speed = 0.005f})
+            .setAdvanced().blockIf(needsSun);
+        addNumber(k_page, "contact_shadow_length", "Contact shadow length", "How long a contact shadow can get. Longer also fills larger gaps, but costs more and can put shadows behind things that do not cast any.", {.speed = 0.005f, .suffix = " m"})
+            .setAdvanced().blockIf(needsContactShadows);
     }
 
-    void SettingsDialog::addLightProbes()
+    void SettingsDialog::addLightProbes(Page page)
     {
-        using S = EditorSettings;
+        const bool own = page == Page::LightProbes;
+        const auto needsProbes = [this, page]() -> std::string { return getShown(page).probes.enabled ? "" : "Off, because Light probes is off."; };
 
-        const auto needsProbes = [this]() -> std::string { return m_settings.probes.enabled ? "" : "Off, because Light probes is off."; };
+        addToggle(page, "probes", "Light probes", "Off = every scene looks as if it had no Light Probes component, the sky lights everything evenly.");
 
-        addToggle(Page::LightProbes, "Light probes", "Off = every scene looks as if it had no Light Probes component, the sky lights everything evenly.", [](S& s) -> bool& { return s.probes.enabled; });
-        addStatus(Page::LightProbes, "Probes in this scene", "To add light probes select any entity and press Add Component > Light Probes.", [this] { return describeProbes(); });
-        addOptions<engine::DetailLevel>(Page::LightProbes, "Light probe detail", "When models switch to simpler versions in the small pictures the probes take of their surroundings. Full = never, every triangle is drawn: the light looks nearly the same, and in big scenes the probes take very long to get ready. High, Normal, Low = a simpler version may differ by half a pixel, one pixel or two pixels of such a picture. A change starts all probes again.", {"Full", "High", "Normal", "Low"}, [](S& s) -> engine::DetailLevel& { return s.probes.detail; })
+        if(own)
+            addStatus(page, "Probes in this scene", "To add light probes select any entity and press Add Component > Light Probes.", [this] { return describeProbes(); });
+
+        addOptions(page, "probe_detail", "Light probe detail", "When models switch to simpler versions in the small pictures the probes take of their surroundings. Full = never, every triangle is drawn: the light looks nearly the same, and in big scenes the probes take very long to get ready. High, Normal, Low = a simpler version may differ by half a pixel, one pixel or two pixels of such a picture. A change starts all probes again.", {"Full", "High", "Normal", "Low"})
             .blockIf(needsProbes);
-        addChoice<float>(Page::LightProbes, "Area width", "How far the probes reach, with the camera in the middle. Outside of it the far area takes over. At most 64 probes a side and 16384 in all, then the area gets smaller.", {16.0f, 24.0f, 32.0f, 36.0f, 48.0f, 64.0f}, " m", [](S& s) -> float& { return s.probes.areaWidth; })
+        addChoice(page, "probe_area_width", "Area width", "How far the probes reach, with the camera in the middle. Outside of it the far area takes over. At most 64 probes a side and 16384 in all, then the area gets smaller.", " m", {16.0f, 24.0f, 32.0f, 36.0f, 48.0f, 64.0f})
             .blockIf(needsProbes);
-        addChoice<float>(Page::LightProbes, "Area height", "How far the probes reach up and down.", {4.0f, 8.0f, 9.0f, 12.0f, 16.0f}, " m", [](S& s) -> float& { return s.probes.areaHeight; })
+        addChoice(page, "probe_area_height", "Area height", "How far the probes reach up and down.", " m", {4.0f, 8.0f, 9.0f, 12.0f, 16.0f})
             .blockIf(needsProbes);
-        addToggle(Page::LightProbes, "Far area", "A second set of probes around the first, 4 times as wide and high, with its probes 4 times as far apart. It lights what the first one does not reach or has not looked at yet. Off = the sky lights that evenly, which looks like fog. Old name: Coarse grid.", [](S& s) -> bool& { return s.probes.coarseGrid; })
+        addToggle(page, "probe_coarse_grid", "Far area", "A second set of probes around the first, 4 times as wide and high, with its probes 4 times as far apart. It lights what the first one does not reach or has not looked at yet. Off = the sky lights that evenly, which looks like fog. Old name: Coarse grid.")
             .blockIf(needsProbes);
-        addToggle(Page::LightProbes, "Many bounces", "Light goes on from wall to wall, so it reaches deep into a room. Off = sun, lamps and glow bounce once.", [](S& s) -> bool& { return s.probes.manyBounces; })
+        addToggle(page, "probe_many_bounces", "Many bounces", "Light goes on from wall to wall, so it reaches deep into a room. Off = sun, lamps and glow bounce once.")
             .blockIf(needsProbes);
-        addToggle(Page::LightProbes, "Reflections", "Shiny things reflect the room around them, softly. Off = they reflect only the sky, so metal is black in rooms.", [](S& s) -> bool& { return s.probes.reflections; })
+        addToggle(page, "probe_reflections", "Probe reflections", "Shiny things reflect the room around them, softly. Off = they reflect only the sky, so metal is black in rooms.")
             .blockIf(needsProbes);
 
-        addChoice<uint32_t>(Page::LightProbes, "Probe updates per frame", "The most probes that take new pictures in one frame. This is the slow part: more fills the area sooner. When the graphics card needs too long for them, fewer are taken. Old name: Looks per frame.", {1, 2, 4, 8, 16, 32}, "", [](S& s) -> uint32_t& { return s.probes.looksPerFrame; })
+        addChoice(page, "probe_looks", "Probe updates per frame", "The most probes that take new pictures in one frame. This is the slow part: more fills the area sooner. When the graphics card needs too long for them, fewer are taken. Old name: Looks per frame.", "", {1, 2, 4, 8, 16, 32})
             .setAdvanced().blockIf(needsProbes);
-        addChoice<uint32_t>(Page::LightProbes, "Relights per frame", "Probes that work out their light again each frame from what they remember. The cheap part.", {128, 256, 512, 1024, 2048, 4096}, "", [](S& s) -> uint32_t& { return s.probes.relightsPerFrame; })
+        addChoice(page, "probe_relights", "Relights per frame", "Probes that work out their light again each frame from what they remember. The cheap part.", "", {128, 256, 512, 1024, 2048, 4096})
             .setAdvanced().blockIf(needsProbes);
-        addChoice<uint32_t>(Page::LightProbes, "Memory for visited places", "Main memory for the pictures of places you have already been, so coming back there needs no new work. When something moves, the places near it are forgotten. 0 = off. Old name: Picture memory.", {0, 256, 512, 1024, 2048, 4096}, " MB", [](S& s) -> uint32_t& { return s.probes.cacheMegabytes; })
+        addChoice(page, "probe_picture_memory", "Memory for visited places", "Main memory for the saved light around you and for the pictures of places you have already been, so coming back there needs no new work. The rest of the saved light waits on the disk. When something moves, the places near it are forgotten. 0 = off, saved light is not used either. Old name: Picture memory.", " MB", {0, 256, 512, 1024, 2048, 4096})
             .setAdvanced().blockIf(needsProbes);
-        addStatus(Page::LightProbes, "Visited places", "", [this] { return describeProbeCache(); })
-            .setAdvanced();
-        addToggle(Page::LightProbes, "Rest when still", "Probes stop taking pictures once all of them are up to date, and start again at full speed when an object or material changes. The light itself never rests. Off = they take new pictures all the time.", [](S& s) -> bool& { return s.probes.restWhenStill; })
+
+        if(own)
+            addStatus(page, "Visited places", "", [this] { return describeProbeCache(); })
+                .setAdvanced();
+
+        addToggle(page, "probe_rest", "Rest when still", "Probes stop taking pictures once all of them are up to date, and start again at full speed when an object or material changes. The light itself never rests. Off = they take new pictures all the time.")
             .setAdvanced().blockIf(needsProbes);
     }
 
     void SettingsDialog::addDebugging()
     {
-        using S = EditorSettings;
-
-        addToggle(Page::Debugging, "Cluster lights", "Off = every pixel checks every visible light. Same picture, only for comparing speed.", [](S& s) -> bool& { return s.lightClustering; });
-        addToggle(Page::Debugging, "Show probes", "Every light probe as a ball in its own light. Red = inside a wall, so it is off. Blue = has not looked yet.", [](S& s) -> bool& { return s.probes.showProbes; });
+        addSwitch(Page::Debugging, "Cluster lights", "Off = every pixel checks every visible light. Same picture, only for comparing speed.", m_settings.lightClustering, true);
+        addSwitch(Page::Debugging, "Show probes", "Every light probe as a ball in its own light. Red = inside a wall, so it is off. Blue = has not looked yet.", m_settings.probes.showProbes, false);
         addStatus(Page::Debugging, "View mode", "Lit, Base color, Normal and the other views are in the bar above the viewport.", [] { return std::string(); });
     }
 
-    SettingRow& SettingsDialog::addRow(Page page, std::string name, std::string description)
+    void SettingsDialog::addGroup(Page page, std::string name)
     {
-        auto& row = m_area->getContent().add<SettingRow>(std::move(name), std::move(description), k_pageNames[static_cast<size_t>(page)], m_font);
+        auto& section = m_area->getContent().add<ui::Section>(name);
+        section.setFont(m_titleFont);
+        section.getContent().setFont(m_font);
+        section.getContent().setLayout({ui::Direction::Column, 0.0f, k_groupPadding});
+        section.onToggled = [this, index = m_groups.size()](bool open) { m_groups[index].open = open; };
+        m_groups.push_back({&section, page, std::move(name)});
+    }
+
+    SettingRow& SettingsDialog::addRow(Page page, std::string title, std::string description)
+    {
+        const Group* group = !m_groups.empty() && m_groups.back().page == page ? &m_groups.back() : nullptr;
+        const PageText& text = k_pages[static_cast<size_t>(page)];
+        std::string place = std::string(text.place) + k_separator + text.name;
+
+        if(group)
+            place += k_separator + group->name;
+
+        ui::Widget& parent = group ? group->section->getContent() : m_area->getContent();
+        auto& row = parent.add<SettingRow>(std::move(title), std::move(description), std::move(place), m_font);
         row.onEdited = [this] { reportChange(); };
-        m_entries.push_back({&row, page});
+        m_entries.push_back({&row, page, group ? group->section : nullptr});
         return row;
     }
 
-    SettingRow& SettingsDialog::addStatus(Page page, std::string name, std::string description, std::function<std::string()> getText)
+    SettingRow& SettingsDialog::addStatus(Page page, std::string title, std::string description, std::function<std::string()> getText)
     {
-        SettingRow& row = addRow(page, std::move(name), std::move(description));
+        SettingRow& row = addRow(page, std::move(title), std::move(description));
 
         auto& label = row.getContent().add<ui::Label>("");
         label.setElide(ui::Elide::End);
@@ -412,49 +496,62 @@ namespace vlx::editor
         return row;
     }
 
-    SettingRow& SettingsDialog::addToggle(Page page, std::string name, std::string description, Field<bool> field)
+    SettingRow& SettingsDialog::addSwitch(Page page, std::string title, std::string description, bool& value, bool normal)
     {
-        SettingRow& row = addRow(page, std::move(name), std::move(description));
-        bind(row, field);
+        SettingRow& row = addRow(page, std::move(title), std::move(description));
+        row.isDifferent = [&value, normal] { return value != normal; };
+        row.onReset = [&value, normal] { value = normal; };
 
         auto& box = row.getContent().add<ui::Checkbox>();
-        box.onChanged = [this, &row, field](bool checked)
-        {
-            field(m_settings) = checked;
-            row.reportEdit();
-        };
-
-        row.onUpdate = [this, &box, field] { box.setChecked(field(m_settings)); };
+        box.onChanged = [&value](bool checked) { value = checked; };
+        row.onUpdate = [&box, &value] { box.setChecked(value); };
         return row;
     }
 
-    template<typename T>
-    SettingRow& SettingsDialog::addNumber(Page page, std::string name, std::string description, NumberStyle style, Field<T> field)
+    SettingRow& SettingsDialog::addToggle(Page page, std::string_view name, std::string title, std::string description)
+    {
+        const engine::Setting& setting = engine::getSetting(name);
+        SettingRow& row = bind(addRow(page, std::move(title), std::move(description)), page, setting);
+
+        auto& box = row.getContent().add<ui::Checkbox>();
+        box.onChanged = [this, &row, &setting, page](bool checked)
+        {
+            edit(page, setting, checked);
+            row.reportEdit();
+        };
+
+        row.onUpdate = [this, &box, &setting, page] { box.setChecked(std::get<bool>(setting.read(getShown(page)))); };
+        return row;
+    }
+
+    SettingRow& SettingsDialog::addNumber(Page page, std::string_view name, std::string title, std::string description, NumberStyle style, std::function<math::Vec2()> getRange)
     {
         constexpr float k_growth = 0.01f;
 
-        SettingRow& row = addRow(page, std::move(name), std::move(description));
-        bind(row, field);
+        const engine::Setting& setting = engine::getSetting(name);
+        const bool whole = setting.getType() == engine::Setting::Type::Whole;
+        SettingRow& row = bind(addRow(page, std::move(title), std::move(description)), page, setting);
 
         auto& number = row.getContent().add<ui::NumberField>();
-        number.setRange(style.min, style.max);
+        number.setRange(setting.getMinimum(), setting.getMaximum());
         number.setSpeed(style.speed);
         number.setDecimals(style.decimals);
         number.setSuffix(style.suffix);
         number.setStretch(1.0f);
-        number.onChanged = [this, &row, field](float value)
+        number.onChanged = [this, &row, &setting, page, whole](float value)
         {
-            if constexpr(std::is_integral_v<T>)
-                field(m_settings) = static_cast<T>(std::lround(value));
-            else
-                field(m_settings) = value;
-
+            edit(page, setting, whole ? engine::SettingValue(static_cast<int64_t>(std::lround(value))) : engine::SettingValue(value));
             row.reportEdit();
         };
 
-        row.onUpdate = [this, &number, field, growing = style.growing, speed = style.speed]
+        row.onUpdate = [this, &number, &setting, page, whole, getRange = std::move(getRange), growing = style.growing, speed = style.speed]
         {
-            number.setValue(static_cast<float>(field(m_settings)));
+            const engine::SettingValue value = setting.read(getShown(page));
+
+            if(getRange)
+                number.setRange(getRange().x, getRange().y);
+
+            number.setValue(whole ? static_cast<float>(std::get<int64_t>(value)) : std::get<float>(value));
 
             if(growing)
                 number.setSpeed(std::max(std::abs(number.getValue()) * k_growth, speed));
@@ -463,19 +560,21 @@ namespace vlx::editor
         return row;
     }
 
-    template<typename T>
-    SettingRow& SettingsDialog::addChoice(Page page, std::string name, std::string description, std::vector<T> values, std::string suffix, Field<T> field)
+    SettingRow& SettingsDialog::addChoice(Page page, std::string_view name, std::string title, std::string description, std::string suffix, std::vector<engine::SettingValue> choices)
     {
-        SettingRow& row = addRow(page, std::move(name), std::move(description));
-        bind(row, field);
+        const engine::Setting& setting = engine::getSetting(name);
+        SettingRow& row = bind(addRow(page, std::move(title), std::move(description)), page, setting);
 
-        const auto choices = std::make_shared<std::vector<T>>(std::move(values));
-        const auto getTexts = [choices, suffix = std::move(suffix)]
+        if(choices.empty())
+            choices.assign(setting.getChoices().begin(), setting.getChoices().end());
+
+        const auto values = std::make_shared<std::vector<engine::SettingValue>>(std::move(choices));
+        const auto getTexts = [values, &setting, suffix = std::move(suffix)]
         {
             std::vector<std::string> texts;
 
-            for(const T value : *choices)
-                texts.push_back(std::format("{}{}", value, suffix));
+            for(const engine::SettingValue& value : *values)
+                texts.push_back(setting.format(value) + suffix);
 
             return texts;
         };
@@ -483,53 +582,98 @@ namespace vlx::editor
         auto& box = row.getContent().add<ui::ComboBox>();
         box.setItems(getTexts());
         box.setStretch(1.0f);
-        box.onSelected = [this, &row, choices, field](size_t index)
+        box.onSelected = [this, &row, &setting, page, values](size_t index)
         {
-            field(m_settings) = (*choices)[index];
+            edit(page, setting, (*values)[index]);
             row.reportEdit();
         };
 
-        row.onUpdate = [this, &box, choices, getTexts, field]
+        row.onUpdate = [this, &box, &setting, page, values, getTexts]
         {
-            const T value = field(m_settings);
-            auto place = std::ranges::lower_bound(*choices, value);
+            const engine::SettingValue value = setting.read(getShown(page));
+            auto place = std::lower_bound(values->begin(), values->end(), value);
 
-            if(place == choices->end() || *place != value)
+            if(place == values->end() || *place != value)
             {
-                place = choices->insert(place, value);
+                place = values->insert(place, value);
                 box.setItems(getTexts());
             }
 
-            box.setSelected(static_cast<size_t>(place - choices->begin()));
+            box.setSelected(static_cast<size_t>(place - values->begin()));
         };
 
         return row;
     }
 
-    template<typename E>
-    SettingRow& SettingsDialog::addOptions(Page page, std::string name, std::string description, std::vector<std::string> options, Field<E> field)
+    SettingRow& SettingsDialog::addOptions(Page page, std::string_view name, std::string title, std::string description, std::vector<std::string> options)
     {
-        SettingRow& row = addRow(page, std::move(name), std::move(description));
-        bind(row, field);
+        const engine::Setting& setting = engine::getSetting(name);
+        SettingRow& row = bind(addRow(page, std::move(title), std::move(description)), page, setting);
 
         auto& box = row.getContent().add<ui::ComboBox>();
         box.setItems(std::move(options));
         box.setStretch(1.0f);
-        box.onSelected = [this, &row, field](size_t index)
+        box.onSelected = [this, &row, &setting, page](size_t index)
         {
-            field(m_settings) = static_cast<E>(index);
+            edit(page, setting, setting.getOptions()[index]);
             row.reportEdit();
         };
 
-        row.onUpdate = [this, &box, field] { box.setSelected(static_cast<size_t>(field(m_settings))); };
+        row.onUpdate = [this, &box, &setting, page]
+        {
+            const std::vector<std::string>& words = setting.getOptions();
+            box.setSelected(static_cast<size_t>(std::ranges::find(words, std::get<std::string>(setting.read(getShown(page)))) - words.begin()));
+        };
+
         return row;
     }
 
-    template<typename T>
-    void SettingsDialog::bind(SettingRow& row, Field<T> field)
+    engine::SettingsLayer SettingsDialog::getLayer(Page page)
     {
-        row.isDifferent = [this, field] { return field(m_settings) != field(m_defaults); };
-        row.onReset = [this, field] { field(m_settings) = field(m_defaults); };
+        const bool game = page == Page::GameLook || page == Page::GameQuality || page == Page::GameLightProbes;
+        return game ? engine::SettingsLayer::Project : engine::SettingsLayer::Person;
+    }
+
+    const engine::Settings& SettingsDialog::getShown(Page page) const
+    {
+        return page == Page::GameQuality || page == Page::GameLightProbes ? m_gameSettings : m_settings;
+    }
+
+    SettingRow& SettingsDialog::bind(SettingRow& row, Page page, const engine::Setting& setting)
+    {
+        row.isDifferent = [this, page, &setting] { return isDifferent(page, setting); };
+        row.onReset = [this, page, &setting] { reset(page, setting); };
+        return row;
+    }
+
+    void SettingsDialog::edit(Page page, const engine::Setting& setting, const engine::SettingValue& value)
+    {
+        m_layers.set(getLayer(page), setting.getName(), value);
+        readLayers();
+        setting.write(m_settings, setting.read(m_saved));
+    }
+
+    void SettingsDialog::reset(Page page, const engine::Setting& setting)
+    {
+        m_layers.reset(getLayer(page), setting.getName());
+        readLayers();
+        setting.write(m_settings, setting.read(m_saved));
+    }
+
+    void SettingsDialog::readLayers()
+    {
+        m_saved = m_layers.getSettings();
+        m_gameSettings = m_layers.getSettings(engine::SettingsLayer::Project);
+        m_levels = m_layers.getLevels();
+    }
+
+    bool SettingsDialog::isDifferent(Page page, const engine::Setting& setting) const
+    {
+        if(m_layers.getFile(getLayer(page)).find(setting.getName()))
+            return true;
+
+        const bool measured = setting.getName() == "exposure" && m_settings.autoExposure.enabled;
+        return !measured && &getShown(page) == &m_settings && setting.read(m_settings) != setting.read(m_saved);
     }
 
     void SettingsDialog::showRows()
@@ -541,16 +685,25 @@ namespace vlx::editor
         if(searching != m_searching)
         {
             m_searching = searching;
-            m_pages->setSelected(searching ? nullptr : &m_pages->getItem(page));
+            m_pages->setSelected(searching ? nullptr : m_pageItems[page]);
         }
 
         size_t shown = 0;
         size_t advanced = 0;
 
+        for(const Group& group : m_groups)
+        {
+            group.section->setVisible(false);
+            group.section->setOpen(searching || group.open);
+        }
+
         for(const Entry& entry : m_entries)
         {
             const bool onPage = entry.page == m_page;
             const bool visible = searching ? entry.row->matches(words) : onPage && (m_showsAdvanced || !entry.row->isAdvanced());
+
+            if(visible && entry.section)
+                entry.section->setVisible(true);
 
             entry.row->setVisible(visible);
             entry.row->setPageShown(searching);
@@ -558,10 +711,14 @@ namespace vlx::editor
             advanced += onPage && entry.row->isAdvanced() ? 1 : 0;
         }
 
-        m_heading->setText(searching ? "Search results" : k_pageNames[page]);
-        m_note->setText(searching ? std::format("{} found in all pages", shown) : m_font.wrap(k_pageNotes[page], k_width - k_pagesWidth - k_gap * 6.0f));
+        const PageText& text = k_pages[page];
+        const bool forgets = getLayer(m_page) == engine::SettingsLayer::Project && m_layers.getFile(engine::SettingsLayer::Project).getPath().empty();
+        const char* note = forgets ? "No project is open: changes on this page are forgotten when the editor closes." : text.note;
+
+        m_heading->setText(searching ? "Search results" : std::string(text.place) + k_separator + text.name);
+        m_note->setText(searching ? std::format("{} found in all pages", shown) : m_font.wrap(note, k_width - k_pagesWidth - k_gap * 6.0f));
         m_resetPage->setVisible(!searching);
-        m_presetBar->setVisible(!searching && m_page == Page::Quality);
+        m_presetBar->setVisible(!searching && hasPresets(m_page));
         m_empty->setVisible(shown == 0);
         m_advancedArea->setVisible(!searching && advanced > 0);
         m_advanced->setText(m_showsAdvanced ? "Hide advanced" : std::format("Show advanced ({})", advanced));
@@ -569,41 +726,54 @@ namespace vlx::editor
 
     void SettingsDialog::showPresets()
     {
-        bool custom = true;
+        if(!hasPresets(m_page))
+            return;
 
-        for(size_t i = 0; i < k_presets.size(); ++i)
-        {
-            const bool current = isCurrent(k_presets[i]);
-            m_presetButtons[i]->setStyle(current ? ui::ButtonStyle::Accent : ui::ButtonStyle::Normal);
-            custom &= !current;
-        }
+        std::optional<size_t> current;
 
-        m_customPreset->setVisible(custom);
+        if(!m_layers.hasOwnQuality(getLayer(m_page)))
+            current = 0;
+
+        for(size_t level = 0; level < engine::SettingLevels::k_names.size() && !current; ++level)
+            if(m_levels.isCurrent(level, getShown(m_page)))
+                current = level + 1;
+
+        for(size_t i = 0; i < m_presetButtons.size(); ++i)
+            m_presetButtons[i]->setStyle(current == i ? ui::ButtonStyle::Accent : ui::ButtonStyle::Normal);
+
+        m_customPreset->setVisible(!current);
     }
 
-    void SettingsDialog::applyPreset(const Preset& preset)
+    bool SettingsDialog::hasPresets(Page page) const
     {
-        m_settings.upscaling = preset.upscaling;
-        m_settings.shadows.resolution = preset.shadowResolution;
-        m_settings.shadows.localResolution = preset.localShadowResolution;
-        m_settings.shadows.softSunQuality = preset.softSun;
-        m_settings.contactShadows.quality = preset.contactShadows;
-        m_settings.ambientOcclusion.quality = preset.occlusion;
-        m_settings.reflections.quality = preset.reflections;
-        m_settings.bouncedLight.quality = preset.bouncedLight;
-        m_settings.sky.cloudQuality = preset.clouds;
-        m_settings.fog.quality = preset.fog;
-        m_settings.shadows.windQuality = preset.windShadows;
-        m_settings.modelDetail = preset.detail;
-        m_settings.shadows.detail = preset.detail;
+        return page == Page::Quality || page == Page::GameQuality;
+    }
+
+    void SettingsDialog::applyLevel(std::optional<size_t> level)
+    {
+        m_layers.setLevel(getLayer(m_page), level);
+        readLayers();
+
+        for(size_t i = 0; i < engine::SettingLevels::k_names.size(); ++i)
+        {
+            for(const auto& [name, value] : m_levels.getValues(i))
+            {
+                const engine::Setting& setting = engine::getSetting(name);
+                setting.write(m_settings, setting.read(m_saved));
+            }
+        }
+
         reportChange();
     }
 
-    bool SettingsDialog::isCurrent(const Preset& preset) const
+    void SettingsDialog::resetPage()
     {
-        return m_settings.upscaling == preset.upscaling && m_settings.shadows.resolution == preset.shadowResolution && m_settings.shadows.localResolution == preset.localShadowResolution
-            && m_settings.ambientOcclusion.quality == preset.occlusion && m_settings.reflections.quality == preset.reflections && m_settings.bouncedLight.quality == preset.bouncedLight
-            && m_settings.shadows.softSunQuality == preset.softSun && m_settings.contactShadows.quality == preset.contactShadows && m_settings.sky.cloudQuality == preset.clouds && m_settings.fog.quality == preset.fog && m_settings.shadows.windQuality == preset.windShadows && m_settings.modelDetail == preset.detail && m_settings.shadows.detail == preset.detail;
+        if(hasPresets(m_page))
+            applyLevel(std::nullopt);
+
+        for(const Entry& entry : m_entries)
+            if(entry.page == m_page && entry.row->isChanged())
+                entry.row->reset();
     }
 
     void SettingsDialog::reportChange()
@@ -631,6 +801,7 @@ namespace vlx::editor
     std::string SettingsDialog::describeProbeCache() const
     {
         const engine::SceneRenderer::Stats stats = getStats();
-        return std::format("{} remembered, {:.0f} MB", stats.cachedProbes, static_cast<double>(stats.probeCacheBytes) / k_megabyte);
+        const std::string saved = stats.savedProbes > 0 ? std::format(", {:.0f} MB on the disk", static_cast<double>(stats.savedProbeBytes) / k_megabyte) : "";
+        return std::format("{} remembered, {:.0f} MB{}", stats.cachedProbes, static_cast<double>(stats.probeCacheBytes) / k_megabyte, saved);
     }
 } //namespace vlx::editor

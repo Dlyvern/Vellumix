@@ -4,6 +4,7 @@
 #include "editor_settings.hpp"
 #include "gizmo.hpp"
 #include "history/history.hpp"
+#include "loading_notice.hpp"
 #include "scene_selection.hpp"
 
 #include "engine/camera.hpp"
@@ -34,6 +35,7 @@ namespace vlx::editor
 
         bool isHovered() const;
         Gizmo& getGizmo();
+        LoadingNotice& getLoadingNotice();
 
         std::function<void(uint32_t x, uint32_t y, bool focuses)> onPicked;
         std::function<bool(const ui::KeyEvent& event)> isEditorKey;
@@ -61,6 +63,7 @@ namespace vlx::editor
         };
 
         Picture getPicture() const;
+        void placeLoadingNotice();
         void pick(math::Vec2 position);
 
         graph::RenderGraph& m_renderGraph;
@@ -69,6 +72,7 @@ namespace vlx::editor
         std::optional<ui::Color> m_frameColor;
         float m_scale{1.0f};
         Gizmo m_gizmo;
+        LoadingNotice* m_loadingNotice{nullptr};
         bool m_gameInput{false};
         bool m_editable{true};
 

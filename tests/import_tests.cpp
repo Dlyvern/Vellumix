@@ -4,6 +4,7 @@
 
 #include "engine/assets/asset_database.hpp"
 #include "engine/assets/asset_meta.hpp"
+#include "engine/assets/material_file.hpp"
 #include "engine/assets/model_data.hpp"
 #include "engine/assets/texture_data.hpp"
 #include "engine/model_importer.hpp"
@@ -23,9 +24,11 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace vlx::tests
@@ -41,13 +44,20 @@ namespace vlx::tests
         std::string embedded;
     };
 
-    static std::string makeModel(const std::vector<TestTexture>& textures)
+    static std::string makeModel(const std::vector<TestTexture>& textures, const std::vector<std::string>& materials = {})
     {
+        constexpr int k_firstMaterial = 300;
         constexpr int k_firstTexture = 1000;
         constexpr int k_firstVideo = 2000;
 
         std::string objects;
         std::string connections;
+
+        for(size_t i = 0; i < materials.size(); ++i)
+        {
+            objects += std::format("Material: {}, \"Material::{}\", \"\" {{\n Version: 102\n ShadingModel: \"phong\"\n}}\n", k_firstMaterial + i, materials[i]);
+            connections += std::format("C: \"OO\",{},200\nC: \"OP\",{},{},\"DiffuseColor\"\n", k_firstMaterial + i, k_firstTexture + i, k_firstMaterial + i);
+        }
 
         for(size_t i = 0; i < textures.size(); ++i)
         {
@@ -274,7 +284,7 @@ C: "OO",100,200
     TEST_CASE("Import: a cancelled or failed import leaves nothing in the project")
     {
         const TestFolder folder;
-        const std::filesystem::path source = folder.write("downloads/lamp.fbx", makeModel({{"wood.png"}, {"D:/art/metal.png", "embedded"}}));
+        const std::filesystem::path source = folder.write("downloads/lamp.fbx", makeModel({{"wood.png"}, {"D:/art/metal.png", "embedded"}}, {"Wood", "Metal"}));
         const std::filesystem::path texture = folder.write("downloads/wood.png", "beside");
         folder.write("assets/room.vlxscene", "{}");
 
@@ -308,6 +318,26 @@ C: "OO",100,200
             CHECK(countFiles(folder.getPath() / "assets") > filesBefore);
         }
 
+        SUBCASE("cancelled after the last material")
+        {
+            ModelImporter importer(threadPool, database, source);
+            REQUIRE(finishStep(importer) == ModelImporter::State::Ready);
+            importer.copyInto(folder.getPath() / "assets/props", {}, "/Shared/Materials");
+
+            while(importer.isBusy())
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+            CHECK(std::filesystem::exists(folder.getPath() / "assets/Shared/Materials/Metal.vlxmaterial"));
+        }
+
+        SUBCASE("the folder for the materials is outside the project")
+        {
+            ModelImporter importer(threadPool, database, source);
+            REQUIRE(finishStep(importer) == ModelImporter::State::Ready);
+            importer.copyInto(folder.getPath() / "assets/props", {}, "../../../Materials");
+            CHECK(finishStep(importer) == ModelImporter::State::CopyFailed);
+        }
+
         SUBCASE("the model file has disappeared")
         {
             ModelImporter importer(threadPool, database, source);
@@ -332,6 +362,44 @@ C: "OO",100,200
 
         CHECK(countFiles(folder.getPath() / "assets") == filesBefore);
         CHECK(read(texture) == "beside");
+    }
+
+    TEST_CASE("Import: the materials of a model become files in the project")
+    {
+        const TestFolder folder;
+        const std::filesystem::path source = folder.write("downloads/lamp.fbx", makeModel({{"wood.png"}, {"D:/art/metal.png", "embedded"}}, {"Wood", "Metal"}));
+        folder.write("downloads/wood.png", "beside");
+        folder.write("assets/room.vlxscene", "{}");
+
+        AssetDatabase database;
+        REQUIRE(database.scan(folder.getPath() / "assets"));
+        core::ThreadPool threadPool(2);
+
+        engine::assets::ImportSettings settings;
+        settings.materials["Metal"].flutter = 0.5f;
+
+        ModelImporter importer(threadPool, database, source);
+        REQUIRE(finishStep(importer) == ModelImporter::State::Ready);
+        importer.copyInto(folder.getPath() / "assets", settings, "Materials");
+        REQUIRE(finishStep(importer) == ModelImporter::State::Finished);
+        REQUIRE(database.scan(folder.getPath() / "assets"));
+
+        for(const auto& [name, texture] : {std::pair("Wood", "wood.png"), std::pair("Metal", "metal.png")})
+        {
+            CAPTURE(name);
+            const engine::assets::MaterialSettings material = importer.getImport().settings.getMaterial(name);
+            REQUIRE(material.file);
+            CHECK(material.flutter == settings.getMaterial(name).flutter);
+
+            const std::optional<std::filesystem::path> path = database.findPath(*material.file);
+            CHECK(path == folder.getPath() / std::format("assets/lamp/Materials/{}.vlxmaterial", name));
+
+            engine::assets::MaterialFile file;
+            REQUIRE(engine::assets::loadMaterial(*path, file));
+            CHECK(file.flutter == material.flutter);
+            REQUIRE(file.baseColorTexture);
+            CHECK(database.findPath(file.baseColorTexture->asset) == folder.getPath() / "assets/lamp/textures" / texture);
+        }
     }
 
     TEST_CASE("Import: a model that was copied into the project by hand stays where it is")

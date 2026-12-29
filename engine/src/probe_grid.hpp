@@ -5,6 +5,7 @@
 #include "vellumix/math/math.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace vlx::engine
@@ -13,26 +14,39 @@ namespace vlx::engine
     {
     public:
         void reset(const math::IVec3& count, float spacing);
-        void follow(const math::Vec3& position);
+        void follow(const math::Vec3& position, bool exactly);
 
         void markLooked(uint32_t slot, double time);
+        void markRestored(uint32_t slot, const math::Vec3& position, double time);
+        void markLit(uint32_t slot, double time);
         void markChanged(const math::AABB& area);
+        void markPlaced(uint32_t slot);
+        bool move(uint32_t slot, const math::Vec3& offset);
         float relight(uint32_t slot, double time, float reactionSpeed);
 
         bool hasLooked(uint32_t slot) const;
         bool hasChanged(uint32_t slot) const;
+        bool hasToMove(uint32_t slot) const;
+        bool needsPlaceCheck(uint32_t slot) const;
         bool needsRelight(uint32_t slot) const;
+        bool isReady(uint32_t slot) const;
+        bool hasSavedLight(uint32_t slot) const;
+        bool hasSettled(uint32_t slot, double time) const;
         double getLookTime(uint32_t slot) const;
         double getRelightTime(uint32_t slot) const;
 
+        std::optional<uint32_t> findSlot(const math::IVec3& cell) const;
         const math::IVec3& getCell(uint32_t slot) const;
+        const math::Vec3& getOffset(uint32_t slot) const;
         math::Vec3 getPosition(uint32_t slot) const;
+        math::Vec3 getLookPosition(uint32_t slot) const;
         float getFade(uint32_t slot, double time) const;
 
         const math::IVec3& getFirstCell() const;
         const math::IVec3& getCount() const;
         float getSpacing() const;
         uint32_t getSlotCount() const;
+        uint32_t getLookedCount() const;
         uint32_t getReadyCount() const;
 
     private:
@@ -41,15 +55,23 @@ namespace vlx::engine
         struct Slot
         {
             math::IVec3 cell{0};
+            math::Vec3 offset{0.0f};
+            math::Vec3 nextOffset{0.0f};
             double lookTime{k_never};
             double relightTime{k_never};
             double readyTime{k_never};
+            uint32_t moves{0};
             bool hasNewPictures{false};
             bool hasChanged{false};
+            bool needsPlaceCheck{true};
+            bool isPlaced{false};
+            bool hasSavedLight{false};
+            bool fadesIn{true};
         };
 
-        void assignCells();
-        Slot& getSlot(const math::IVec3& cell);
+        void assignCells(bool fadeIn);
+        static void markReady(Slot& slot, double time);
+        uint32_t getIndex(const math::IVec3& cell) const;
 
         math::IVec3 m_count{0};
         math::IVec3 m_center{0};

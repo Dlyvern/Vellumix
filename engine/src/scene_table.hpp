@@ -24,6 +24,7 @@ namespace vlx::engine
         bool markChanges(std::span<const std::byte> previous, std::span<const std::byte> current);
         void markChanged(size_t firstByte, size_t byteCount);
         void markAll();
+        void copyToPrevious(size_t firstByte, size_t byteCount);
 
         uint64_t upload(gpu::CommandList& commands, std::span<const std::byte> data);
         uint64_t getPreviousAddress() const;
@@ -39,9 +40,12 @@ namespace vlx::engine
         };
 
         static size_t getBlockCount(size_t bytes);
+        const Copy* getPreviousCopy() const;
+        void fillPreviousCopy(gpu::CommandList& commands, const Copy& current);
 
         gpu::Device& m_device;
         std::vector<Copy> m_copies;
+        std::vector<gpu::BufferRegion> m_newInPrevious;
         uint64_t m_frame{0};
     };
 } //namespace vlx::engine

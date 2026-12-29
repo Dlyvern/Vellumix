@@ -99,6 +99,27 @@ namespace vlx::ui
         addQuad({.position = min, .size = max - min, .color = color, .shape = {(to - from) * 0.5f, radius, Shape::k_line}});
     }
 
+    void Canvas::drawCurve(math::Vec2 from, math::Vec2 fromControl, math::Vec2 toControl, math::Vec2 to, Color color, float thickness)
+    {
+        constexpr float k_pieceLength = 8.0f;
+        constexpr float k_minPieces = 8.0f;
+        constexpr float k_maxPieces = 48.0f;
+
+        const float length = glm::distance(from, fromControl) + glm::distance(fromControl, toControl) + glm::distance(toControl, to);
+        const int pieces = static_cast<int>(std::clamp(length / k_pieceLength, k_minPieces, k_maxPieces));
+        math::Vec2 start = from;
+
+        for(int i = 1; i <= pieces; ++i)
+        {
+            const float t = static_cast<float>(i) / static_cast<float>(pieces);
+            const float rest = 1.0f - t;
+            const math::Vec2 end = from * (rest * rest * rest) + fromControl * (3.0f * rest * rest * t) + toControl * (3.0f * rest * t * t) + to * (t * t * t);
+
+            drawLine(start, end, color, thickness);
+            start = end;
+        }
+    }
+
     void Canvas::drawTriangle(math::Vec2 a, math::Vec2 b, math::Vec2 c, Color color)
     {
         const math::Vec2 ab = b - a;
@@ -121,6 +142,14 @@ namespace vlx::ui
             return;
 
         addQuad({.position = position, .size = size, .uvMax = math::Vec2(1.0f), .shape = makeShape(size, radius, 0.0f), .source = {.textureIndex = textureIndex}});
+    }
+
+    void Canvas::drawTexture(uint32_t textureIndex, math::Vec2 position, math::Vec2 size, const TextureLook& look)
+    {
+        if(textureIndex == DrawSource::k_noTexture)
+            return;
+
+        addQuad({.position = position, .size = size, .uvMax = math::Vec2(1.0f), .source = {.textureIndex = textureIndex, .look = look}});
     }
 
     void Canvas::drawBitmap(const Bitmap& bitmap, math::Vec2 position, math::Vec2 size, math::Vec2 uvMin, math::Vec2 uvMax, float radius)
@@ -147,13 +176,22 @@ namespace vlx::ui
         drawBitmap(bitmap, position, size, uvMin, uvMin + visible, radius);
     }
 
-    void Canvas::drawText(const Font& font, math::Vec2 position, std::string_view text, Color color)
+    void Canvas::drawBitmapFitted(const Bitmap& bitmap, math::Vec2 position, math::Vec2 size, float radius)
     {
-        const auto snap = [scale = font.getScale()](float value)
+        const math::Vec2 pixels(bitmap.getWidth(), bitmap.getHeight());
+        const math::Vec2 fitted = glm::max(pixels * std::min(size.x / pixels.x, size.y / pixels.y), math::Vec2(1.0f));
+
+        drawBitmap(bitmap, position + (size - fitted) * 0.5f, fitted, math::Vec2(0.0f), math::Vec2(1.0f), radius);
+    }
+
+    void Canvas::drawText(const Font& font, math::Vec2 position, std::string_view text, Color color, float scale)
+    {
+        const auto snap = [pixels = font.getScale()](float value)
         {
-            return std::round(value * scale) / scale;
+            return std::round(value * pixels) / pixels;
         };
 
+        const bool isScaled = scale != 1.0f;
         const float left = m_origin.x + position.x;
         float x = left;
         float top = m_origin.y + position.y;
@@ -165,15 +203,15 @@ namespace vlx::ui
             if(character == U'\n')
             {
                 x = left;
-                top += font.getLineHeight();
+                top += font.getLineHeight() * scale;
                 continue;
             }
 
             const Glyph& glyph = font.getGlyph(character);
-            const math::Vec2 corner = math::Vec2(snap(x), snap(top + font.getAscent())) + glyph.offset;
+            const math::Vec2 corner = math::Vec2(isScaled ? x : snap(x), snap(top + font.getAscent() * scale)) + glyph.offset * scale;
 
-            addQuad({.position = corner - m_origin, .size = glyph.size, .uvMin = glyph.uvMin, .uvMax = glyph.uvMax, .color = color, .source = {.font = &font}});
-            x += glyph.advance;
+            addQuad({.position = corner - m_origin, .size = glyph.size * scale, .uvMin = glyph.uvMin, .uvMax = glyph.uvMax, .color = color, .source = {.font = &font}});
+            x += glyph.advance * scale;
         }
     }
 

@@ -3,6 +3,7 @@ add_library(vellumix_gpu STATIC
     vk/context.cpp
     vk/device.cpp
     vk/vma.cpp
+    vk/background_memory.cpp
     vk/swapchain.cpp
     vk/texture_pool.cpp
     vk/command_list.cpp

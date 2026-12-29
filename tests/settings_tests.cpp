@@ -1,0 +1,428 @@
+#include "settings_files.hpp"
+#include "settings_json.hpp"
+#include "test_folder.hpp"
+
+#include "engine/settings/setting.hpp"
+#include "engine/settings/setting_levels.hpp"
+#include "engine/settings/settings_file.hpp"
+#include "engine/settings/settings_layers.hpp"
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vlx::tests
+{
+    using engine::Setting;
+    using engine::SettingLevels;
+    using engine::Settings;
+    using engine::SettingScope;
+    using engine::SettingSection;
+    using engine::SettingsFile;
+    using engine::SettingsLayer;
+    using engine::SettingsLayers;
+    using engine::SettingValue;
+
+    static SettingsFile parse(SettingsLayer layer, std::string_view text)
+    {
+        SettingsFile file(layer, {}, "");
+        file.parse(text);
+        return file;
+    }
+
+    static Settings resolve(std::string_view project, std::string_view person)
+    {
+        return SettingsLayers(parse(SettingsLayer::Project, project), parse(SettingsLayer::Person, person)).getSettings();
+    }
+
+    static std::string readText(const std::filesystem::path& path)
+    {
+        std::ifstream stream(path);
+        return std::string(std::istreambuf_iterator<char>(stream), {});
+    }
+
+    static SettingValue getOtherValue(const Setting& setting)
+    {
+        const SettingValue value = setting.read({});
+
+        switch(setting.getType())
+        {
+            case Setting::Type::Toggle: return !std::get<bool>(value);
+            case Setting::Type::Number: return std::get<float>(value) == setting.getMaximum() ? setting.getMinimum() : setting.getMaximum();
+            case Setting::Type::Text: return std::string("A graphics card (TM)");
+            case Setting::Type::Whole:
+            {
+                const int64_t largest = static_cast<int64_t>(setting.getMaximum());
+                return std::get<int64_t>(value) == largest ? static_cast<int64_t>(setting.getMinimum()) : largest;
+            }
+
+            case Setting::Type::Option: break;
+        }
+
+        const std::vector<std::string>& options = setting.getOptions();
+        return std::get<std::string>(value) == options.front() ? options.back() : options.front();
+    }
+
+    TEST_CASE("Settings: names are unique and every default is an allowed value")
+    {
+        std::set<std::string> names;
+
+        for(const SettingSection& section : engine::getSettingSections())
+        {
+            CHECK((section.level.empty() || engine::getSetting(section.level).isLevel()));
+
+            for(const Setting& setting : section.settings)
+            {
+                CAPTURE(setting.getName());
+                CHECK(names.insert(setting.getName()).second);
+                CHECK(engine::findSetting(setting.getName()) == &setting);
+                CHECK_FALSE(setting.getDescription().empty());
+                CHECK_FALSE(setting.getDescription().find(';') != std::string::npos);
+
+                if(setting.isLevel())
+                    continue;
+
+                const SettingValue value = setting.read({});
+                CHECK(setting.limit(value) == value);
+                CHECK(setting.parse(setting.format(value)) == value);
+            }
+        }
+
+        CHECK(engine::findSetting("does_not_exist") == nullptr);
+    }
+
+    TEST_CASE("Settings: every value written to settings.ini is read back")
+    {
+        for(const SettingsLayer layer : {SettingsLayer::Project, SettingsLayer::Person})
+        {
+            const TestFolder folder;
+            const std::filesystem::path path = folder.getPath() / "Config" / "settings.ini";
+            const SettingScope otherScope = layer == SettingsLayer::Project ? SettingScope::Person : SettingScope::Project;
+            SettingsFile written(layer, path, "; A test\n");
+
+            for(const SettingSection& section : engine::getSettingSections())
+                for(const Setting& setting : section.settings)
+                    if(!setting.isLevel() && section.scope != otherScope)
+                        written.set(setting.getName(), getOtherValue(setting));
+
+            written.set("shadow_level", std::string("ultra"));
+            written.save();
+
+            SettingsFile loaded(layer, path, "");
+            loaded.load();
+            CHECK(loaded.getProblems().empty());
+            REQUIRE(loaded.find("shadow_level"));
+            CHECK(*loaded.find("shadow_level") == SettingValue(std::string("ultra")));
+
+            Settings settings;
+            loaded.apply(settings, SettingLevels::getDefault());
+
+            for(const SettingSection& section : engine::getSettingSections())
+            {
+                for(const Setting& setting : section.settings)
+                {
+                    if(setting.isLevel())
+                        continue;
+
+                    CAPTURE(setting.getName());
+                    CHECK((setting.read(settings) == getOtherValue(setting)) == (section.scope != otherScope));
+                }
+            }
+        }
+    }
+
+    TEST_CASE("Settings: a new file holds every setting as default and changes nothing")
+    {
+        const TestFolder folder;
+        SettingsFile file(SettingsLayer::Person, folder.getPath() / "settings.ini", "; A test\n");
+        file.create();
+
+        const std::string text = readText(file.getPath());
+        CHECK(text.starts_with("; A test\n"));
+        CHECK(text.find("\nshadow_resolution = default\n") != std::string::npos);
+        CHECK(text.find("512, 1024, 2048 or 4096. Vellumix uses 2048.") != std::string::npos);
+        CHECK(text.find("\noverall = default\n") != std::string::npos);
+        CHECK(text.find("\nexposure = ") == std::string::npos);
+
+        file.load();
+        CHECK(file.getProblems().empty());
+
+        for(const SettingSection& section : engine::getSettingSections())
+            for(const Setting& setting : section.settings)
+                CHECK(file.find(setting.getName()) == nullptr);
+    }
+
+    TEST_CASE("Settings: the person counts more than the project, the project more than Vellumix")
+    {
+        CHECK(resolve("", "").shadows.resolution == 2048);
+        CHECK(resolve("shadow_resolution = 4096", "").shadows.resolution == 4096);
+        CHECK(resolve("shadow_resolution = 4096", "shadow_resolution = default").shadows.resolution == 4096);
+        CHECK(resolve("shadow_resolution = 4096", "shadow_resolution = 512").shadows.resolution == 512);
+        CHECK(resolve("shadow_resolution = 4096", "overall = low").shadows.resolution == 1024);
+        CHECK(resolve("overall = low", "shadow_resolution = 2048").shadows.resolution == 2048);
+    }
+
+    TEST_CASE("Settings: a single setting counts more than its level, a level more than overall")
+    {
+        const Settings settings = resolve("", "overall = low\nshadow_level = ultra\nshadow_detail = normal");
+
+        CHECK(settings.shadows.resolution == 4096);
+        CHECK(settings.shadows.localResolution == 2048);
+        CHECK(settings.shadows.detail == engine::DetailLevel::Normal);
+        CHECK(settings.modelDetail == engine::DetailLevel::Low);
+        CHECK(settings.upscaling == engine::Upscaling::Performance);
+    }
+
+    TEST_CASE("Settings: low switches the slow effects off, the other levels leave them alone")
+    {
+        constexpr std::string_view k_effects = "soft_sun_shadows = on\ncontact_shadows = on\nbounced_light = on\nreflections = on";
+
+        for(const std::string_view level : SettingLevels::k_names)
+        {
+            CAPTURE(level);
+            const Settings settings = resolve(k_effects, "overall = " + std::string(level));
+            const bool on = level != "low";
+
+            CHECK(settings.shadows.softSun == on);
+            CHECK(settings.contactShadows.enabled == on);
+            CHECK(settings.bouncedLight.enabled == on);
+            CHECK(settings.reflections.enabled == on);
+        }
+    }
+
+    TEST_CASE("Settings: ultra brings back every pixel and the full textures, low only the small textures")
+    {
+        constexpr std::string_view k_project = "render_scale = 50\ntexture_quality = low";
+
+        const Settings unchanged = resolve(k_project, "");
+        CHECK(unchanged.renderScale == 50);
+        CHECK(unchanged.textureQuality == engine::DetailLevel::Low);
+
+        const Settings ultra = resolve(k_project, "overall = ultra");
+        CHECK(ultra.renderScale == 100);
+        CHECK(ultra.textureQuality == engine::DetailLevel::Full);
+
+        const Settings low = resolve("", "overall = low");
+        CHECK(low.renderScale == 100);
+        CHECK(low.textureQuality == engine::DetailLevel::Low);
+
+        CHECK(resolve("", "").textureQuality == engine::DetailLevel::Full);
+        CHECK(resolve("", "overall = low\nrender_scale = 25").renderScale == 25);
+    }
+
+    TEST_CASE("Settings: a project can change what a level means")
+    {
+        constexpr std::string_view k_project = "[Level low]\nshadow_resolution = 512\nprobe_looks = 4\ncloud_quality = default\n[Shadows]\nshadow_resolution = 4096";
+
+        const Settings low = resolve(k_project, "overall = low");
+        CHECK(low.shadows.resolution == 512);
+        CHECK(low.probes.looksPerFrame == 4);
+        CHECK(low.sky.cloudQuality == engine::CloudQuality::Low);
+
+        const Settings untouched = resolve(k_project, "");
+        CHECK(untouched.shadows.resolution == 4096);
+        CHECK(untouched.probes.looksPerFrame == 16);
+
+        const SettingsFile again = parse(SettingsLayer::Project, parse(SettingsLayer::Project, k_project).format());
+        CHECK(again.getProblems().empty());
+        REQUIRE(again.getLevels().find(0, "probe_looks"));
+        CHECK(*again.getLevels().find(0, "probe_looks") == SettingValue(int64_t{4}));
+        CHECK(again.getLevels().getValues(0).size() == 2);
+        CHECK(again.getLevels().getValues(1).empty());
+    }
+
+    TEST_CASE("Settings: a mistake uses the default, names its line and leaves the rest working")
+    {
+        const SettingsFile file = parse(SettingsLayer::Person,
+            "[Shadows]\n"
+            "shadow_resolution = 2O48\n"
+            "shadow_distance = 50\n"
+            "\n"
+            "shadow_quallity = high\n"
+            "sharpness = 7\n"
+            "vsync\n"
+            "exposure = 3\n"
+            "[Level low]\n"
+            "cloud_quality = high\n"
+            "max_fps = 12.5\n");
+
+        std::vector<int> lines;
+
+        for(const SettingsFile::Problem& problem : file.getProblems())
+            lines.push_back(problem.line);
+
+        CHECK(lines == std::vector<int>{2, 5, 6, 7, 8, 9});
+        CHECK(file.getProblems().front().text == "shadow_resolution must be 512, 1024, 2048 or 4096, not \"2O48\", using the default");
+
+        Settings settings;
+        file.apply(settings, SettingLevels::getDefault());
+        CHECK(settings.shadows.resolution == 2048);
+        CHECK(settings.shadows.distance == 50.0f);
+        CHECK(settings.sharpness == 1.0f);
+        CHECK(settings.exposure == 15.0f);
+        CHECK(settings.maxFps == 0);
+
+        for(const std::string_view text : {"[", "]", "=", "= 3", "[]", "vsync =", "sharpness = nan", "sharpness = 0,5", "max_fps = 99999999999999999999", "\xFF\xFE\x01 = \x02"})
+        {
+            CAPTURE(text);
+            Settings unchanged;
+            parse(SettingsLayer::Person, text).apply(unchanged, SettingLevels::getDefault());
+            CHECK(unchanged.vsync);
+            CHECK(unchanged.sharpness == 0.3f);
+            CHECK(unchanged.maxFps == 0);
+        }
+    }
+
+    TEST_CASE("Settings: files from other text editors are read")
+    {
+        const Settings settings = resolve("", "\xEF\xBB\xBF[DISPLAY]\r\n\tVSync =\tOff ; my own note\r\n# max_fps = 10\r\n; max_fps = 20\r\nMAX_FPS=30\r\nshadow_detail = FULL\r\ngpu = Some Card 780M");
+
+        CHECK_FALSE(settings.vsync);
+        CHECK(settings.maxFps == 30);
+        CHECK(settings.shadows.detail == engine::DetailLevel::Full);
+        CHECK(settings.gpu == "Some Card 780M");
+    }
+
+    TEST_CASE("Settings: saving keeps what was written by hand and lines that Vellumix does not know")
+    {
+        const TestFolder folder;
+        const std::filesystem::path path = folder.write("settings.ini", "[Display]\nmax_fps = 60\n[New things]\nfuture_setting = 5\n");
+
+        SettingsFile file(SettingsLayer::Person, path, "");
+        file.load();
+        file.set("vsync", false);
+
+        folder.write("settings.ini", "[Display]\nmax_fps = 90\nbloom = off\n[New things]\nfuture_setting = 5\n");
+        file.save();
+
+        SettingsFile loaded(SettingsLayer::Person, path, "");
+        loaded.load();
+        REQUIRE(loaded.find("vsync"));
+        REQUIRE(loaded.find("max_fps"));
+        REQUIRE(loaded.find("bloom"));
+        CHECK(*loaded.find("vsync") == SettingValue(false));
+        CHECK(*loaded.find("max_fps") == SettingValue(int64_t{90}));
+        CHECK(*loaded.find("bloom") == SettingValue(false));
+        CHECK(readText(path).find("[New things]\nfuture_setting = 5\n") != std::string::npos);
+
+        std::filesystem::remove(path);
+        file.set("max_fps", int64_t{30});
+        file.save();
+        loaded.load();
+        CHECK(loaded.find("vsync") == nullptr);
+        CHECK(loaded.find("bloom") == nullptr);
+        CHECK(*loaded.find("max_fps") == SettingValue(int64_t{30}));
+    }
+
+    TEST_CASE("Settings: choosing the value of the layer below is stored as default")
+    {
+        SettingsLayers layers(parse(SettingsLayer::Project, "max_fps = 60"), parse(SettingsLayer::Person, ""));
+
+        layers.set(SettingsLayer::Person, "max_fps", int64_t{30});
+        CHECK(layers.getSettings().maxFps == 30);
+        CHECK(layers.getSettings(SettingsLayer::Project).maxFps == 60);
+
+        layers.set(SettingsLayer::Person, "max_fps", int64_t{60});
+        CHECK(layers.getFile(SettingsLayer::Person).find("max_fps") == nullptr);
+
+        layers.set(SettingsLayer::Project, "max_fps", int64_t{144});
+        CHECK(layers.getSettings().maxFps == 144);
+
+        layers.reset(SettingsLayer::Project, "max_fps");
+        CHECK(layers.getSettings().maxFps == 0);
+    }
+
+    TEST_CASE("Settings: a chosen level replaces single choices and can be taken back")
+    {
+        SettingsLayers layers(parse(SettingsLayer::Project, ""), parse(SettingsLayer::Person, "shadow_resolution = 512\nbounced_light = on\nmax_fps = 30\nsky_level = low"));
+        CHECK(layers.hasOwnQuality(SettingsLayer::Person));
+        CHECK_FALSE(layers.hasOwnQuality(SettingsLayer::Project));
+
+        for(size_t level = 0; level < SettingLevels::k_names.size(); ++level)
+        {
+            CAPTURE(level);
+            layers.setLevel(SettingsLayer::Person, level);
+            CHECK(layers.getLevels().isCurrent(level, layers.getSettings()));
+        }
+
+        CHECK(layers.getSettings().maxFps == 30);
+
+        layers.setLevel(SettingsLayer::Person, std::nullopt);
+        CHECK_FALSE(layers.hasOwnQuality(SettingsLayer::Person));
+        CHECK(layers.getSettings().shadows.resolution == 2048);
+        CHECK(layers.getSettings().maxFps == 30);
+    }
+
+    TEST_CASE("Settings: the values of an old settings.json are taken over once")
+    {
+        const TestFolder folder;
+        const std::filesystem::path path = folder.getPath() / "settings.ini";
+
+        editor::EditorSettings old;
+        old.antiAliasing = engine::AntiAliasing::Off;
+        old.bouncedLight.enabled = true;
+        old.upscaling = engine::Upscaling::Quality;
+        old.upscalingMethod = engine::UpscalingMethod::Dlss;
+        old.exposure = 0.0f;
+        nlohmann::json json = editor::describeSettings(old);
+        json["formatVersion"] = 1;
+        folder.write("settings.json", json.dump());
+
+        const SettingsLayers layers = editor::openSettings(path, {});
+        const Settings settings = layers.getSettings();
+        CHECK(settings.antiAliasing == engine::AntiAliasing::Off);
+        CHECK(settings.bouncedLight.enabled);
+        CHECK(settings.upscaling == engine::Upscaling::Quality);
+        CHECK(settings.upscalingMethod == engine::UpscalingMethod::Dlss);
+        CHECK(settings.exposure == 15.0f);
+        CHECK(layers.getFile(SettingsLayer::Person).find("vsync") == nullptr);
+        CHECK(readText(path).find("\nupscaler = dlss\n") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(folder.getPath() / "settings.json"));
+        CHECK(readText(folder.getPath() / "settings.json.old") == json.dump());
+
+        std::filesystem::remove(path);
+        CHECK(editor::openSettings(path, {}).getSettings().antiAliasing == engine::AntiAliasing::Fxaa);
+        CHECK(std::filesystem::exists(path));
+    }
+
+    TEST_CASE("Settings: opening writes no file for a hidden editor and none into the project")
+    {
+        const TestFolder folder;
+        const std::filesystem::path projectFile = folder.getPath() / "Config" / "settings.ini";
+
+        CHECK(editor::openSettings({}, projectFile).getSettings().vsync);
+        CHECK(std::filesystem::is_empty(folder.getPath()));
+
+        folder.write("Config/settings.ini", "[Look]\nexposure_compensation = 1");
+        CHECK(editor::openSettings({}, projectFile).getSettings().autoExposure.compensation == 1.0f);
+    }
+
+    TEST_CASE("Settings: the arguments of settings_set match the values that settings_get returns")
+    {
+        const nlohmann::json arguments = editor::describeArguments({{"vsync", "A note"}});
+        nlohmann::json values = editor::describeSettings({});
+        values.erase("gpu");
+
+        CHECK(arguments.size() == values.size());
+        CHECK(arguments.at("vsync").at("description") == "A note");
+        CHECK(arguments.at("shadow_resolution").at("enum") == nlohmann::json{512, 1024, 2048, 4096});
+        CHECK(arguments.at("max_fps").at("maximum") == 1000);
+
+        for(const auto& [name, value] : values.items())
+        {
+            CAPTURE(name);
+            CHECK(arguments.contains(name));
+        }
+    }
+} //namespace vlx::tests

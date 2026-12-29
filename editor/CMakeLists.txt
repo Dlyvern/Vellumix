@@ -8,6 +8,7 @@ add_executable(vellumix_editor
     src/editor.cpp
     src/editor_ui.cpp
     src/file_menu.cpp
+    src/file_picker.cpp
     src/format_bytes.cpp
     src/frame_timer.cpp
     src/gizmo.cpp
@@ -16,20 +17,39 @@ add_executable(vellumix_editor
     src/import_dialog.cpp
     src/inspector_view.cpp
     src/layout_file.cpp
+    src/light_probe_fill.cpp
     src/linear_color.cpp
+    src/list_picker.cpp
     src/loading_card.cpp
+    src/loading_notice.cpp
+    src/material_document.cpp
+    src/material_graph.cpp
+    src/material_nodes.cpp
+    src/material_picker.cpp
+    src/material_slots.cpp
+    src/material_tabs.cpp
+    src/material_values.cpp
+    src/material_view.cpp
     src/mesh_picker.cpp
     src/model_box.cpp
+    src/new_material_dialog.cpp
     src/path_bar.cpp
+    src/preview_view.cpp
     src/property_list.cpp
     src/scene_dialogs.cpp
     src/scene_selection.cpp
+    src/scene_tree.cpp
     src/setting_row.cpp
     src/settings_dialog.cpp
-    src/settings_file.cpp
+    src/settings_files.cpp
     src/settings_json.cpp
     src/stats_data.cpp
     src/stats_view.cpp
+    src/texture_document.cpp
+    src/texture_picker.cpp
+    src/texture_pictures.cpp
+    src/texture_tab.cpp
+    src/texture_window.cpp
     src/viewport_camera.cpp
     src/viewport_view.cpp
     src/entity_drawer.cpp

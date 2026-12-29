@@ -46,15 +46,33 @@ namespace vlx::gpu
 
     using TextureHandle = core::Handle<struct TextureTag>;
 
+    class TextureMemory
+    {
+    public:
+        static std::unique_ptr<TextureMemory> create(Device& device, const TextureDesc& desc);
+        ~TextureMemory();
+        TextureMemory(const TextureMemory&) = delete;
+        TextureMemory& operator=(const TextureMemory&) = delete;
+
+        struct Impl;
+        Impl& impl();
+
+    private:
+        explicit TextureMemory(std::unique_ptr<Impl> impl);
+        std::unique_ptr<Impl> m_impl;
+    };
+
     class Texture
     {
     public:
-        static std::unique_ptr<Texture> create(Device& device, const TextureDesc& desc);
+        static std::unique_ptr<Texture> create(Device& device, const TextureDesc& desc, std::unique_ptr<TextureMemory> memory = nullptr);
         ~Texture();
 
         TextureHandle getHandle() const;
         uint32_t getIndex() const;
         bool update(const void* data);
+        bool uploadNextPart(const void* data, uint64_t maxBytes);
+        uint64_t getMissingBytes() const;
         Texture(const Texture&) = delete;
         Texture& operator=(const Texture&) = delete;
 

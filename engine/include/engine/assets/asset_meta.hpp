@@ -2,11 +2,14 @@
 #define VLX_ENGINE_ASSETS_ASSET_META_HPP
 
 #include "engine/assets/asset_id.hpp"
+#include "engine/assets/asset_reference.hpp"
 #include "engine/assets/material_data.hpp"
+#include "engine/assets/texture_data.hpp"
 #include "engine/detail_level.hpp"
 
 #include "vellumix/math/math.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -25,6 +28,7 @@ namespace vlx::engine::assets
 
     struct MaterialSettings
     {
+        std::optional<AssetReference> file;
         std::optional<AlphaMode> alphaMode;
         std::optional<bool> doubleSided;
         bool compressTextures{true};
@@ -43,11 +47,21 @@ namespace vlx::engine::assets
         MaterialSettings getMaterial(const std::string& name) const;
     };
 
+    struct TextureSettings
+    {
+        std::optional<bool> compressed;
+        bool flipGreen{false};
+        uint32_t maximumSize{k_fullSize};
+
+        bool operator==(const TextureSettings&) const = default;
+    };
+
     struct AssetMeta
     {
         AssetId id;
         ImportSettings importSettings;
         bool needsImport{false};
+        TextureSettings textureSettings;
     };
 
     std::filesystem::path getMetaPath(const std::filesystem::path& asset);

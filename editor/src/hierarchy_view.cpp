@@ -13,19 +13,14 @@
 #include "vellumix/ui/combo_box.hpp"
 #include "vellumix/ui/separator.hpp"
 
-#include <algorithm>
-#include <format>
+#include <cstddef>
+#include <string>
 #include <utility>
 
 namespace vlx::editor
 {
     namespace
     {
-        uint64_t toKey(engine::EntityId id)
-        {
-            return (static_cast<uint64_t>(id.generation) << 32) | id.index;
-        }
-
         std::string withSeparators(size_t value)
         {
             std::string digits = std::to_string(value);
@@ -55,23 +50,17 @@ namespace vlx::editor
 
     void HierarchyView::update()
     {
-        engine::Scene* scene = m_selection.getScene();
-        const uint64_t revision = scene ? scene->getRevision() : 0;
+        if(m_selection.getSceneSwitchCount() != m_sceneSwitchCount)
+        {
+            m_sceneSwitchCount = m_selection.getSceneSwitchCount();
+            m_sceneTree->requestFullUpdate();
+        }
 
-        if(scene != m_scene)
-            clear();
-
-        const bool changed = scene != m_scene || revision != m_revision;
-        m_scene = scene;
-        m_revision = revision;
-
-        if(changed && m_scene)
-            showScene();
-
+        const bool changed = m_sceneTree->update(m_selection.getScene());
         const engine::Entity selected = m_selection.getEntity();
 
         if(selected != m_shown)
-            m_tree->setSelected(findItem(selected));
+            m_tree->setSelected(m_sceneTree->findItem(selected));
 
         if(changed || selected != m_shown)
         {
@@ -82,8 +71,7 @@ namespace vlx::editor
 
     void HierarchyView::updateName(engine::Entity entity)
     {
-        if(ui::TreeItem* item = findItem(entity))
-            showEntity(*item, entity);
+        m_sceneTree->updateLook(entity);
     }
 
     void HierarchyView::addToolbar()
@@ -122,10 +110,11 @@ namespace vlx::editor
         m_tree->setStretch(1.0f);
         m_tree->setMovable(true);
         m_tree->setCountsVisible(true);
+        m_sceneTree.emplace(*m_tree);
 
         m_tree->onSelected = [this](ui::TreeItem* item)
         {
-            m_shown = getEntity(item);
+            m_shown = m_sceneTree->getEntity(item);
             m_selection.select(m_shown);
             updateFooter();
         };
@@ -179,89 +168,6 @@ namespace vlx::editor
         addItem("Create Sphere", engine::Primitive::Sphere);
     }
 
-    void HierarchyView::clear()
-    {
-        m_items.clear();
-        m_tree->clear();
-        m_shown = {};
-    }
-
-    void HierarchyView::showScene()
-    {
-        if(!std::ranges::any_of(m_items, [this](const auto& entry) { return getEntity(entry.second).isValid(); }))
-            clear();
-
-        std::vector<engine::Entity> roots;
-        m_scene->eachRoot([&roots](engine::Entity entity) { roots.push_back(entity); });
-
-        showChildren(nullptr, roots);
-        removeMissing();
-    }
-
-    void HierarchyView::showChildren(ui::TreeItem* parent, const std::vector<engine::Entity>& entities)
-    {
-        for(size_t i = 0; i < entities.size(); ++i)
-        {
-            const engine::Entity entity = entities[i];
-            const uint64_t key = toKey(entity.getId());
-            ui::TreeItem* item = findItem(entity);
-
-            if(!item)
-            {
-                item = parent ? &parent->addItem("") : &m_tree->addItem("");
-                item->setId(key);
-                m_items.emplace(key, item);
-            }
-
-            if(item->getParent() != parent)
-                item->setParent(parent);
-
-            if(&(parent ? parent->getChild(i) : m_tree->getItem(i)) != item)
-                item->setIndex(i);
-
-            showEntity(*item, entity);
-
-            if(entity.getChildCount() == 0)
-                continue;
-
-            std::vector<engine::Entity> children;
-            children.reserve(entity.getChildCount());
-            entity.eachChild([&children](engine::Entity child) { children.push_back(child); });
-            showChildren(item, children);
-        }
-    }
-
-    void HierarchyView::showEntity(ui::TreeItem& item, engine::Entity entity)
-    {
-        const auto* name = entity.get<engine::components::Name>();
-        const bool isNamed = name && !name->value.empty();
-
-        item.setText(isNamed ? name->value : std::format("Entity {}", entity.getId().index));
-        item.setDim(!isNamed);
-        item.setIcon(icons::find(entity));
-    }
-
-    void HierarchyView::removeMissing()
-    {
-        std::vector<ui::TreeItem*> removed;
-
-        std::erase_if(m_items, [&](const auto& entry)
-        {
-            ui::TreeItem* item = entry.second;
-
-            if(getEntity(item).isValid())
-                return false;
-
-            if(!item->getParent() || getEntity(item->getParent()).isValid())
-                removed.push_back(item);
-
-            return true;
-        });
-
-        for(ui::TreeItem* item : removed)
-            item->remove();
-    }
-
     void HierarchyView::updateFilter()
     {
         if(m_filter == Filter::All && m_search->getText().empty())
@@ -274,7 +180,8 @@ namespace vlx::editor
 
     void HierarchyView::updateFooter()
     {
-        std::string text = withSeparators(m_items.size()) + (m_items.size() == 1 ? " entity" : " entities");
+        const size_t count = m_sceneTree->getItemCount();
+        std::string text = withSeparators(count) + (count == 1 ? " entity" : " entities");
 
         if(m_tree->isFiltered())
             text = withSeparators(m_tree->getMatchCount()) + " of " + text;
@@ -287,7 +194,9 @@ namespace vlx::editor
 
     void HierarchyView::createEntity(engine::Primitive primitive, engine::Entity parent)
     {
-        if(!m_scene)
+        engine::Scene* scene = m_selection.getScene();
+
+        if(!scene)
             return;
 
         std::string name = "Entity";
@@ -297,7 +206,7 @@ namespace vlx::editor
         else if(primitive == engine::Primitive::Sphere)
             name = "Sphere";
 
-        engine::Entity entity = m_scene->createEntity();
+        engine::Entity entity = scene->createEntity();
         entity.setParent(parent);
         entity.transform() = {};
         entity.add<engine::components::Name>(engine::components::Name{std::move(name)});
@@ -311,13 +220,20 @@ namespace vlx::editor
     void HierarchyView::moveItems(const std::vector<ui::TreeItem*>& items)
     {
         for(const ui::TreeItem* item : items)
-            if(!m_history.setParent(getEntity(item), getEntity(item->getParent()), "Change Parent"))
-                m_revision = 0;
+        {
+            const engine::Entity entity = m_sceneTree->getEntity(item);
+            const engine::Entity previous = entity.getParent();
+
+            if(m_history.setParent(entity, m_sceneTree->getEntity(item->getParent()), "Change Parent"))
+                m_sceneTree->updateLook(previous);
+            else
+                m_sceneTree->requestFullUpdate();
+        }
     }
 
     void HierarchyView::rename(ui::TreeItem& item)
     {
-        engine::Entity entity = getEntity(&item);
+        engine::Entity entity = m_sceneTree->getEntity(&item);
 
         if(!entity.isValid())
             return;
@@ -350,27 +266,10 @@ namespace vlx::editor
         m_itemMenu->openAt(position);
     }
 
-    engine::Entity HierarchyView::getEntity(const ui::TreeItem* item) const
-    {
-        if(!item)
-            return {};
-
-        engine::EntityId id;
-        id.index = static_cast<uint32_t>(item->getId());
-        id.generation = static_cast<uint32_t>(item->getId() >> 32);
-        return engine::Entity(m_scene, id);
-    }
-
-    ui::TreeItem* HierarchyView::findItem(engine::Entity entity) const
-    {
-        const auto item = m_items.find(toKey(entity.getId()));
-        return item == m_items.end() ? nullptr : item->second;
-    }
-
     bool HierarchyView::matches(const ui::TreeItem& item) const
     {
         namespace components = engine::components;
-        engine::Entity entity = getEntity(&item);
+        engine::Entity entity = m_sceneTree->getEntity(&item);
 
         if(m_filter == Filter::Meshes && !entity.get<components::StaticMesh>())
             return false;

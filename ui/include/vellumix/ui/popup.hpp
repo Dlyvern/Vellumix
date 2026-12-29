@@ -40,7 +40,7 @@ namespace vlx::ui
         math::Vec2 measure() const override;
         void onLayout() override;
         void onDraw(Canvas& canvas) override;
-        bool onScroll(float delta) override;
+        bool onScroll(math::Vec2 position, float delta) override;
         bool onRightClick(math::Vec2 position) override;
         bool onKeyPress(const KeyEvent& event) override;
 

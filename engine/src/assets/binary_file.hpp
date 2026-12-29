@@ -47,13 +47,20 @@ namespace vlx::engine::assets
         template<typename T>
         void writeArray(std::span<const T> values)
         {
-            static_assert(std::is_trivially_copyable_v<T> && !std::is_pointer_v<T>);
             writeCount(values.size());
+            writeValues(values);
+        }
+
+        template<typename T>
+        void writeValues(std::span<const T> values)
+        {
+            static_assert(std::is_trivially_copyable_v<T> && !std::is_pointer_v<T>);
             writeBytes(values.data(), values.size_bytes());
         }
 
         void writeCount(size_t count);
         void writeText(std::string_view text);
+        void writeChecksum();
 
         bool finish();
 
@@ -71,6 +78,7 @@ namespace vlx::engine::assets
     {
     public:
         explicit BinaryReader(const std::filesystem::path& path);
+        explicit BinaryReader(std::span<const std::byte> bytes);
 
         template<typename T>
         T read()
@@ -100,6 +108,7 @@ namespace vlx::engine::assets
 
         size_t readCount(size_t elementSize);
         std::string readText();
+        bool readChecksum();
         void skip(uint64_t size);
 
         bool isGood() const;
@@ -108,8 +117,10 @@ namespace vlx::engine::assets
 
     private:
         void readBytes(void* data, size_t size);
+        bool copyNext(void* data, size_t size);
 
         std::ifstream m_stream;
+        std::optional<std::span<const std::byte>> m_bytes;
         uint64_t m_size{0};
         uint64_t m_remaining{0};
         uint64_t m_checksum{0};

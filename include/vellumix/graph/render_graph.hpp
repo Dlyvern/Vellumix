@@ -29,6 +29,10 @@ namespace vlx::graph
 
         void addPass(std::unique_ptr<RenderGraphPass> pass);
 
+        PassGroupHandle beginGroup();
+        void endGroup();
+        void setEnabled(PassGroupHandle group, bool enabled);
+
         const gpu::FrameStats& getLastFrameStats() const;
 
         TargetHandle createTarget(const TargetDesc& desc);
@@ -49,6 +53,17 @@ namespace vlx::graph
             bool kept{false};
         };
 
+        struct Pass
+        {
+            std::unique_ptr<RenderGraphPass> pass;
+            PassGroupHandle group;
+        };
+
+        struct PassGroup
+        {
+            bool enabled{true};
+        };
+
         RenderGraph(gpu::Device& device, std::unique_ptr<gpu::CommandQueue> queue, gpu::Swapchain& swapchain);
 
         void recreateTarget(Target& target, gpu::Extent2D extent);
@@ -60,7 +75,9 @@ namespace vlx::graph
         std::unique_ptr<gpu::CommandQueue> m_queue;
         gpu::Swapchain& m_swapchain;
 
-        std::vector<std::unique_ptr<RenderGraphPass>> m_passes;
+        std::vector<Pass> m_passes;
+        core::Pool<PassGroup, PassGroupHandle> m_groups;
+        PassGroupHandle m_currentGroup;
 
         gpu::FrameStats m_lastStats;
 

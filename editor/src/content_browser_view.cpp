@@ -9,11 +9,12 @@
 
 #include <algorithm>
 #include <format>
+#include <system_error>
 #include <utility>
 
 namespace vlx::editor
 {
-    ContentBrowserView::ContentBrowserView(engine::assets::AssetDatabase& database, SceneDocument& document) : m_database(database), m_document(document)
+    ContentBrowserView::ContentBrowserView(engine::assets::AssetDatabase& database, const engine::ModelLoader& models, SceneDocument& document) : m_database(database), m_models(models), m_document(document)
     {
         constexpr float k_gap = 6.0f;
         constexpr float k_padding = 8.0f;
@@ -81,6 +82,28 @@ namespace vlx::editor
         showFooter();
     }
 
+    void ContentBrowserView::showProgress(bool visible)
+    {
+        if(!visible && !m_showsProgress)
+            return;
+
+        m_showsProgress = visible;
+
+        const auto loading = visible ? m_models.getLoadingModels() : std::unordered_map<std::filesystem::path, float>();
+
+        for(size_t i = 0; i < m_grid->getItemCount(); ++i)
+        {
+            ui::GridItem& tile = m_grid->getItem(i);
+            const AssetFolders::Item& item = m_items[tile.getId()];
+
+            if(item.type != AssetFolders::ItemType::Model)
+                continue;
+
+            const auto found = loading.find(item.path);
+            tile.setProgress(found != loading.end() ? std::optional(found->second) : std::nullopt);
+        }
+    }
+
     void ContentBrowserView::update()
     {
         if(!m_project)
@@ -123,7 +146,7 @@ namespace vlx::editor
         m_import->onClicked = [this]
         {
             if(onImportRequested)
-                onImportRequested(m_database.getRoot() / core::fromUtf8(m_current));
+                onImportRequested(getCurrentFolder());
         };
 
         auto& refreshButton = bar.add<ui::Button>("Refresh");
@@ -165,11 +188,23 @@ namespace vlx::editor
         m_grid->onActivated = [this](const ui::GridItem& item) { activate(AssetFolders::Item(m_items[item.getId()])); };
         m_grid->onMenuRequested = [this](const ui::GridItem* item, math::Vec2 position)
         {
+            const math::Vec2 inView = position + m_grid->getRootPosition() - getRootPosition();
+
             if(item)
-                openMenu(AssetFolders::Item(m_items[item->getId()]), position);
+                openMenu(AssetFolders::Item(m_items[item->getId()]), inView);
+            else
+                openFolderMenu(inView);
         };
 
-        m_menu = &m_grid->add<ui::Menu>();
+        m_grid->onDragStarted = [this](const std::vector<ui::GridItem*>& tiles, ui::DragData& data)
+        {
+            const AssetFolders::Item& item = m_items[tiles.front()->getId()];
+
+            if(item.type == AssetFolders::ItemType::Texture)
+                data.value = item;
+        };
+
+        m_menu = &add<ui::Menu>();
 
         m_empty = &parent.add<ui::Widget>();
         m_empty->setLayout({ui::Direction::Column, 0.0f, math::Vec2(k_emptyPadding), ui::Align::Center});
@@ -293,6 +328,16 @@ namespace vlx::editor
                         tile.setNote("Scene");
                         tile.setIcon(icons::drawScene);
                         break;
+
+                    case AssetFolders::ItemType::Texture:
+                        tile.setNote("Texture");
+                        tile.setIcon(icons::drawTexture);
+                        break;
+
+                    case AssetFolders::ItemType::Material:
+                        tile.setNote("Material");
+                        tile.setIcon(icons::drawMaterial);
+                        break;
                 }
 
                 if(item.key == selectedKey)
@@ -333,8 +378,11 @@ namespace vlx::editor
             const AssetFolders::Item& item = m_items[selected->getId()];
             text += std::format(" \xC2\xB7 Selected: {} ({})", item.name, selected->getNote());
 
-            if(item.type != AssetFolders::ItemType::Folder)
-                text += std::format(" \xC2\xB7 {} on disk", formatBytes(item.size));
+            std::error_code error;
+            const uintmax_t size = item.type != AssetFolders::ItemType::Folder ? std::filesystem::file_size(item.path, error) : 0;
+
+            if(size > 0 && !error)
+                text += std::format(" \xC2\xB7 {} on disk", formatBytes(size));
         }
 
         m_footer->setText(std::move(text));
@@ -392,14 +440,19 @@ namespace vlx::editor
             goTo(item.key);
         else if(item.type == AssetFolders::ItemType::Scene)
             m_document.requestOpen(item.path);
-        else if(onModelChosen && !m_document.isLocked())
+        else if(item.type == AssetFolders::ItemType::Model && onModelChosen && !m_document.isLocked())
             onModelChosen(item.path);
+        else if(item.type == AssetFolders::ItemType::Material && onMaterialChosen)
+            onMaterialChosen(item.path);
+        else if(item.type == AssetFolders::ItemType::Texture && onTextureChosen)
+            onTextureChosen(item.path);
     }
 
     void ContentBrowserView::openMenu(const AssetFolders::Item& item, math::Vec2 position)
     {
         const bool isModel = item.type == AssetFolders::ItemType::Model;
-        const bool isAvailable = item.type == AssetFolders::ItemType::Folder || !m_document.isLocked();
+        const bool changesScene = isModel || item.type == AssetFolders::ItemType::Scene;
+        const bool isAvailable = !changesScene || !m_document.isLocked();
 
         m_menu->clear();
 
@@ -421,11 +474,41 @@ namespace vlx::editor
         m_menu->openAt(position);
     }
 
+    void ContentBrowserView::openFolderMenu(math::Vec2 position)
+    {
+        m_menu->clear();
+        m_menu->addItem("New Material").onClicked = [this]
+        {
+            if(onNewMaterialRequested)
+                onNewMaterialRequested(getCurrentFolder());
+        };
+
+        m_menu->openAt(position);
+    }
+
+    bool ContentBrowserView::onRightClick(math::Vec2 position)
+    {
+        const math::Vec2 inEmpty = position + getRootPosition() - m_empty->getRootPosition();
+        const math::Vec2 size = m_empty->getSize();
+        const bool isInside = inEmpty.x >= 0.0f && inEmpty.y >= 0.0f && inEmpty.x < size.x && inEmpty.y < size.y;
+
+        if(!m_project || !m_empty->isVisible() || !isInside)
+            return false;
+
+        openFolderMenu(position);
+        return true;
+    }
+
+    std::filesystem::path ContentBrowserView::getCurrentFolder() const
+    {
+        return m_database.getRoot() / core::fromUtf8(m_current);
+    }
+
     std::string ContentBrowserView::getEmptyText() const
     {
         if(!m_search->getText().empty())
             return "Nothing found";
 
-        return m_current.empty() ? "No models or scenes in the assets folder" : "This folder is empty";
+        return m_current.empty() ? "No models, scenes or textures in the assets folder" : "This folder is empty";
     }
 } //namespace vlx::editor

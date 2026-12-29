@@ -3,13 +3,14 @@
 
 #include "engine/assets/asset_database.hpp"
 #include "engine/assets/asset_id.hpp"
+#include "engine/assets/asset_meta.hpp"
+#include "engine/assets/created_files.hpp"
 #include "engine/assets/model_data.hpp"
 #include "engine/model_import.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
 
 #include <atomic>
-#include <cstddef>
 #include <filesystem>
 #include <future>
 #include <memory>
@@ -40,7 +41,7 @@ namespace vlx::engine
         ModelImporter& operator=(const ModelImporter&) = delete;
 
         void update();
-        void copyInto(const std::filesystem::path& folder);
+        void copyInto(const std::filesystem::path& folder, const assets::ImportSettings& settings = {}, std::optional<std::string> materialFolder = {});
         void cancel();
         bool isBusy() const;
 
@@ -61,14 +62,10 @@ namespace vlx::engine
         bool copyFiles(const std::filesystem::path& folder);
         std::optional<std::vector<std::filesystem::path>> copyTextures(const std::filesystem::path& folder);
         bool copyModel(assets::AssetId id);
+        bool unpackMaterials();
         void saveInCache(assets::AssetId id) const;
         bool needsCopy(const assets::TextureRef& texture) const;
-
         static std::filesystem::path findFreeFolder(const std::filesystem::path& wanted);
-        bool createFolder(const std::filesystem::path& folder);
-        bool copyFile(const std::filesystem::path& from, const std::filesystem::path& to);
-        bool writeFile(const std::vector<std::byte>& bytes, const std::filesystem::path& to);
-        void removeCopies();
 
         const std::filesystem::path m_source;
         const std::filesystem::path m_root;
@@ -78,8 +75,10 @@ namespace vlx::engine
         State m_state{State::Reading};
         ModelImport m_import;
         assets::ModelData m_model;
+        assets::ImportSettings m_settings;
+        std::optional<std::string> m_materialFolder;
         std::filesystem::path m_modelPath;
-        std::vector<std::filesystem::path> m_copies;
+        assets::CreatedFiles m_copies;
 
         std::atomic<bool> m_cancelled{false};
         std::atomic<float> m_copiedShare{0.0f};

@@ -263,11 +263,15 @@ namespace vlx::engine
         const std::span<const DrawBatch> batches = scene.getBatches();
         const bool drawsAllSides = pipelines.opaque.cullMode == gpu::CullMode::None;
         const gpu::GraphicsPipelineDesc* bound = nullptr;
+        const DrawBatch* previous = nullptr;
 
         for(size_t i = 0; i < batches.size(); ++i)
         {
             const DrawBatch& batch = batches[i];
-            const DrawBatch* previous = i > 0 ? &batches[i - 1] : nullptr;
+
+            if(batch.itemCount == 0)
+                continue;
+
             const gpu::GraphicsPipelineDesc& pipeline = pipelines.get(batch.masked, batch.subsurface, batch.sways);
             const bool changesPipeline = bound != &pipeline;
 
@@ -286,6 +290,8 @@ namespace vlx::engine
 
             if(!previous || previous->geometry != batch.geometry || previous->indexType != batch.indexType)
                 batch.geometry->bind(commands, batch.indexType);
+
+            previous = &batch;
 
             const uint64_t firstCommand = uint64_t(view) * m_space.commandCount + m_space.batches[i].firstCommand;
             const uint64_t count = view * batches.size() + i;

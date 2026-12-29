@@ -28,13 +28,13 @@ namespace vlx::ui
         canvas.drawLine(center + math::Vec2(k_crossSize, -k_crossSize), center + math::Vec2(-k_crossSize, k_crossSize), color, k_arrowThickness);
     }
 
-    void drawArrowDown(Canvas& canvas, math::Vec2 center, Color color)
+    void drawArrowDown(Canvas& canvas, math::Vec2 center, Color color, float scale)
     {
-        drawCorner(canvas, center + math::Vec2(-4.0f, -2.0f), center + math::Vec2(0.0f, 2.0f), center + math::Vec2(4.0f, -2.0f), color, k_arrowThickness);
+        drawCorner(canvas, center + math::Vec2(-4.0f, -2.0f) * scale, center + math::Vec2(0.0f, 2.0f) * scale, center + math::Vec2(4.0f, -2.0f) * scale, color, k_arrowThickness * scale);
     }
 
-    void drawArrowRight(Canvas& canvas, math::Vec2 center, Color color)
+    void drawArrowRight(Canvas& canvas, math::Vec2 center, Color color, float scale)
     {
-        drawCorner(canvas, center + math::Vec2(-2.0f, -4.0f), center + math::Vec2(2.0f, 0.0f), center + math::Vec2(-2.0f, 4.0f), color, k_arrowThickness);
+        drawCorner(canvas, center + math::Vec2(-2.0f, -4.0f) * scale, center + math::Vec2(2.0f, 0.0f) * scale, center + math::Vec2(-2.0f, 4.0f) * scale, color, k_arrowThickness * scale);
     }
 } //namespace vlx::ui

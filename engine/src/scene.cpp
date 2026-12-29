@@ -23,7 +23,7 @@ namespace vlx::engine
     {
         const EntityId entity = m_entities.add(Node{});
         m_roots.push_back(entity);
-        ++m_revision;
+        markRestructured(entity);
 
         return Entity(this, entity);
     }
@@ -108,7 +108,29 @@ namespace vlx::engine
             components->remove(entity);
 
         m_entities.remove(entity);
+        markRestructured(entity);
+    }
+
+    void Scene::markRestructured(EntityId entity)
+    {
         ++m_revision;
+
+        if(!m_changes.empty() && m_changes.back().entity == entity)
+        {
+            m_changes.back().revision = m_revision;
+            return;
+        }
+
+        m_changes.push_back({entity, m_revision});
+
+        const size_t kept = getEntityCount();
+
+        if(m_changes.size() <= kept * 2)
+            return;
+
+        const auto firstKept = m_changes.end() - static_cast<std::ptrdiff_t>(kept);
+        m_forgottenRevision = std::prev(firstKept)->revision;
+        m_changes.erase(m_changes.begin(), firstKept);
     }
 
     const Scene::Node* Scene::findNode(EntityId entity) const
@@ -141,7 +163,7 @@ namespace vlx::engine
         const size_t index = std::min(siblingIndex, siblings.size());
         siblings.insert(siblings.begin() + static_cast<std::ptrdiff_t>(index), entity);
         m_entities.get(entity)->parent = parentId;
-        ++m_revision;
+        markRestructured(entity);
     }
 
     bool Scene::isAlive(EntityId entity) const
@@ -154,29 +176,34 @@ namespace vlx::engine
         // Entity::transform() checks isValid() first
         Node& node = *m_entities.get(entity);
 
-        if(m_recordsTouches && node.touchRound != m_touchRound)
+        if(m_recordsChanges && node.touchRound != m_touchRound)
         {
             node.touchRound = m_touchRound;
             m_touched.push_back({entity, node.transform});
-            m_recordsTouches = m_touched.size() <= getEntityCount();
+            m_recordsChanges = m_touched.size() <= getEntityCount();
         }
 
         return node.transform;
     }
 
-    bool Scene::takeMovedEntities(std::vector<EntityId>& moved)
+    bool Scene::takeChanges(Changes& changes)
     {
         static_assert(sizeof(components::Transform) == 10 * sizeof(float), "Transform is compared byte by byte, so it must not have gaps");
 
-        const bool knowsAll = std::exchange(m_recordsTouches, true);
-        moved.clear();
+        const auto restructured = getChangesSince(std::exchange(m_takenRevision, m_revision));
+        const bool knowsAll = std::exchange(m_recordsChanges, true) && restructured;
+        changes.moved.clear();
+        changes.restructured.clear();
+
+        if(knowsAll)
+            std::ranges::transform(*restructured, std::back_inserter(changes.restructured), &Change::entity);
 
         for(const TouchedEntity& touched : m_touched)
         {
             const Node* node = findNode(touched.entity);
 
             if(node && std::memcmp(&node->transform, &touched.before, sizeof(components::Transform)) != 0)
-                moved.push_back(touched.entity);
+                changes.moved.push_back(touched.entity);
         }
 
         m_touched.clear();
@@ -197,5 +224,14 @@ namespace vlx::engine
     uint64_t Scene::getRevision() const
     {
         return m_revision;
+    }
+
+    std::optional<std::span<const Scene::Change>> Scene::getChangesSince(uint64_t revision) const
+    {
+        if(revision < m_forgottenRevision || revision > m_revision)
+            return std::nullopt;
+
+        const std::span changes(std::ranges::upper_bound(m_changes, revision, {}, &Change::revision), m_changes.end());
+        return changes.size() <= getEntityCount() ? std::optional(changes) : std::nullopt;
     }
 } //namespace vlx::engine

@@ -61,6 +61,7 @@ namespace vlx::ui
         static math::Vec2 getHandlePosition(const DockNode& split);
         static math::Vec2 getHandleExtent(const DockNode& split);
         static bool hasMain(const DockNode& node);
+        static bool isShown(const DockNode& node);
 
         std::string save() const;
         bool load(std::string_view text, const std::vector<DockPanel*>& panels);

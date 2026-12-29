@@ -47,9 +47,20 @@ namespace vlx::engine
 
         for(Copy& copy : m_copies)
         {
+            if(copy.outdated.size() < blockEnd)
+                copy.outdated.resize(blockEnd, 1);
+
             for(size_t block = firstBlock; block < blockEnd; ++block)
                 copy.outdated[block] = 1;
         }
+    }
+
+    void SceneTable::copyToPrevious(size_t firstByte, size_t byteCount)
+    {
+        if(!m_newInPrevious.empty() && m_newInPrevious.back().offset + m_newInPrevious.back().size == firstByte)
+            m_newInPrevious.back().size += byteCount;
+        else
+            m_newInPrevious.push_back({firstByte, byteCount});
     }
 
     void SceneTable::markAll()
@@ -70,7 +81,7 @@ namespace vlx::engine
         {
             const uint64_t size = data.size() + data.size() / 2;
 
-            copy.buffer = gpu::Buffer::create(m_device, {gpu::BufferUsage::Storage, nullptr, size});
+            copy.buffer = gpu::Buffer::create(m_device, {gpu::BufferUsage::Storage, nullptr, size, gpu::BufferUpdates::EveryFrame});
             copy.size = copy.buffer ? size : 0;
             std::fill(copy.outdated.begin(), copy.outdated.end(), uint8_t(1));
 
@@ -103,15 +114,38 @@ namespace vlx::engine
         }
 
         commands.transition(*copy.buffer, gpu::BufferState::Read);
+        fillPreviousCopy(commands, copy);
         return copy.buffer->getDeviceAddress();
+    }
+
+    void SceneTable::fillPreviousCopy(gpu::CommandList& commands, const Copy& current)
+    {
+        const Copy* previous = getPreviousCopy();
+
+        if(previous)
+        {
+            for(gpu::BufferRegion& region : m_newInPrevious)
+                region.size = std::min(region.size, previous->size - std::min(region.offset, previous->size));
+
+            std::erase_if(m_newInPrevious, [](const gpu::BufferRegion& region) { return region.size == 0; });
+            commands.copyToBuffer(*current.buffer, *previous->buffer, m_newInPrevious);
+        }
+
+        m_newInPrevious.clear();
+    }
+
+    const SceneTable::Copy* SceneTable::getPreviousCopy() const
+    {
+        if(m_frame < 2)
+            return nullptr;
+
+        const Copy& copy = m_copies[(m_frame - 2) % m_copies.size()];
+        return copy.buffer ? &copy : nullptr;
     }
 
     uint64_t SceneTable::getPreviousAddress() const
     {
-        if(m_frame < 2)
-            return 0;
-
-        const Copy& copy = m_copies[(m_frame - 2) % m_copies.size()];
-        return copy.buffer ? copy.buffer->getDeviceAddress() : 0;
+        const Copy* previous = getPreviousCopy();
+        return previous ? previous->buffer->getDeviceAddress() : 0;
     }
 } //namespace vlx::engine

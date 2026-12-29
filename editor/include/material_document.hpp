@@ -1,0 +1,69 @@
+#ifndef VLX_EDITOR_MATERIAL_DOCUMENT_HPP
+#define VLX_EDITOR_MATERIAL_DOCUMENT_HPP
+
+#include "history/history.hpp"
+#include "material_graph.hpp"
+
+#include "engine/assets/asset_reference.hpp"
+#include "engine/assets/material_file.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <string_view>
+
+namespace vlx::editor
+{
+    class MaterialDocument
+    {
+    public:
+        MaterialDocument() = default;
+        MaterialDocument(const MaterialDocument&) = delete;
+        MaterialDocument& operator=(const MaterialDocument&) = delete;
+
+        bool open(const std::filesystem::path& path);
+        bool refresh();
+        bool save();
+
+        void change(std::string_view label, const engine::assets::MaterialFile& material);
+        void addColorNode();
+        void setTexture(MaterialNode node, const engine::assets::AssetReference& texture);
+        void remove(MaterialNode node);
+        void endFrame(bool interacting);
+
+        const std::filesystem::path& getPath() const;
+        std::string getName() const;
+        const engine::assets::MaterialFile& getMaterial() const;
+        const engine::assets::MaterialFile& getSaved() const;
+        MaterialGraph getGraph() const;
+        history::History& getHistory();
+        uint64_t getRevision() const;
+
+        bool isOpen() const;
+        bool hasChanges() const;
+        bool hasColorNode() const;
+        bool canRemove(MaterialNode node) const;
+
+    private:
+        class StateChange;
+
+        struct State
+        {
+            engine::assets::MaterialFile material;
+            bool colorNode{false};
+        };
+
+        static void adaptValues(State& state, MaterialNode changedTexture);
+        void setState(const State& state, std::string_view label);
+        void apply(const State& state);
+
+        std::filesystem::path m_path;
+        engine::assets::MaterialFile m_saved;
+        State m_state;
+        history::History m_history;
+        uint64_t m_revision{0};
+        bool m_open{false};
+    };
+} //namespace vlx::editor
+
+#endif //VLX_EDITOR_MATERIAL_DOCUMENT_HPP

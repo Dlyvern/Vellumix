@@ -17,7 +17,12 @@ namespace vlx::engine
             frame.looks.clear();
     }
 
-    void ProbeReadback::collect(ProbeCache& cache)
+    bool ProbeReadback::isEmpty() const
+    {
+        return std::ranges::all_of(m_frames, [](const Frame& frame) { return frame.looks.empty(); });
+    }
+
+    void ProbeReadback::collect(const Receiver& receiver)
     {
         m_current = (m_current + 1) % static_cast<uint32_t>(m_frames.size());
 
@@ -28,18 +33,18 @@ namespace vlx::engine
             const SavedLook& saved = frame.looks[tile];
 
             if(!saved.isOutdated)
-                cache.store(saved.look.cell, saved.look.position, saved.look.time, readTile(frame, tile));
+                receiver(saved.look, readTile(frame, tile));
         }
 
         frame.looks.clear();
     }
 
-    void ProbeReadback::save(gpu::CommandList& commands, std::span<const gpu::TextureHandle, k_surfaceCount> surfaces, const Layout& layout, std::span<const Look> looks)
+    bool ProbeReadback::save(gpu::CommandList& commands, std::span<const gpu::TextureHandle, k_surfaceCount> surfaces, const Layout& layout, std::span<const Look> looks)
     {
         Frame& frame = m_frames[m_current];
 
         if(!reserve(frame, static_cast<uint64_t>(layout.extent.width) * layout.extent.height))
-            return;
+            return false;
 
         for(uint32_t i = 0; i < k_surfaceCount; ++i)
             commands.copyToBuffer(surfaces[i], *frame.buffers[i]);
@@ -48,6 +53,8 @@ namespace vlx::engine
 
         for(const Look& look : looks)
             frame.looks.push_back({look});
+
+        return true;
     }
 
     void ProbeReadback::forget(const math::AABB& area)

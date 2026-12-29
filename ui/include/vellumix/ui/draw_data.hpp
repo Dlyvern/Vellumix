@@ -6,6 +6,7 @@
 #include "vellumix/math/math.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace vlx::ui
@@ -37,6 +38,24 @@ namespace vlx::ui
         uint32_t source{0};
     };
 
+    enum class TextureChannel : uint32_t
+    {
+        All,
+        Red,
+        Green,
+        Blue,
+        Alpha
+    };
+
+    struct TextureLook
+    {
+        TextureChannel channel{TextureChannel::All};
+        uint32_t level{0};
+        bool isNormal{false};
+
+        bool operator==(const TextureLook&) const = default;
+    };
+
     struct DrawSource
     {
         static constexpr uint32_t k_noTexture = 0xFFFFFFFF;
@@ -44,6 +63,7 @@ namespace vlx::ui
         const Font* font{nullptr};
         const Bitmap* bitmap{nullptr};
         uint32_t textureIndex{k_noTexture};
+        std::optional<TextureLook> look;
 
         bool operator==(const DrawSource&) const = default;
     };

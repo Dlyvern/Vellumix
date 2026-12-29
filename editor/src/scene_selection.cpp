@@ -6,6 +6,7 @@ namespace vlx::editor
     {
         m_scene = scene;
         m_entity = engine::Entity(scene, m_entity.getId());
+        ++m_sceneSwitchCount;
     }
 
     void SceneSelection::select(engine::Entity entity)
@@ -26,5 +27,10 @@ namespace vlx::editor
     engine::Entity SceneSelection::getEntity() const
     {
         return m_entity.isValid() ? m_entity : engine::Entity{};
+    }
+
+    uint32_t SceneSelection::getSceneSwitchCount() const
+    {
+        return m_sceneSwitchCount;
     }
 } //namespace vlx::editor

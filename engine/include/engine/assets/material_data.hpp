@@ -1,7 +1,6 @@
 #ifndef VLX_ENGINE_ASSETS_MATERIAL_DATA_HPP
 #define VLX_ENGINE_ASSETS_MATERIAL_DATA_HPP
 
-#include <array>
 #include <cstdint>
 #include <string>
 
@@ -49,7 +48,6 @@ namespace vlx::engine::assets
 
         bool hasPackedSpecular() const;
         uint32_t findOrmTexture(SpecularPacking packing) const;
-        std::array<uint32_t, 4> getUsedTextures(SpecularPacking packing) const;
     };
 } //namespace vlx::engine::assets
 

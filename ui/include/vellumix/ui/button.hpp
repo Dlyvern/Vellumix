@@ -2,6 +2,7 @@
 #define VLX_UI_BUTTON_HPP
 
 #include "icon_function.hpp"
+#include "label.hpp"
 #include "widget.hpp"
 
 #include <functional>
@@ -24,6 +25,7 @@ namespace vlx::ui
         void setText(std::string text);
         void setIcon(IconFunction icon);
         void setStyle(ButtonStyle style);
+        void setElide(Elide elide);
 
         const std::string& getText() const;
         IconFunction getIcon() const;
@@ -43,6 +45,7 @@ namespace vlx::ui
         std::string m_text;
         IconFunction m_icon{nullptr};
         ButtonStyle m_style{ButtonStyle::Normal};
+        Elide m_elide{Elide::End};
         bool m_hovered{false};
         bool m_pressed{false};
     };

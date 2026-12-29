@@ -32,20 +32,15 @@ namespace vlx::ui
             visit(node->second.get(), visitor);
         }
 
-        bool isShown(const DockNode& node)
-        {
-            return node.isSplit() ? isShown(*node.first) || isShown(*node.second) : node.current != nullptr;
-        }
-
         math::Vec2 getMinSize(const DockNode& node)
         {
             if(!node.isSplit())
                 return k_minGroupSize;
 
-            if(!isShown(*node.first))
+            if(!DockLayout::isShown(*node.first))
                 return getMinSize(*node.second);
 
-            if(!isShown(*node.second))
+            if(!DockLayout::isShown(*node.second))
                 return getMinSize(*node.first);
 
             const int axis = node.getAxis();
@@ -87,9 +82,9 @@ namespace vlx::ui
             if(!node.isSplit())
                 return;
 
-            if(!isShown(*node.first) || !isShown(*node.second))
+            if(!DockLayout::isShown(*node.first) || !DockLayout::isShown(*node.second))
             {
-                arrangeNode(isShown(*node.first) ? *node.first : *node.second, position, extent);
+                arrangeNode(DockLayout::isShown(*node.first) ? *node.first : *node.second, position, extent);
                 return;
             }
 
@@ -160,6 +155,9 @@ namespace vlx::ui
 
             for(const DockTab& tab : node.tabs)
             {
+                if(tab.panel->isTemporary())
+                    continue;
+
                 const char* state = tab.open ? "open" : "closed";
                 text += std::format("{} {}\n", tab.panel == node.current ? "current" : state, tab.panel->getName());
             }
@@ -432,7 +430,7 @@ namespace vlx::ui
 
         visit(m_root.get(), [&groups](DockNode& node)
         {
-            if(node.current)
+            if(!node.isSplit() && isShown(node))
                 groups.push_back(&node);
         });
 
@@ -497,6 +495,14 @@ namespace vlx::ui
             return hasMain(*node.first) || hasMain(*node.second);
 
         return std::ranges::any_of(node.tabs, [](const DockTab& tab) { return tab.open && tab.panel->isMain(); });
+    }
+
+    bool DockLayout::isShown(const DockNode& node)
+    {
+        if(node.isSplit())
+            return isShown(*node.first) || isShown(*node.second);
+
+        return std::ranges::any_of(node.tabs, [](const DockTab& tab) { return tab.open && !tab.panel->isCollapsed(); });
     }
 
     std::string DockLayout::save() const

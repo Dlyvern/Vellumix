@@ -26,6 +26,27 @@ namespace vlx::platform
             m_input.onKey(key, false);
         }
 
+        void moveMouse(math::Vec2 position)
+        {
+            m_input.onMouseInside(true);
+            m_input.onMouseMoved(position);
+        }
+
+        void turnWheel(float delta)
+        {
+            m_input.onScroll(delta);
+        }
+
+        void press(MouseButton button)
+        {
+            m_input.onMouseButton(button, true);
+        }
+
+        void release(MouseButton button)
+        {
+            m_input.onMouseButton(button, false);
+        }
+
         void moveLeftStick(math::Vec2 position)
         {
             std::array<float, static_cast<size_t>(GamepadAxis::Count)> axes{};

@@ -58,6 +58,7 @@ namespace vlx::engine
             float probeRadius{0.0f};
             float fogRadius{0.0f};
             bool plantsMove{false};
+            bool isOnlySun{false};
         };
 
         static std::unique_ptr<ShadowRenderer> create(gpu::Device& device);

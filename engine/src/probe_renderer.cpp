@@ -1,5 +1,9 @@
 #include "probe_renderer.hpp"
 
+#include "probe_faces.hpp"
+#include "probe_storage.hpp"
+#include "scene_gpu_data.hpp"
+
 #include "vellumix/gpu/shader_file.hpp"
 #include "vellumix/gpu/stats.hpp"
 #include "vellumix/graph/render_graph.hpp"
@@ -10,17 +14,15 @@
 #include <cstddef>
 #include <cstring>
 #include <string_view>
+#include <utility>
 
 namespace vlx::engine
 {
     namespace
     {
-        constexpr uint32_t k_noTexture = 0xFFFFFFFFu;
-
-        constexpr uint32_t k_facesX = 3;
-        constexpr uint32_t k_facesY = 2;
         constexpr uint32_t k_lookColumns = 8;
         constexpr uint32_t k_relightColumns = 32;
+        constexpr uint32_t k_lightColumns = 32;
         constexpr uint32_t k_irradianceTile = 10;
         constexpr uint32_t k_distanceTile = 18;
         constexpr uint32_t k_reflectionTile = 18;
@@ -32,6 +34,9 @@ namespace vlx::engine
         constexpr uint32_t k_maxLooks = 64;
         constexpr uint32_t k_maxRelights = 4096;
         constexpr uint32_t k_maxRestores = 256;
+        constexpr uint32_t k_maxLightSaves = 128;
+        constexpr uint32_t k_maxTourLightSaves = 1024;
+        constexpr uint32_t k_tourRelightRounds = 20;
         constexpr uint32_t k_maxCacheMegabytes = 16384;
         constexpr uint64_t k_megabyte = 1024 * 1024;
 
@@ -49,6 +54,7 @@ namespace vlx::engine
         constexpr std::string_view k_lookZone = "Probe looks";
         constexpr double k_leastLookBudgetMs = 8.0;
         constexpr double k_lookBudgetShare = 1.0 / 3.0;
+        constexpr double k_fillLookBudgetMs = 30.0;
         constexpr double k_newMeasurementWeight = 0.1;
         constexpr float k_sunShadowMargin = 48.0f;
         constexpr float k_lightMargin = 16.0f;
@@ -57,6 +63,9 @@ namespace vlx::engine
         constexpr gpu::Format k_distanceFormat = gpu::Format::RG16Sfloat;
         constexpr gpu::Format k_irradianceFormat = gpu::Format::RGBA16Sfloat;
         constexpr gpu::Format k_skyVisibilityFormat = gpu::Format::R8Unorm;
+        constexpr gpu::Format k_savedLightFormat = gpu::Format::R32Uint;
+
+        static_assert(k_radianceFormat == k_irradianceFormat, "One pipeline restores the soft light and the reflections");
 
         const std::array<gpu::Format, 4> k_surfaceFormats
         {
@@ -66,49 +75,26 @@ namespace vlx::engine
         constexpr uint32_t k_distanceSurface = 2;
         constexpr uint64_t k_surfaceBytes = 4 + 2 + 2 + 4;
 
-        struct Face
+        constexpr float k_placeOffsetRange = 0.5f;
+
+        struct PlaceGpuData
         {
-            math::Vec3 forward;
-            math::Vec3 up;
+            int16_t offset[3]{};
+            uint16_t fade{0};
         };
 
-        const std::array<Face, k_facesX * k_facesY> k_faces
+        static_assert(sizeof(PlaceGpuData) == 8, "PlaceGpuData must match the shader ProbePlaces block");
+
+        PlaceGpuData makePlace(const math::Vec3& offsetInCells, float fade)
         {
-            Face{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}}, Face{{-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
-            Face{{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}, Face{{0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},
-            Face{{0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}}, Face{{0.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f}}
-        };
+            PlaceGpuData place;
 
-        struct GridGpuData
-        {
-            math::IVec3 firstCell{0};
-            float spacing{1.0f};
-            math::IVec3 count{0};
-            uint32_t firstProbe{0};
-            math::IVec3 firstSlot{0};
-            uint32_t padding{0};
-        };
+            for(int axis = 0; axis < 3; ++axis)
+                place.offset[axis] = static_cast<int16_t>(std::clamp(offsetInCells[axis] / k_placeOffsetRange, -1.0f, 1.0f) * 32767.0f);
 
-        static_assert(offsetof(GridGpuData, count) == 16 && offsetof(GridGpuData, firstSlot) == 32 && sizeof(GridGpuData) == 48, "GridGpuData must match the shader ProbeGrid struct");
-
-        struct ProbeGpuData
-        {
-            GridGpuData grids[ProbeGrids::k_maxGrids];
-            uint32_t irradianceTexture{k_noTexture};
-            uint32_t skyVisibilityTexture{k_noTexture};
-            uint32_t distanceTexture{k_noTexture};
-            uint32_t reflectionTexture{k_noTexture};
-            math::Vec2 irradianceTexel{0.0f};
-            math::Vec2 distanceTexel{0.0f};
-            math::Vec2 reflectionTexel{0.0f};
-            uint32_t reflectionSkyTexture{k_noTexture};
-            uint32_t gridCount{0};
-            float leakProtection{1.0f};
-            uint32_t columnBits{0};
-            uint64_t fades{0};
-        };
-
-        static_assert(offsetof(ProbeGpuData, irradianceTexture) == 96 && offsetof(ProbeGpuData, irradianceTexel) == 112 && offsetof(ProbeGpuData, reflectionSkyTexture) == 136 && offsetof(ProbeGpuData, leakProtection) == 144 && offsetof(ProbeGpuData, fades) == 152, "ProbeGpuData must match the shader ProbeData block");
+            place.fade = static_cast<uint16_t>(std::ceil(fade * 65535.0f));
+            return place;
+        }
 
         struct BallPush
         {
@@ -168,7 +154,7 @@ namespace vlx::engine
         }
     } //namespace
 
-    ProbeRenderer::ProbeRenderer(gpu::Device& device) : m_readback(device)
+    ProbeRenderer::ProbeRenderer(gpu::Device& device) : m_readback(device), m_lightReadback(device)
     {
         m_cache.setLimit(m_settings.cacheMegabytes * k_megabyte);
     }
@@ -176,7 +162,7 @@ namespace vlx::engine
     std::unique_ptr<ProbeRenderer> ProbeRenderer::create(gpu::Device& device, gpu::Format colorFormat, gpu::Format depthFormat)
     {
         static_assert(offsetof(FillPush, sources) == 40 && offsetof(FillPush, scene) == 64 && offsetof(FillPush, manyBounces) == 80, "FillPush must match the shader push block");
-        static_assert(offsetof(TileGpuData, slot) == 16 && offsetof(TileGpuData, pictures) == 24 && offsetof(TileGpuData, hasGlow) == 32 && sizeof(TileGpuData) == 48, "TileGpuData must match the shader ProbeTile struct");
+        static_assert(offsetof(TileGpuData, slot) == 16 && offsetof(TileGpuData, pictures) == 24 && offsetof(TileGpuData, hasGlow) == 32 && offsetof(TileGpuData, light) == 40 && sizeof(TileGpuData) == 48, "TileGpuData must match the shader ProbeTile struct");
 
         auto renderer = std::unique_ptr<ProbeRenderer>(new ProbeRenderer(device));
 
@@ -210,6 +196,8 @@ namespace vlx::engine
 
         renderer->m_storePipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_store.frag.spv", look.colorFormat, look.extraColorFormats);
         renderer->m_restorePipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_restore.frag.spv", look.colorFormat, look.extraColorFormats);
+        renderer->m_restoreLightPipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_restore_light.frag.spv", k_irradianceFormat, {k_skyVisibilityFormat});
+        renderer->m_saveLightPipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_save_light.frag.spv", k_savedLightFormat);
         renderer->m_distancePipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_distance.frag.spv", k_distanceFormat);
         renderer->m_relightPipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_relight.frag.spv", k_radianceFormat);
         renderer->m_irradiancePipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_irradiance.frag.spv", k_irradianceFormat, {k_skyVisibilityFormat});
@@ -248,6 +236,7 @@ namespace vlx::engine
         m_skyVisibility = graph.createTarget({"Probe sky visibility", k_skyVisibilityFormat, k_unused});
         m_reflection = graph.createTarget({"Probe reflection", k_radianceFormat, k_unused});
         m_reflectionSky = graph.createTarget({"Probe reflection sky", k_skyVisibilityFormat, k_unused});
+        m_savedLight = graph.createTarget({"Probe saved light", k_savedLightFormat, k_unused});
 
         resizeTargets();
     }
@@ -284,28 +273,138 @@ namespace vlx::engine
         m_cache.setLimit(m_settings.cacheMegabytes * k_megabyte);
 
         if(newPictures)
-        {
-            m_cache.clear();
-            m_readback.clear();
-        }
-
-        if(newPictures || newArea)
-        {
-            m_filled = false;
-
-            if(m_active)
-                m_grids.reset(getProbeCount(m_settings, m_lightProbes.spacing), m_lightProbes.spacing, m_settings.coarseGrid);
-            else
-                m_grids.clear();
-        }
+            forgetPictures();
+        else if(newArea)
+            resetGrids();
 
         if(m_graph)
             resizeTargets();
     }
 
+    void ProbeRenderer::resetGrids()
+    {
+        m_filled = false;
+        m_hasLight = false;
+        m_sceneFill.stop();
+        m_tour.stop();
+        m_fillStatus = {};
+
+        if(m_active)
+            m_grids.reset(getProbeCount(m_settings, m_lightProbes.spacing), m_lightProbes.spacing, m_settings.coarseGrid);
+        else
+            m_grids.clear();
+    }
+
     bool ProbeRenderer::isActive() const
     {
         return m_active;
+    }
+
+    void ProbeRenderer::setLighting(const ProbeLighting& lighting)
+    {
+        m_lighting = lighting;
+        m_lighting.bounceStrength = m_lightProbes.bounceStrength;
+        m_lighting.glowStrength = m_lightProbes.glowStrength;
+
+        if(m_steadyLighting.isSimilar(m_lighting))
+            return;
+
+        m_steadyLighting = m_lighting;
+        m_lightingTime = getTime();
+    }
+
+    const ProbeLighting& ProbeRenderer::getLighting() const
+    {
+        return m_lighting;
+    }
+
+    void ProbeRenderer::setWaiting(bool waiting)
+    {
+        m_waiting = waiting;
+    }
+
+    void ProbeRenderer::setStorage(ProbeStorage* storage)
+    {
+        m_storage = storage;
+    }
+
+    void ProbeRenderer::forgetPictures()
+    {
+        m_cache.clear();
+        m_readback.clear();
+        m_lightReadback.clear();
+        resetGrids();
+
+        if(m_storage)
+            m_storage->stopLoading();
+    }
+
+    ProbeKind ProbeRenderer::getPictureKind() const
+    {
+        return {m_lightProbes.spacing, m_lightProbes.detail, m_settings.detail};
+    }
+
+    const ProbeIndex* ProbeRenderer::findSaved() const
+    {
+        return m_storage && m_cache.getLimit() > 0 ? m_storage->findIndex(getPictureKind()) : nullptr;
+    }
+
+    bool ProbeRenderer::isMemoryTight() const
+    {
+        return m_cache.getNewBytes() > m_cache.getLimit() / 2;
+    }
+
+    void ProbeRenderer::savePictures(const SceneLook& scene)
+    {
+        if(!m_active || !m_storage)
+            return;
+
+        m_storage->save(getPictureKind(), m_lighting, scene, m_cache, getTime());
+        m_saveTime = m_time;
+    }
+
+    bool ProbeRenderer::wantsToSaveSettled() const
+    {
+        constexpr double k_pauseSeconds = 2.0;
+
+        if(!m_active || !m_storage || !m_fillStatus.isFilling() || m_storage->isWriting() || m_storage->hasFailed())
+            return false;
+
+        return m_time - m_saveTime > k_pauseSeconds || isMemoryTight();
+    }
+
+    void ProbeRenderer::saveSettled(const SceneLook& scene)
+    {
+        constexpr double k_settleSeconds = 4.0;
+
+        m_storage->save(getPictureKind(), m_lighting, scene, m_cache, isMemoryTight() ? m_time : m_time - k_settleSeconds);
+        m_saveTime = m_time;
+    }
+
+    void ProbeRenderer::loadPictures(const math::Vec3& viewer)
+    {
+        if(!m_storage)
+            return;
+
+        const ProbeIndex* saved = findSaved();
+        const auto sortFrom = [this](size_t first) { std::ranges::sort(m_wishes.begin() + static_cast<std::ptrdiff_t>(first), m_wishes.end(), {}, &ProbeWish::distance); };
+
+        m_wishes.clear();
+        m_grids.addWishes(viewer, m_wishes);
+        sortFrom(0);
+
+        const size_t neededCount = m_wishes.size();
+
+        if(m_sceneFill.isActive())
+            m_sceneFill.addWishes(m_wishes);
+        else if(saved && !isTouring())
+            m_grids.addWishesAhead(viewer, *saved, m_wishes);
+
+        sortFrom(neededCount);
+
+        const uint64_t limit = m_cache.getLimit();
+        const bool isFilling = m_fillStatus.isFilling();
+        m_storage->load(getPictureKind(), m_cache, m_wishes, {.maxBytes = isFilling ? limit / 2 : limit, .keepsNew = isFilling}, m_time);
     }
 
     const ProbeRenderer::Stats& ProbeRenderer::getStats() const
@@ -320,7 +419,7 @@ namespace vlx::engine
 
     gpu::Extent2D ProbeRenderer::getBlockExtent(uint32_t columns, uint32_t count) const
     {
-        return {std::min(columns, count) * k_facesX * m_lightProbes.detail, divideUp(count, columns) * k_facesY * m_lightProbes.detail};
+        return {std::min(columns, count) * k_probeFacesX * m_lightProbes.detail, divideUp(count, columns) * k_probeFacesY * m_lightProbes.detail};
     }
 
     void ProbeRenderer::resizeTargets()
@@ -331,29 +430,32 @@ namespace vlx::engine
         gpu::Extent2D distance{1, 1};
         gpu::Extent2D irradiance{1, 1};
         gpu::Extent2D reflection{1, 1};
+        gpu::Extent2D savedLight{1, 1};
 
         m_stats = {};
+        m_targetCounts = getTargetCounts();
 
         if(m_active)
         {
             const uint32_t probes = m_grids.getProbeCount();
-            const uint32_t relightCount = std::min(getRelightCount(), probes);
+            const uint32_t relightCount = std::min(m_targetCounts.relights, probes);
 
-            const uint32_t squareColumns = std::max(static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<float>(probes) * k_facesY / k_facesX))), 1u);
+            const uint32_t squareColumns = std::max(static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<float>(probes) * k_probeFacesY / k_probeFacesX))), 1u);
             m_columns = std::bit_floor(squareColumns + squareColumns / 2);
 
             const uint32_t rows = divideUp(probes, m_columns);
 
-            looks = getBlockExtent(k_lookColumns, std::min(m_settings.looksPerFrame, probes));
+            looks = getBlockExtent(k_lookColumns, std::min(m_targetCounts.looks, probes));
             relights = getBlockExtent(k_relightColumns, relightCount);
             surfaces = getBlockExtent(m_columns, probes);
             distance = {m_columns * k_distanceTile, rows * k_distanceTile};
             irradiance = {m_columns * k_irradianceTile, rows * k_irradianceTile};
             reflection = {m_columns * k_reflectionTile, rows * k_reflectionTile};
+            savedLight = {k_lightColumns * ProbeLight::k_side, divideUp(m_targetCounts.lights, k_lightColumns) * ProbeLight::k_side};
 
             m_stats.probes = probes;
             m_stats.memoryBytes = getTexels(surfaces) * k_surfaceBytes + getTexels(looks) * (k_surfaceBytes + 4) + getTexels(relights) * 8
-                + getTexels(distance) * 4 + getTexels(irradiance) * 9 + getTexels(reflection) * 9;
+                + getTexels(distance) * 4 + getTexels(irradiance) * 9 + getTexels(reflection) * 9 + getTexels(savedLight) * 4;
         }
 
         for(uint32_t i = 0; i < k_surfaceCount; ++i)
@@ -369,6 +471,7 @@ namespace vlx::engine
         m_graph->resizeTarget(m_skyVisibility, irradiance);
         m_graph->resizeTarget(m_reflection, reflection);
         m_graph->resizeTarget(m_reflectionSky, reflection);
+        m_graph->resizeTarget(m_savedLight, savedLight);
     }
 
     bool ProbeRenderer::hasTargets() const
@@ -377,31 +480,197 @@ namespace vlx::engine
 
         return m_graph && std::all_of(m_lookTargets.begin(), m_lookTargets.end(), exists) && std::all_of(m_surfaces.begin(), m_surfaces.end(), exists)
             && exists(m_lookDepth) && exists(m_radiance) && exists(m_distance) && exists(m_irradiance) && exists(m_skyVisibility)
-            && exists(m_reflection) && exists(m_reflectionSky);
+            && exists(m_reflection) && exists(m_reflectionSky) && exists(m_savedLight);
     }
 
     void ProbeRenderer::update(const Camera& camera, std::span<const math::AABB> sceneChanges)
     {
+        if(m_storage)
+            m_storage->update(&m_cache);
+
         if(!m_active)
             return;
 
         m_time = getTime();
-        forgetChanges(sceneChanges);
-        m_grids.follow(camera.getPosition());
+
+        if(!sceneChanges.empty())
+        {
+            m_changeTime = m_time;
+
+            if(!m_fillStatus.isFilling())
+                m_fillStatus = {};
+        }
+
+        forget(sceneChanges);
+        m_grids.follow(getTourStop().value_or(camera.getPosition()), m_tour.isActive());
+
+        if(m_graph && m_targetCounts != getTargetCounts())
+            resizeTargets();
     }
 
-    void ProbeRenderer::forgetChanges(std::span<const math::AABB> sceneChanges)
+    void ProbeRenderer::startSceneFill(const math::Vec3& viewer, const SceneLook& scene)
+    {
+        if(!m_active || m_waiting || m_settings.cacheMegabytes == 0)
+            return;
+
+        std::vector<float> spacings;
+
+        for(const ProbeGrid& grid : m_grids.getGrids())
+            spacings.push_back(grid.getSpacing());
+
+        m_tour.stop();
+        m_sceneFill.start(viewer, std::move(spacings), m_lightProbes.detail, scene, getTime());
+        m_fillStatus = {ProbeFillStatus::State::Filling};
+        m_memoryFull = false;
+
+        if(m_storage)
+            m_storage->forgetFailure();
+    }
+
+    void ProbeRenderer::stopSceneFill()
+    {
+        if(!m_fillStatus.isFilling())
+            return;
+
+        if(m_sceneFill.isActive())
+            m_fillStatus.filledPlaces = static_cast<uint32_t>(m_sceneFill.findFilled(m_cache, findSaved()).size());
+
+        m_fillStatus.state = ProbeFillStatus::State::Stopped;
+        m_sceneFill.stop();
+        m_tour.stop();
+    }
+
+    const ProbeFillStatus& ProbeRenderer::getFillStatus() const
+    {
+        return m_fillStatus;
+    }
+
+    bool ProbeRenderer::isTouring() const
+    {
+        return m_tour.isActive();
+    }
+
+    std::optional<math::Vec3> ProbeRenderer::getTourStop() const
+    {
+        return m_tour.isActive() && m_tourStep != TourStep::Return ? std::optional(m_tour.getStop()) : std::nullopt;
+    }
+
+    void ProbeRenderer::updateSceneFill(const math::Vec3& viewer)
+    {
+        if(m_fillStatus.isFilling() && m_storage && m_storage->hasFailed())
+        {
+            stopSceneFill();
+            m_fillStatus.state = ProbeFillStatus::State::DiskFull;
+        }
+
+        if(!m_sceneFill.isActive())
+            return;
+
+        m_fillStatus.foundPlaces = m_sceneFill.getFoundCount();
+        m_fillStatus.filledPlaces = m_fillStatus.foundPlaces - std::min(m_sceneFill.getWaitingCount(), m_fillStatus.foundPlaces);
+        m_fillStatus.uncheckedPlaces = m_sceneFill.getUncheckedCount();
+
+        if(m_memoryFull)
+            endSceneFill(ProbeFillStatus::State::MemoryFull, viewer);
+        else if(!m_sceneFill.hasWork() && m_readback.isEmpty() && !m_sceneFill.startAgain(m_cache, findSaved()))
+            endSceneFill(ProbeFillStatus::State::Finished, viewer);
+    }
+
+    void ProbeRenderer::endSceneFill(ProbeFillStatus::State state, const math::Vec3& viewer)
+    {
+        const std::vector<ProbeCell> filled = m_sceneFill.findFilled(m_cache, findSaved());
+
+        m_fillStatus = {state, m_sceneFill.getFoundCount(), static_cast<uint32_t>(filled.size())};
+        m_sceneFill.stop();
+
+        if(!filled.empty())
+            startTour(filled, viewer);
+    }
+
+    void ProbeRenderer::startTour(std::span<const ProbeCell> cells, const math::Vec3& viewer)
+    {
+        std::vector<ProbeTour::Area> areas;
+
+        for(const ProbeGrid& grid : m_grids.getGrids())
+            areas.push_back({grid.getCount(), grid.getSpacing()});
+
+        m_tour.start(cells, std::move(areas), viewer);
+        m_tourStep = m_tour.goOn() ? TourStep::Restore : TourStep::Return;
+        m_stateAfterTour = m_fillStatus.state;
+        m_fillStatus.state = ProbeFillStatus::State::Lighting;
+    }
+
+    void ProbeRenderer::continueTour(bool restores)
+    {
+        if(!m_tour.isActive())
+            return;
+
+        switch(m_tourStep)
+        {
+            case TourStep::Restore:
+                if(restores)
+                    break;
+
+                m_tourStep = TourStep::Relight;
+                m_tourRelights = k_tourRelightRounds * std::max(divideUp(m_grids.getLookedCount(), k_maxRelights), 1u);
+                break;
+            case TourStep::Relight:
+                if(--m_tourRelights > 0)
+                    break;
+
+                m_tourStep = TourStep::Read;
+                m_tourCells = m_tour.takeCells();
+                break;
+            case TourStep::Read:
+                if(!m_tourCells.empty() || !m_lightReadback.isEmpty())
+                    break;
+
+                m_tourStep = m_tour.goOn() ? TourStep::Restore : TourStep::Return;
+                m_fillStatus.litPlaces = m_tour.getCellCount() - m_tour.getOpenCount();
+                break;
+            case TourStep::Return:
+                if(restores)
+                    break;
+
+                m_tour.stop();
+                m_fillStatus.state = m_stateAfterTour;
+                break;
+        }
+    }
+
+    void ProbeRenderer::chooseFillPlaces()
+    {
+        m_sceneFill.take(getLookCount(), m_cache, findSaved(), m_fillPlaces);
+
+        if(!m_fillPlaces.empty() && !makeRoomForFill())
+            return;
+
+        for(const ProbeFill::Place& place : m_fillPlaces)
+            m_lookPlaces.push_back({place.cell, place.position, m_time, place.moves, true});
+    }
+
+    bool ProbeRenderer::makeRoomForFill()
+    {
+        constexpr uint64_t k_photosUnderWay = uint64_t(k_maxLooks) * (gpu::CommandQueue::k_framesInFlight + 1);
+
+        const uint64_t bytes = k_photosUnderWay * ProbeCache::getBytes(getPictureWords());
+
+        if(m_storage ? m_cache.makeRoom(bytes, m_time, false) : m_cache.makeRoom(bytes, m_sceneFill.getUseTime(), true))
+            return true;
+
+        m_memoryFull = !m_storage || bytes > m_cache.getLimit();
+        return false;
+    }
+
+    void ProbeRenderer::forget(std::span<const math::AABB> changedObjects)
     {
         m_changes.clear();
 
-        for(const math::AABB& bounds : sceneChanges)
+        for(const math::AABB& bounds : changedObjects)
         {
             const math::Vec3 reach(math::length(math::extents(bounds)) * k_changeReach + m_lightProbes.spacing);
             m_changes.push_back({bounds.min - reach, bounds.max + reach});
         }
-
-        if(!m_changes.empty())
-            m_changeTime = m_time;
 
         if(m_changes.size() > k_maxChanges)
         {
@@ -414,14 +683,32 @@ namespace vlx::engine
         for(const math::AABB& area : m_changes)
         {
             m_grids.markChanged(area);
-            m_cache.forget(area);
+            m_cache.forget(area, m_lightProbes.spacing);
             m_readback.forget(area);
+
+            if(m_storage)
+                m_storage->forget(area);
         }
+    }
+
+    size_t ProbeRenderer::getPictureWords() const
+    {
+        return size_t(k_probeFacesX) * k_probeFacesY * m_lightProbes.detail * m_lightProbes.detail * k_surfaceBytes / sizeof(uint32_t);
+    }
+
+    uint32_t ProbeRenderer::getLookCount() const
+    {
+        return m_sceneFill.isActive() ? k_maxLooks : m_settings.looksPerFrame;
     }
 
     uint32_t ProbeRenderer::getRelightCount() const
     {
-        return std::max(m_settings.relightsPerFrame, m_settings.looksPerFrame * 2);
+        return m_tour.isActive() ? k_maxRelights : std::max(m_settings.relightsPerFrame, getLookCount() * 2);
+    }
+
+    ProbeRenderer::TargetCounts ProbeRenderer::getTargetCounts() const
+    {
+        return {getLookCount(), getRelightCount(), m_tour.isActive() ? k_maxTourLightSaves : k_maxLightSaves};
     }
 
     uint32_t ProbeRenderer::getRestoreCount(const gpu::CommandList& commands) const
@@ -431,10 +718,9 @@ namespace vlx::engine
         if(freeMemory <= k_reservedFrameMemory)
             return 0;
 
-        const uint64_t pictureBytes = uint64_t(k_facesX) * k_facesY * m_lightProbes.detail * m_lightProbes.detail * k_surfaceBytes;
-        const uint64_t fitting = (freeMemory - k_reservedFrameMemory) / 4 * 3 / pictureBytes;
+        const uint64_t fitting = (freeMemory - k_reservedFrameMemory) / 4 * 3 / ((getPictureWords() + ProbeLight::k_wordCount) * sizeof(uint32_t));
 
-        return std::min({static_cast<uint32_t>(fitting), k_maxRestores, getRelightCount() - m_settings.looksPerFrame});
+        return std::min({static_cast<uint32_t>(fitting), k_maxRestores, getRelightCount() - getLookCount()});
     }
 
     float ProbeRenderer::getSunShadowRadius() const
@@ -474,12 +760,18 @@ namespace vlx::engine
         if(!m_active || sceneData == 0 || !hasTargets())
             return;
 
-        m_readback.collect(m_cache);
+        const ProbeIndex* saved = findSaved();
+
+        m_readback.collect([this](const ProbeReadback::Look& look, std::span<const uint32_t> pictures) { receive(look, pictures); });
+        m_lightReadback.collect([this, saved](const ProbeLightReadback::Place& place, const ProbeLight& light) { m_cache.storeLight(place.cell, place.position, light, m_time, saved && saved->contains(place.cell)); });
         measureLooks(commands);
 
+        const bool fillsScene = m_sceneFill.isActive();
         const double freshTime = m_settings.restWhenStill ? m_changeTime : m_time;
-        m_grids.choosePictures(m_settings.looksPerFrame, getRestoreCount(commands), camera.getPosition(), m_time, freshTime, m_cache, m_looks, m_restores);
+        m_grids.choosePictures(m_waiting || fillsScene || isTouring() ? 0 : getLookCount(), getRestoreCount(commands), camera.getPosition(), m_time, freshTime, m_cache, saved, m_looks, m_restores);
+        loadPictures(camera.getPosition());
 
+        const bool restores = !m_restores.empty() || m_grids.isWaitingForFiles();
         const uint32_t relightCount = getRelightCount();
         const size_t pictureCount = m_restores.size() + m_looks.size();
         const gpu::FrameMemory pictureTiles = commands.allocateFrameMemory(pictureCount * sizeof(TileGpuData), 16);
@@ -488,39 +780,60 @@ namespace vlx::engine
         if((pictureCount > 0 && !pictureTiles.valid()) || !relightTiles.valid())
             return;
 
-        restore(commands, static_cast<TileGpuData*>(pictureTiles.data));
+        const size_t litRestores = restore(commands, static_cast<TileGpuData*>(pictureTiles.data));
+
+        m_lookPlaces.clear();
+
+        for(const uint32_t probe : m_looks)
+            m_lookPlaces.push_back({m_grids.getCell(probe), m_grids.getLookPosition(probe), m_time});
+
+        if(fillsScene)
+            chooseFillPlaces();
+
         look(commands, scene, drawList, counter);
+
+        if(fillsScene)
+            m_sceneFill.giveBack(std::span(m_fillPlaces).subspan(m_lookPlaces.size()));
+        else
+            m_looks.resize(m_lookPlaces.size());
 
         TileGpuData* lookTiles = static_cast<TileGpuData*>(pictureTiles.data) + m_restores.size();
 
         for(const uint32_t probe : m_looks)
         {
-            *lookTiles++ = makeTile(probe);
             m_grids.markLooked(probe, m_time);
+            *lookTiles++ = makeTile(probe);
         }
 
         remember(commands, pictureTiles.deviceAddress);
+        restoreLight(commands, pictureTiles.deviceAddress, litRestores);
         save(commands);
-
-        m_grids.chooseRelights(relightCount, m_time, m_relights);
+        chooseRelights(restores);
 
         TileGpuData* tiles = static_cast<TileGpuData*>(relightTiles.data);
 
         for(const uint32_t probe : m_relights)
         {
+            const float blend = m_grids.relight(probe, m_time, m_lightProbes.reactionSpeed);
+
             TileGpuData& tile = *tiles++;
             tile = makeTile(probe);
-            tile.blend = m_grids.relight(probe, m_time, m_lightProbes.reactionSpeed);
+            tile.blend = isTouring() ? 1.0f : blend;
         }
 
         relight(commands, sceneData, relightTiles.deviceAddress);
+        saveLight(commands);
+        continueTour(restores);
+        updateSceneFill(camera.getPosition());
 
         m_filled = m_filled || !m_looks.empty() || !m_restores.empty();
-        m_stats.looks = static_cast<uint32_t>(m_looks.size());
+        m_stats.looks = static_cast<uint32_t>(m_lookPlaces.size());
         m_stats.restores = static_cast<uint32_t>(m_restores.size());
         m_stats.readyProbes = m_grids.getReadyCount();
         m_stats.cachedProbes = m_cache.getCount();
         m_stats.cacheBytes = m_cache.getMemoryBytes();
+        m_stats.savedProbes = saved ? saved->getPhotoCount() : 0;
+        m_stats.savedBytes = saved ? saved->getBytes() : 0;
     }
 
     ProbeRenderer::TileGpuData ProbeRenderer::makeTile(uint32_t probe) const
@@ -532,9 +845,85 @@ namespace vlx::engine
         return tile;
     }
 
-    void ProbeRenderer::restore(gpu::CommandList& commands, TileGpuData* tiles)
+    void ProbeRenderer::receive(const ProbeReadback::Look& look, std::span<const uint32_t> pictures)
     {
-        const size_t wordsWithoutGlow = size_t(2) * k_facesX * k_facesY * m_lightProbes.detail * m_lightProbes.detail;
+        if(look.cell.grid >= m_grids.getGrids().size())
+            return;
+
+        if(look.fillsScene)
+        {
+            receiveFilled(look, pictures);
+            return;
+        }
+
+        std::optional<uint32_t> probe = m_grids.find(look.cell);
+
+        if(probe && m_grids.getPosition(*probe) != look.position)
+            probe.reset();
+
+        if(probe && m_grids.hasToMove(*probe))
+            return;
+
+        if(!probe || m_grids.needsPlaceCheck(*probe))
+        {
+            const float spacing = m_grids.getGrids()[look.cell.grid].getSpacing();
+            const math::Vec3 offset = look.position - math::Vec3(look.cell.cell) * spacing;
+            const std::optional<math::Vec3> better = m_placement.findBetterOffset(pictures, m_lightProbes.detail, offset, spacing);
+
+            if(better && (!probe || m_grids.move(*probe, *better)))
+                return;
+        }
+
+        if(probe)
+            m_grids.markPlaced(*probe);
+
+        m_cache.store(look.cell, look.position, look.time, look.time, pictures);
+    }
+
+    void ProbeRenderer::receiveFilled(const ProbeReadback::Look& look, std::span<const uint32_t> pictures)
+    {
+        m_sceneFill.explore(look.position, pictures);
+
+        if(!m_sceneFill.isWanted(look.cell))
+            return;
+
+        if(look.moves < ProbePlacement::k_maxMoves)
+        {
+            const float spacing = m_grids.getGrids()[look.cell.grid].getSpacing();
+            const math::Vec3 origin = math::Vec3(look.cell.cell) * spacing;
+
+            if(const std::optional<math::Vec3> better = m_placement.findBetterOffset(pictures, m_lightProbes.detail, look.position - origin, spacing))
+            {
+                const ProbeFill::Place place{look.cell, origin + *better, look.moves + 1};
+                m_sceneFill.giveBack({&place, 1});
+                return;
+            }
+        }
+
+        m_cache.store(look.cell, look.position, look.time, m_sceneFill.makeUseTime(), pictures);
+    }
+
+    void ProbeRenderer::chooseRelights(bool restores)
+    {
+        const bool pauses = isTouring() && (m_tourStep == TourStep::Restore || m_tourStep == TourStep::Read);
+
+        if(pauses)
+            m_relights.clear();
+        else
+            m_grids.chooseRelights(getRelightCount(), m_time, restores, m_relights);
+    }
+
+    const ProbeLight* ProbeRenderer::findSavedLight(uint32_t probe) const
+    {
+        const ProbeCache::Pictures* pictures = m_cache.find(m_grids.getCell(probe));
+        return pictures && pictures->light && pictures->light->lighting.isSimilar(m_lighting) ? pictures->light.get() : nullptr;
+    }
+
+    size_t ProbeRenderer::restore(gpu::CommandList& commands, TileGpuData* tiles)
+    {
+        const size_t wordsWithoutGlow = size_t(2) * k_probeFacesX * k_probeFacesY * m_lightProbes.detail * m_lightProbes.detail;
+        const auto unlit = std::stable_partition(m_restores.begin(), m_restores.end(), [this](uint32_t probe) { return findSavedLight(probe) != nullptr; });
+        const auto litCount = static_cast<size_t>(unlit - m_restores.begin());
         size_t finished = 0;
 
         for(const uint32_t probe : m_restores)
@@ -544,22 +933,31 @@ namespace vlx::engine
             if(!pictures)
                 break;
 
-            const gpu::FrameMemory memory = commands.allocateFrameMemory(pictures->words.size() * sizeof(uint32_t), 16);
+            const std::span<const uint32_t> words = *pictures->words;
+            const std::span<const uint32_t> light = finished < litCount ? std::span<const uint32_t>(pictures->light->words) : std::span<const uint32_t>();
+            const gpu::FrameMemory memory = commands.allocateFrameMemory(words.size_bytes() + light.size_bytes(), 16);
 
             if(!memory.valid())
                 break;
 
-            std::memcpy(memory.data, pictures->words.data(), memory.size);
+            std::memcpy(memory.data, words.data(), words.size_bytes());
+            m_grids.markRestored(probe, pictures->position, pictures->lookTime);
+
+            if(!light.empty())
+            {
+                std::memcpy(static_cast<uint32_t*>(memory.data) + words.size(), light.data(), light.size_bytes());
+                m_grids.markLit(probe, m_time);
+            }
 
             TileGpuData tile = makeTile(probe);
             tile.pictures = memory.deviceAddress;
-            tile.hasGlow = pictures->words.size() > wordsWithoutGlow ? 1 : 0;
+            tile.hasGlow = words.size() > wordsWithoutGlow ? 1 : 0;
+            tile.light = memory.deviceAddress + words.size_bytes();
             tiles[finished++] = tile;
-
-            m_grids.markLooked(probe, pictures->lookTime);
         }
 
         m_restores.resize(finished);
+        return std::min(litCount, finished);
     }
 
     DetailLimit ProbeRenderer::getDetailLimit(const math::Vec3& viewer) const
@@ -584,10 +982,8 @@ namespace vlx::engine
         m_lookBudgetMs = std::max(restOfFrameMs * k_lookBudgetShare, k_leastLookBudgetMs);
     }
 
-    const LightBlockers& ProbeRenderer::countBlockers(const RenderScene& scene, uint32_t probe)
+    const LightBlockers& ProbeRenderer::countBlockers(const RenderScene& scene, const math::Vec3& position)
     {
-        const math::Vec3 position = m_grids.getPosition(probe);
-
         if(m_countedPosition != position)
         {
             m_countedBlockers = scene.countLightBlockers(position, k_viewDistance, getDetailLimit(position));
@@ -604,15 +1000,16 @@ namespace vlx::engine
 
     uint64_t ProbeRenderer::limitLooks(const RenderScene& scene)
     {
+        const double budgetMs = m_sceneFill.isActive() ? k_fillLookBudgetMs : m_lookBudgetMs;
         uint64_t triangles = 0;
         uint64_t cost = 0;
         size_t count = 0;
 
-        while(count < m_looks.size() && cost < k_maxLookCost)
+        while(count < m_lookPlaces.size() && cost < k_maxLookCost)
         {
-            const LightBlockers& blockers = countBlockers(scene, m_looks[count]);
+            const LightBlockers& blockers = countBlockers(scene, m_lookPlaces[count].position);
 
-            if(count > 0 && getExpectedMs(triangles + blockers.triangles) > m_lookBudgetMs)
+            if(count > 0 && getExpectedMs(triangles + blockers.triangles) > budgetMs)
                 break;
 
             triangles += blockers.triangles;
@@ -620,23 +1017,23 @@ namespace vlx::engine
             ++count;
         }
 
-        m_looks.resize(count);
+        m_lookPlaces.resize(count);
         return triangles;
     }
 
     void ProbeRenderer::look(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, uint64_t counter)
     {
-        if(m_looks.empty())
+        if(m_lookPlaces.empty())
             return;
 
         const uint64_t triangles = limitLooks(scene);
         const gpu::GpuZone zone(commands, k_lookZone, triangles);
-        const size_t looksPerCull = drawList.getMaxViews(scene) / k_faces.size();
+        const size_t looksPerCull = drawList.getMaxViews(scene) / k_probeFaces.size();
         size_t finished = 0;
 
-        while(finished < m_looks.size())
+        while(finished < m_lookPlaces.size())
         {
-            const size_t count = std::min(looksPerCull, m_looks.size() - finished);
+            const size_t count = std::min(looksPerCull, m_lookPlaces.size() - finished);
 
             if(!lookFrom(commands, scene, drawList, counter, finished, count))
                 break;
@@ -644,7 +1041,7 @@ namespace vlx::engine
             finished += count;
         }
 
-        m_looks.resize(finished);
+        m_lookPlaces.resize(finished);
 
         for(const graph::TargetHandle target : m_lookTargets)
         {
@@ -671,10 +1068,10 @@ namespace vlx::engine
 
         for(size_t look = 0; look < count; ++look)
         {
-            const math::Vec3 position = m_grids.getPosition(m_looks[firstLook + look]);
+            const math::Vec3& position = m_lookPlaces[firstLook + look].position;
             positions[look] = math::Vec4(position, 0.0f);
 
-            for(const Face& face : k_faces)
+            for(const ProbeFace& face : k_probeFaces)
             {
                 const math::Mat4& matrix = m_lookMatrices.emplace_back(projection * math::lookAt(position, position + face.forward, face.up));
                 drawList.addView(math::makeFrustum(matrix), getDetailLimit(position), DrawFilter::LightBlockers, counter);
@@ -699,13 +1096,13 @@ namespace vlx::engine
 
         for(uint32_t view = 0; view < m_lookMatrices.size(); ++view)
         {
-            const uint32_t look = view / static_cast<uint32_t>(k_faces.size());
-            const uint32_t face = view % static_cast<uint32_t>(k_faces.size());
+            const uint32_t look = view / static_cast<uint32_t>(k_probeFaces.size());
+            const uint32_t face = view % static_cast<uint32_t>(k_probeFaces.size());
             const uint32_t tile = static_cast<uint32_t>(firstLook) + look;
 
             gpu::Rect2D rect;
-            rect.x = static_cast<int32_t>(((tile % k_lookColumns) * k_facesX + face % k_facesX) * m_lightProbes.detail);
-            rect.y = static_cast<int32_t>(((tile / k_lookColumns) * k_facesY + face / k_facesX) * m_lightProbes.detail);
+            rect.x = static_cast<int32_t>(((tile % k_lookColumns) * k_probeFacesX + face % k_probeFacesX) * m_lightProbes.detail);
+            rect.y = static_cast<int32_t>(((tile / k_lookColumns) * k_probeFacesY + face / k_probeFacesX) * m_lightProbes.detail);
             rect.width = m_lightProbes.detail;
             rect.height = m_lightProbes.detail;
 
@@ -726,8 +1123,8 @@ namespace vlx::engine
         const gpu::GpuZone zone(commands, "Probe surfaces");
 
         FillPush push = makePush(m_surfaces[0], tiles);
-        push.tileSize[0] = k_facesX * m_lightProbes.detail;
-        push.tileSize[1] = k_facesY * m_lightProbes.detail;
+        push.tileSize[0] = k_probeFacesX * m_lightProbes.detail;
+        push.tileSize[1] = k_probeFacesY * m_lightProbes.detail;
         push.sourceColumns = k_lookColumns;
 
         for(uint32_t i = 0; i < k_surfaceCount; ++i)
@@ -758,9 +1155,130 @@ namespace vlx::engine
         }
     }
 
+    void ProbeRenderer::restoreLight(gpu::CommandList& commands, uint64_t tiles, size_t count)
+    {
+        if(count == 0)
+            return;
+
+        const gpu::GpuZone zone(commands, "Probe light restore");
+
+        const auto draw = [&](graph::TargetHandle light, graph::TargetHandle sky, uint32_t tileSize)
+        {
+            FillPush push = makePush(light, tiles);
+            push.tileSize[0] = tileSize;
+            push.tileSize[1] = tileSize;
+
+            const std::array targets{light, sky};
+
+            if(!beginTargets(commands, targets, !m_hasLight))
+                return;
+
+            drawTiles(commands, m_restoreLightPipeline, push, count);
+            endTargets(commands, targets);
+        };
+
+        draw(m_irradiance, m_skyVisibility, k_irradianceTile);
+        draw(m_reflection, m_reflectionSky, k_reflectionTile);
+        m_hasLight = true;
+    }
+
+    void ProbeRenderer::chooseSettledLights()
+    {
+        constexpr double k_roundSeconds = 8.0;
+        constexpr double k_settleSeconds = 2.0;
+
+        const uint32_t probes = m_grids.getProbeCount();
+        const double seconds = m_time - std::exchange(m_lightSaveTime, m_time);
+        m_lightBudget = std::min(m_lightBudget + seconds * probes / k_roundSeconds, static_cast<double>(k_maxLightSaves));
+
+        if(m_time - m_lightingTime < k_settleSeconds)
+            return;
+
+        for(; m_lightBudget >= 1.0; m_lightBudget -= 1.0)
+        {
+            m_lightCursor = (m_lightCursor + 1) % probes;
+
+            if(m_grids.hasSettled(m_lightCursor, m_time))
+                addLightPlace(m_lightCursor);
+        }
+    }
+
+    void ProbeRenderer::chooseTourLights()
+    {
+        for(uint32_t i = 0; i < k_maxTourLightSaves && !m_tourCells.empty(); ++i)
+        {
+            const std::optional<uint32_t> probe = m_grids.find(m_tourCells.back());
+            m_tourCells.pop_back();
+
+            if(probe && m_grids.isReady(*probe))
+                addLightPlace(*probe);
+        }
+    }
+
+    void ProbeRenderer::addLightPlace(uint32_t probe)
+    {
+        const ProbeCell cell = m_grids.getCell(probe);
+        const ProbeIndex* saved = findSaved();
+
+        if(!m_cache.contains(cell) && !(saved && saved->contains(cell)))
+            return;
+
+        m_lightPlaces.push_back({cell, m_grids.getPosition(probe)});
+        m_probesToSave.push_back(probe);
+    }
+
+    void ProbeRenderer::saveLight(gpu::CommandList& commands)
+    {
+        m_lightPlaces.clear();
+        m_probesToSave.clear();
+
+        if(!isTouring())
+            chooseSettledLights();
+        else if(m_tourStep == TourStep::Read)
+            chooseTourLights();
+
+        if(m_lightPlaces.empty())
+            return;
+
+        const gpu::FrameMemory memory = commands.allocateFrameMemory(m_probesToSave.size() * sizeof(TileGpuData), 16);
+
+        if(!memory.valid())
+            return;
+
+        TileGpuData* tiles = static_cast<TileGpuData*>(memory.data);
+
+        for(const uint32_t probe : m_probesToSave)
+            *tiles++ = makeTile(probe);
+
+        const gpu::GpuZone zone(commands, "Probe light save");
+
+        FillPush push = makePush(m_savedLight, memory.deviceAddress);
+        push.tileSize[0] = ProbeLight::k_side;
+        push.tileSize[1] = ProbeLight::k_side;
+        push.targetColumns = k_lightColumns;
+        push.targetBySlot = 0;
+        push.sourceColumns = m_columns;
+        push.sources[0] = m_graph->getTextureIndex(m_irradiance);
+        push.sources[1] = m_graph->getTextureIndex(m_skyVisibility);
+        push.sources[2] = m_graph->getTextureIndex(m_reflection);
+        push.sources[3] = m_graph->getTextureIndex(m_reflectionSky);
+
+        const std::array targets{m_savedLight};
+
+        if(!beginTargets(commands, targets, true))
+            return;
+
+        drawTiles(commands, m_saveLightPipeline, push, m_probesToSave.size());
+        endTargets(commands, targets);
+
+        m_lightReadback.save(commands, m_graph->getTexture(m_savedLight), m_graph->getExtent(m_savedLight), m_lighting, m_lightPlaces);
+    }
+
     void ProbeRenderer::save(gpu::CommandList& commands)
     {
-        if(m_settings.cacheMegabytes == 0 || m_looks.empty())
+        const bool isNeeded = m_settings.cacheMegabytes > 0 || std::any_of(m_looks.begin(), m_looks.end(), [this](uint32_t probe) { return m_grids.needsPlaceCheck(probe); });
+
+        if(m_lookPlaces.empty() || !isNeeded)
             return;
 
         const gpu::GpuZone zone(commands, "Probe save");
@@ -770,17 +1288,16 @@ namespace vlx::engine
         for(uint32_t i = 0; i < k_surfaceCount; ++i)
             surfaces[i] = m_graph->getTexture(m_lookTargets[i]);
 
-        m_savedLooks.clear();
-
-        for(const uint32_t probe : m_looks)
-            m_savedLooks.push_back({m_grids.getCell(probe), m_grids.getPosition(probe), m_time});
-
         ProbeReadback::Layout layout;
         layout.extent = m_graph->getExtent(m_lookTargets[0]);
-        layout.tile = {k_facesX * m_lightProbes.detail, k_facesY * m_lightProbes.detail};
+        layout.tile = {k_probeFacesX * m_lightProbes.detail, k_probeFacesY * m_lightProbes.detail};
         layout.columns = k_lookColumns;
 
-        m_readback.save(commands, surfaces, layout, m_savedLooks);
+        if(m_readback.save(commands, surfaces, layout, m_lookPlaces))
+            return;
+
+        for(const uint32_t probe : m_looks)
+            m_grids.markPlaced(probe);
     }
 
     void ProbeRenderer::relight(gpu::CommandList& commands, uint64_t sceneData, uint64_t tiles)
@@ -791,8 +1308,8 @@ namespace vlx::engine
         const gpu::GpuZone zone(commands, "Probe relight");
 
         FillPush push = makePush(m_radiance, tiles);
-        push.tileSize[0] = k_facesX * m_lightProbes.detail;
-        push.tileSize[1] = k_facesY * m_lightProbes.detail;
+        push.tileSize[0] = k_probeFacesX * m_lightProbes.detail;
+        push.tileSize[1] = k_probeFacesY * m_lightProbes.detail;
         push.targetColumns = k_relightColumns;
         push.targetBySlot = 0;
         push.sourceColumns = m_columns;
@@ -821,7 +1338,7 @@ namespace vlx::engine
 
         const std::array irradiance{m_irradiance, m_skyVisibility};
 
-        if(beginTargets(commands, irradiance, !m_filled))
+        if(beginTargets(commands, irradiance, !m_hasLight))
         {
             drawTiles(commands, m_irradiancePipeline, push, m_relights.size());
             endTargets(commands, irradiance);
@@ -835,11 +1352,13 @@ namespace vlx::engine
 
         const std::array reflection{m_reflection, m_reflectionSky};
 
-        if(beginTargets(commands, reflection, !m_filled))
+        if(beginTargets(commands, reflection, !m_hasLight))
         {
             drawTiles(commands, m_reflectionPipeline, push, m_relights.size());
             endTargets(commands, reflection);
         }
+
+        m_hasLight = true;
     }
 
     ProbeRenderer::FillPush ProbeRenderer::makePush(graph::TargetHandle target, uint64_t tiles) const
@@ -899,19 +1418,21 @@ namespace vlx::engine
 
         ProbeGpuData data;
 
-        if(m_active && m_filled)
+        if(m_active && m_hasLight)
         {
             const uint32_t probes = m_grids.getProbeCount();
-            const gpu::FrameMemory fadeMemory = commands.allocateFrameMemory(probes * sizeof(float), 16);
+            const gpu::FrameMemory placeMemory = commands.allocateFrameMemory(probes * sizeof(PlaceGpuData), 16);
 
-            if(!fadeMemory.valid())
+            if(!placeMemory.valid())
                 return 0;
 
-            for(uint32_t i = 0; i < probes; ++i)
-                static_cast<float*>(fadeMemory.data)[i] = m_grids.getFade(i, m_time);
+            auto* place = static_cast<PlaceGpuData*>(placeMemory.data);
 
             for(const ProbeGrid& grid : m_grids.getGrids())
             {
+                for(uint32_t slot = 0; slot < grid.getSlotCount(); ++slot)
+                    *place++ = makePlace(grid.getOffset(slot) / grid.getSpacing(), grid.getFade(slot, m_time));
+
                 const math::IVec3& count = grid.getCount();
                 const math::IVec3& firstCell = grid.getFirstCell();
 
@@ -940,7 +1461,7 @@ namespace vlx::engine
                 data.reflectionTexel = getTexel(m_graph->getExtent(m_reflection));
             }
 
-            data.fades = fadeMemory.deviceAddress;
+            data.places = placeMemory.deviceAddress;
         }
 
         std::memcpy(memory.data, &data, sizeof(data));
@@ -949,7 +1470,7 @@ namespace vlx::engine
 
     void ProbeRenderer::drawProbes(gpu::CommandList& commands, const Camera& camera, uint64_t data) const
     {
-        if(!m_active || !m_settings.showProbes || !m_filled || data == 0)
+        if(!m_active || !m_settings.showProbes || !m_hasLight || data == 0)
             return;
 
         const math::Mat4 view = camera.getViewMatrix();

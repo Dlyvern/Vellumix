@@ -541,6 +541,28 @@ namespace vlx::editor::tools
             return toResult({{"removed", toText(entity.getId())}});
         }
 
+        ToolResult fillLightProbes(Editor& editor, const nlohmann::json& arguments)
+        {
+            LightProbeFill& fill = editor.getLightProbeFill();
+
+            if(arguments.value("stop", false))
+            {
+                fill.stop();
+                return toResult(toJson(fill.getStatus()));
+            }
+
+            if(!findFirst<engine::components::LightProbes>(requireScene(editor)).isValid())
+                return ToolResult::error("The scene has no light probes, light_probes_set adds them");
+
+            if(const std::string obstacle = fill.findObstacle(); !obstacle.empty())
+                return ToolResult::error(obstacle);
+
+            if(!fill.isFilling())
+                fill.start();
+
+            return toResult(toJson(fill.getStatus()));
+        }
+
         nlohmann::json describeFog(engine::Entity entity)
         {
             const engine::components::Fog& fog = *entity.get<engine::components::Fog>();
@@ -875,6 +897,21 @@ namespace vlx::editor::tools
             .run = [&](const nlohmann::json&)
             {
                 return removeLightProbes(editor);
+            }
+        });
+
+        tools.add({
+            .name = "light_probes_fill",
+            .description = "Start the button \"Fill Whole Scene\" of the Light Probes: takes the pictures of every place next to a surface, starting at the camera, through every opening, then closed rooms. After that it calculates the light of all these places (state lighting), the picture in the viewport stands still while it does. Returns at once: frames_wait with until_ready waits for the end, a big scene can need several minutes, and probe_fill in editor_status tells how far it is. Places that are already remembered or saved are kept. A scene with a file writes the pictures and the light to the project's cache folder while it fills, so it can have any size. A scene without a file has to fit into memory: memory_full means that the setting probe_picture_memory is too small for it. disk_full means that the files could not be written, 5 GB of the disk always stay free.",
+            .inputSchema = R"({
+                "type": "object",
+                "properties": {
+                    "stop": {"type": "boolean", "description": "true ends a running fill and keeps what it has, default false"}
+                }
+            })",
+            .run = [&](const nlohmann::json& arguments)
+            {
+                return fillLightProbes(editor, arguments);
             }
         });
 

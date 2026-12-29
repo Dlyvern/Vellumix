@@ -50,6 +50,7 @@ namespace vlx::gpu
 
         uint32_t allocationCount{0};
         uint64_t allocatedBytes{0};
+        uint64_t freeingBytes{0};
 
         uint32_t textureCount{0};
         uint32_t bufferCount{0};

@@ -20,7 +20,7 @@ namespace vlx::ui
         math::Vec2 measure() const override;
         void onLayout() override;
         bool clipsChildren() const override;
-        bool onScroll(float delta) override;
+        bool onScroll(math::Vec2 position, float delta) override;
         void onReveal(math::Vec2 position, math::Vec2 size) override;
         bool onDragScroll(math::Vec2 position) override;
 

@@ -3,6 +3,7 @@
 
 #include "assets/binary_file.hpp"
 #include "assets/texture_compressor.hpp"
+#include "assets/texture_source.hpp"
 
 #include "engine/assets/texture_data.hpp"
 
@@ -29,7 +30,7 @@ namespace vlx::engine::assets
     public:
         TextureCache(const std::filesystem::path& cacheDirectory, const std::filesystem::path& assetsDirectory);
 
-        std::optional<TextureCacheKey> makeKey(const std::filesystem::path& source, const TextureImport& settings) const;
+        std::optional<TextureCacheKey> makeKey(const TextureSource& source, const TextureImport& settings) const;
 
         bool load(const TextureCacheKey& key, TextureData& out) const;
         bool loadSmall(const TextureCacheKey& key, uint32_t largestSide, TextureData& out) const;
@@ -37,9 +38,12 @@ namespace vlx::engine::assets
         size_t removeOutdated() const;
 
     private:
+        std::optional<TextureCacheKey> makeFileKey(const std::filesystem::path& file, const TextureImport& settings) const;
+
         static void writeKey(BinaryWriter& writer, const TextureCacheKey& key);
         static TextureCacheKey readKey(BinaryReader& reader);
         static bool readHeader(BinaryReader& reader, const TextureCacheKey& key, TextureData& out);
+        static uint8_t getSwitches(const TextureImport& settings);
 
         std::filesystem::path getFile(const TextureCacheKey& key) const;
 

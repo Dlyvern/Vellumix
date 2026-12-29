@@ -27,7 +27,7 @@ void main()
     vec2 tile = probeTile(pc.probes, inSlot);
     vec3 color = sampleProbeIrradiance(pc.probes, tile, normal) / k_pi * pc.exposure;
 
-    if(pc.probes.fades.items[inSlot] <= 0.0)
+    if(loadProbePlace(pc.probes, inSlot).fade <= 0.0)
         color = k_waitingColor;
     else if(sampleProbeDistance(pc.probes, tile, normal).x <= 0.0)
         color = k_insideWallColor;

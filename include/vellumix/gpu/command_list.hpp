@@ -71,6 +71,12 @@ namespace vlx::gpu
         bool valid() const { return data != nullptr; }
     };
 
+    struct BufferRegion
+    {
+        uint64_t offset{0};
+        uint64_t size{0};
+    };
+
     class CommandList
     {
     public:
@@ -113,6 +119,7 @@ namespace vlx::gpu
         void transition(const Buffer& buffer, BufferState state);
         void copyToBuffer(TextureHandle texture, const Buffer& buffer);
         void copyToBuffer(const FrameMemory& memory, const Buffer& buffer);
+        void copyToBuffer(const Buffer& source, const Buffer& buffer, std::span<const BufferRegion> regions);
 
         void beginGpuZone(std::string_view name, uint64_t work = 0);
         void endGpuZone();

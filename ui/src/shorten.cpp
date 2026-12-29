@@ -22,26 +22,39 @@ namespace vlx::ui
 
         const float limit = std::max(width - font.measure(k_ellipsis).x, 0.0f);
         std::string_view rest = text;
-        float taken = 0.0f;
+        std::string result;
+        float startWidth = 0.0f;
 
-        while(!rest.empty())
+        if(elide != Elide::Start)
         {
-            std::string_view next = rest;
-            const float advance = font.getGlyph(takeCharacter(next)).advance;
+            const float startLimit = elide == Elide::Middle ? limit * 0.5f : limit;
 
-            if(elide == Elide::End && taken + advance > limit)
-                break;
+            while(!rest.empty())
+            {
+                std::string_view next = rest;
+                const float advance = font.getGlyph(takeCharacter(next)).advance;
 
-            if(elide == Elide::Start && textWidth - taken <= limit)
-                break;
+                if(startWidth + advance > startLimit)
+                    break;
 
-            taken += advance;
-            rest = next;
+                startWidth += advance;
+                rest = next;
+            }
+
+            result = text.substr(0, text.size() - rest.size());
         }
 
-        if(elide == Elide::Start)
-            return std::string(k_ellipsis) + std::string(rest);
+        result += k_ellipsis;
 
-        return std::string(text.substr(0, text.size() - rest.size())) + std::string(k_ellipsis);
+        if(elide == Elide::End)
+            return result;
+
+        float restWidth = textWidth - startWidth;
+
+        while(!rest.empty() && startWidth + restWidth > limit)
+            restWidth -= font.getGlyph(takeCharacter(rest)).advance;
+
+        result += rest;
+        return result;
     }
 } //namespace vlx::ui

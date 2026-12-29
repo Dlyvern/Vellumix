@@ -3,6 +3,7 @@
 
 #include "stats.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -28,6 +29,8 @@ namespace vlx::gpu
         void waitIdle();
 
         MemoryStats getMemoryStats() const;
+        void reserveUploadRoom();
+        uint64_t getUploadRoom() const;
 
         const std::string& getGpuName() const;
         const std::vector<std::string>& getGpuNames() const;

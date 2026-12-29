@@ -58,11 +58,8 @@ namespace vlx::engine
         return mesh;
     }
 
-    assets::MeshData Primitives::sphere(float radius)
+    assets::MeshData Primitives::sphere(float radius, uint32_t segments, uint32_t rings)
     {
-        constexpr uint32_t segments = 32;
-        constexpr uint32_t rings = 16;
-
         assets::MeshData mesh;
         mesh.name = "Sphere";
         mesh.vertices.reserve((rings + 1) * (segments + 1));

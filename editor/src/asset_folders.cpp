@@ -1,12 +1,13 @@
 #include "asset_folders.hpp"
 
+#include "engine/assets/material_file.hpp"
+#include "engine/assets/model_data.hpp"
 #include "engine/scene_file.hpp"
 
 #include "vellumix/core/path.hpp"
 #include "vellumix/core/text.hpp"
 
 #include <algorithm>
-#include <system_error>
 #include <utility>
 
 namespace vlx::editor
@@ -28,6 +29,12 @@ namespace vlx::editor
         return slash == std::string::npos ? std::string() : key.substr(0, slash);
     }
 
+    std::string AssetFolders::getShownPath(const std::filesystem::path& folder, const std::filesystem::path& root)
+    {
+        const std::filesystem::path relative = folder.lexically_relative(root);
+        return relative == "." ? "Content" : "Content/" + core::toUtf8(relative.generic_u8string());
+    }
+
     void AssetFolders::rebuild(const engine::assets::AssetDatabase& database)
     {
         m_folders.clear();
@@ -35,22 +42,15 @@ namespace vlx::editor
 
         database.eachAsset([&](engine::assets::AssetId id, const std::filesystem::path& path)
         {
-            const std::filesystem::path relative = path.lexically_relative(database.getRoot());
-            std::error_code error;
-            const uintmax_t size = std::filesystem::file_size(path, error);
-
-            Item item;
-            item.type = path.extension() == engine::k_sceneExtension ? ItemType::Scene : ItemType::Model;
-            item.key = core::toUtf8(relative.generic_u8string());
-            item.name = core::toUtf8(path.stem());
-            item.path = path;
-            item.id = id.toString();
-            item.size = error ? 0 : size;
-
-            const std::string folder = getParent(item.key);
-            addFolder(folder);
-            m_folders[folder].files.push_back(std::move(item));
+            if(path.extension() == engine::k_sceneExtension)
+                addFile(ItemType::Scene, path, database.getRoot(), id.toString());
+            else if(engine::assets::isSupportedModel(path))
+                addFile(ItemType::Model, path, database.getRoot(), id.toString());
+            else if(path.extension() == engine::assets::k_materialExtension)
+                addFile(ItemType::Material, path, database.getRoot(), id.toString());
         });
+
+        database.eachTexture([&](const std::filesystem::path& path) { addFile(ItemType::Texture, path, database.getRoot()); });
 
         for(auto& [key, folder] : m_folders)
         {
@@ -106,6 +106,20 @@ namespace vlx::editor
         const std::string parent = getParent(key);
         addFolder(parent);
         m_folders[parent].folders.push_back(key);
+    }
+
+    void AssetFolders::addFile(ItemType type, const std::filesystem::path& path, const std::filesystem::path& root, std::string id)
+    {
+        Item item;
+        item.type = type;
+        item.key = core::toUtf8(path.lexically_relative(root).generic_u8string());
+        item.name = core::toUtf8(path.stem());
+        item.path = path;
+        item.id = std::move(id);
+
+        const std::string folder = getParent(item.key);
+        addFolder(folder);
+        m_folders[folder].files.push_back(std::move(item));
     }
 
     void AssetFolders::collectItems(const std::string& key, std::string_view search, std::vector<Item>& items) const

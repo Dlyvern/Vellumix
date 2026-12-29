@@ -54,24 +54,6 @@ void applyScreenOcclusion(inout Surface surface)
     surface.openDirection = normalize(surface.normal + decodeTilt(screenOcclusion.rgb));
 }
 
-SoftSurface makeSoftSurface(Surface surface, Shading shading)
-{
-    SoftSurface soft;
-    soft.position = surface.position;
-    soft.view = shading.v;
-    soft.normal = surface.normal;
-    soft.geometricNormal = surface.geometricNormal;
-    soft.openDirection = surface.openDirection;
-    soft.diffuse = surface.albedo * (1.0 - surface.metallic);
-    soft.f0 = shading.f0;
-    soft.roughness = shading.roughness;
-    soft.openness = surface.occlusion;
-    soft.shinesThrough = surface.shinesThrough;
-    soft.subsurface = surface.subsurface;
-
-    return soft;
-}
-
 vec3 shadeLit(MeshSurface mesh)
 {
     Surface surface = mesh.surface;

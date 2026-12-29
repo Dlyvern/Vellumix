@@ -14,9 +14,4 @@ namespace vlx::engine::assets
 
         return packing == SpecularPacking::OcclusionRoughnessMetal && hasPackedSpecular() ? specularTexture : k_noTexture;
     }
-
-    std::array<uint32_t, 4> MaterialData::getUsedTextures(SpecularPacking packing) const
-    {
-        return {baseColorTexture, normalTexture, emissiveTexture, findOrmTexture(packing)};
-    }
 } //namespace vlx::engine::assets

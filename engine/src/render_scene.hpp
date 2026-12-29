@@ -2,13 +2,19 @@
 #define VLX_ENGINE_RENDER_SCENE_HPP
 
 #include "detail_limit.hpp"
+#include "draw_items.hpp"
 #include "light_clusters.hpp"
+#include "mesh_gpu_data.hpp"
 #include "plant_leans.hpp"
+#include "scene_look.hpp"
 #include "scene_table.hpp"
 
 #include "engine/asset_store.hpp"
 #include "engine/components/fog.hpp"
 #include "engine/components/light_probes.hpp"
+#include "engine/components/own_materials.hpp"
+#include "engine/components/sky.hpp"
+#include "engine/components/static_mesh.hpp"
 #include "engine/scene.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
@@ -22,62 +28,20 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace vlx::engine
 {
-    struct DrawItem
-    {
-        uint64_t sortKey{0};
-        const GeometryBuffer* geometry{nullptr};
-        const SectionLevel* levels{nullptr};
-        uint32_t levelCount{0};
-        uint32_t firstVertex{0};
-        uint32_t firstIndex{0};
-        uint32_t indexCount{0};
-        assets::GroupRange groups;
-        uint32_t materialIndex{0};
-        uint32_t objectIndex{0};
-        uint32_t meshGeneration{0};
-        float errorScale{1.0f};
-
-        std::span<const SectionLevel> getLevels() const { return {levels, levelCount}; }
-        bool isMasked() const { return (sortKey >> 63) != 0; }
-        bool isMirrored() const { return ((sortKey >> 62) & 1) != 0; }
-        bool isDoubleSided() const { return ((sortKey >> 61) & 1) != 0; }
-        gpu::IndexType getIndexType() const { return ((sortKey >> 60) & 1) != 0 ? gpu::IndexType::Uint16 : gpu::IndexType::Uint32; }
-        bool hasSubsurface() const { return ((sortKey >> 59) & 1) != 0; }
-        bool sways() const { return ((sortKey >> 58) & 1) != 0; }
-        bool isTransparent() const { return ((sortKey >> 57) & 1) != 0; }
-
-        bool operator==(const DrawItem&) const = default;
-    };
-
-    struct DrawBatch
-    {
-        const GeometryBuffer* geometry{nullptr};
-        bool masked{false};
-        bool mirrored{false};
-        bool doubleSided{false};
-        gpu::IndexType indexType{gpu::IndexType::Uint32};
-        bool subsurface{false};
-        bool sways{false};
-        uint32_t firstItem{0};
-        uint32_t itemCount{0};
-        uint64_t triangleGroupCount{0};
-
-        bool drawsLike(const DrawBatch& other) const
-        {
-            return geometry == other.geometry && masked == other.masked && mirrored == other.mirrored && doubleSided == other.doubleSided && indexType == other.indexType && subsurface == other.subsurface && sways == other.sways;
-        }
-    };
-
     struct RenderObject
     {
         EntityId entity;
         MeshId mesh;
         uint32_t firstItem{0};
         uint32_t itemCount{0};
+
+        bool exists() const { return entity.valid(); }
+        bool shows(const RenderObject& other) const { return entity == other.entity && mesh == other.mesh; }
     };
 
     struct LightBlockers
@@ -118,8 +82,6 @@ namespace vlx::engine
     class RenderScene
     {
     public:
-        static constexpr uint32_t k_itemsPerGroup = 64;
-
         explicit RenderScene(gpu::Device& device);
 
         void advanceWind(float seconds);
@@ -127,11 +89,13 @@ namespace vlx::engine
         bool upload(gpu::CommandList& commands, PlantLeans& plantLeans);
 
         std::span<const math::AABB> findChanges();
+        SceneLook makeLook(const AssetStore& assets) const;
         LightBlockers countLightBlockers(const math::Vec3& viewer, float viewDistance, const DetailLimit& detail) const;
 
-        std::span<const RenderObject> getObjects() const;
+        uint32_t getObjectCount() const;
         std::span<const RenderLight> getLights() const;
         const RenderSun& getSun() const;
+        const components::Sky& getSky() const;
         const std::optional<components::LightProbes>& getLightProbes() const;
         const std::optional<components::Fog>& getFog() const;
 
@@ -163,19 +127,8 @@ namespace vlx::engine
 
     private:
         static constexpr uint32_t k_noObject = UINT32_MAX;
+        static constexpr uint32_t k_allObjects = UINT32_MAX;
         static constexpr size_t k_checksPerFrame = 1024;
-
-        struct ObjectGpuData
-        {
-            math::Mat4 model;
-            math::Vec3 normalX;
-            float sway{0.0f};
-            math::Vec3 normalY;
-            float foot{0.0f};
-            math::Vec3 normalZ;
-            float height{0.0f};
-            assets::VertexGrid grid;
-        };
 
         struct WindState
         {
@@ -196,63 +149,46 @@ namespace vlx::engine
             uint64_t padding{0};
         };
 
-        struct MaterialGpuData
-        {
-            math::Vec4 baseColorFactor{1.0f};
-            uint32_t baseColorTexture{0};
-            uint32_t normalTexture{0};
-            uint32_t ormTexture{0};
-            float alphaCutoff{0.5f};
-            float metallic{0.0f};
-            float roughness{0.5f};
-            float occlusionStrength{1.0f};
-            uint32_t doubleSided{0};
-            math::Vec3 emissive{0.0f};
-            uint32_t emissiveTexture{0};
-            math::Vec3 subsurfaceColor{1.0f};
-            float subsurface{0.0f};
-            float flutter{0.0f};
-            std::array<float, 3> padding{};
-        };
-
-        struct ItemGpuData
-        {
-            uint32_t firstVertex{0};
-            uint32_t flags{0};
-            uint32_t firstLevel{0};
-            uint32_t levelCount{0};
-        };
-
-        struct LevelGpuData
-        {
-            uint32_t firstIndex{0};
-            uint32_t indexCount{0};
-            float error{0.0f};
-            assets::GroupRange groups;
-        };
-
-        struct InstanceGpuData
-        {
-            uint32_t objectIndex{0};
-            uint32_t materialIndex{0};
-        };
-
-        struct ItemGroupGpuData
-        {
-            uint32_t firstGroup{0};
-            uint32_t batch{0};
-            uint32_t endsBatch{0};
-        };
-
         struct GatheredFrom
         {
             const Scene* scene{nullptr};
-            uint64_t sceneRevision{0};
-            uint64_t assetRevision{0};
+            uint64_t meshRevision{0};
             float emissiveStrength{0.0f};
             bool hasWind{false};
 
             bool operator==(const GatheredFrom&) const = default;
+        };
+
+        struct MaterialKind
+        {
+            bool masked{false};
+            bool doubleSided{false};
+            bool subsurface{false};
+            bool transparent{false};
+            bool flutters{false};
+
+            bool operator==(const MaterialKind&) const = default;
+        };
+
+        struct KnownMaterial
+        {
+            MaterialId id;
+            MaterialKind kind;
+            uint64_t look{0};
+        };
+
+        struct NewMaterial
+        {
+            uint32_t slot{0};
+            KnownMaterial known;
+            MaterialGpuData data;
+        };
+
+        enum class MaterialChange : uint8_t
+        {
+            None,
+            Look,
+            Kind
         };
 
         struct KnownParent
@@ -263,14 +199,11 @@ namespace vlx::engine
 
         struct EntityLink
         {
+            EntityId entity;
+            MeshId mesh;
             uint32_t object{k_noObject};
             bool isMoved{false};
-        };
-
-        struct MovedObject
-        {
-            uint32_t object{0};
-            math::Mat4 model{1.0f};
+            bool isOutdated{false};
         };
 
         static math::Mat4 getModelMatrix(Entity entity, KnownParent& parent);
@@ -283,35 +216,64 @@ namespace vlx::engine
         void updateWind(Scene& scene);
         bool uploadWind(gpu::CommandList& commands, PlantLeans& plantLeans);
 
-        bool hasSameMeshes(Scene& scene) const;
-        bool updateMovedObjects(Scene& scene, const AssetStore& assets);
+        bool updateObjects(Scene& scene, const AssetStore& assets);
+        void findOutdatedObjects(Scene& scene);
+        void findNewMeshes(Scene& scene);
+        void findNewMaterials(const AssetStore& assets);
+        void applyNewMaterials();
+        void markOutdated(EntityId entity);
         void findMovedObjects(Scene& scene);
+        void moveObject(Entity entity, uint32_t object, const AssetStore& assets, KnownParent& parent);
+        void remakeObject(Entity entity, const AssetStore& assets, KnownParent& parent);
+        void removeObject(uint32_t object);
+        void removeItems(uint32_t object);
+        void removeLastHoles();
+        void markObject(uint32_t object);
         void checkTransforms(Scene& scene);
         EntityLink& getLink(EntityId entity);
 
-        void sortItems();
-        void fillItemGroup();
+        void gatherObjects(Scene& scene, const AssetStore& assets);
+        void placeObjects(Scene& scene, const AssetStore& assets);
         void findOutdatedData();
-        uint32_t countTrackedObjects() const;
+        void trackObjects();
+
+        uint32_t takeObject();
+        uint32_t takeItems(uint32_t count);
+        void fillObject(Entity entity, const Mesh& mesh, uint32_t firstItem, const AssetStore& assets, KnownParent& parent);
+
+        void markItems();
         bool uploadItems(gpu::CommandList& commands);
 
-        void gatherObjects(Scene& scene, const AssetStore& assets, float emissiveStrength);
         void gatherSun(Scene& scene);
         void gatherLights(Scene& scene);
         template<typename Component>
         static std::optional<Component> findFirst(Scene& scene, const char* name, bool& warnedExtra);
 
-        uint32_t getMaterialIndex(MaterialId id, const AssetStore& assets, float emissiveStrength);
+        static MaterialKind getKind(const Material& material);
+        uint32_t getMaterialIndex(MaterialId id, const AssetStore& assets);
+        static uint64_t makeMaterialLook(const Material& material, MaterialGpuData data, const AssetStore& assets);
 
         bool looksTheSame(size_t object) const;
 
         GatheredFrom m_gatheredFrom;
-        bool m_onlyMoved{false};
-        std::vector<MeshId> m_meshes;
+        uint64_t m_assetRevision{0};
+        uint64_t m_sourceRevision{0};
+        bool m_onlyUpdated{false};
+        Scene::Changes m_sceneChanges;
+        std::unordered_map<uint32_t, components::OwnMaterials> m_ownMaterials;
+        std::vector<EntityId> m_knownEntities;
+        std::vector<components::StaticMesh> m_knownMeshes;
         std::vector<EntityLink> m_links;
-        std::vector<EntityId> m_movedEntities;
+        std::vector<EntityLink> m_previousLinks;
         std::vector<Entity> m_movedFamily;
-        std::vector<MovedObject> m_movedObjects;
+        std::vector<uint32_t> m_movedObjects;
+        std::vector<uint32_t> m_removedObjects;
+        std::vector<EntityId> m_outdatedEntities;
+        std::vector<Entity> m_meshEntities;
+        std::vector<uint32_t> m_newItems;
+        std::vector<uint32_t> m_freeObjects;
+        std::unordered_map<uint32_t, std::vector<uint32_t>> m_freeItems;
+        uint32_t m_objectCount{0};
         size_t m_nextCheck{0};
 
         std::vector<ObjectGpuData> m_objectData;
@@ -319,18 +281,18 @@ namespace vlx::engine
         std::vector<RenderObject> m_objects;
         std::vector<DrawItem> m_items;
         std::vector<MaterialGpuData> m_materials;
+        std::vector<KnownMaterial> m_knownMaterials;
         std::vector<uint32_t> m_materialSlots;
+        std::vector<uint32_t> m_freeMaterials;
+        std::vector<NewMaterial> m_newMaterials;
+        std::vector<MaterialChange> m_materialChanges;
+        std::vector<uint32_t> m_changedObjects;
         std::vector<ObjectGpuData> m_previousObjectData;
         std::vector<math::AABB> m_previousBounds;
         std::vector<RenderObject> m_previousObjects;
         std::vector<DrawItem> m_previousItems;
         std::vector<MaterialGpuData> m_previousMaterials;
-        std::vector<uint32_t> m_drawOrder;
-        std::vector<ItemGpuData> m_itemData;
-        std::vector<LevelGpuData> m_levelData;
-        std::vector<InstanceGpuData> m_instanceData;
-        std::vector<ItemGroupGpuData> m_itemGroups;
-        std::vector<DrawBatch> m_batches;
+        DrawItems m_drawItems;
         SceneTable m_objectTable;
         SceneTable m_materialTable;
         SceneTable m_boundsTable;
@@ -341,6 +303,7 @@ namespace vlx::engine
         std::vector<math::AABB> m_changes;
         std::vector<RenderLight> m_lights;
         RenderSun m_sun;
+        components::Sky m_sky;
         std::optional<components::LightProbes> m_lightProbes;
         std::optional<components::Fog> m_fog;
         WindGpuData m_wind;

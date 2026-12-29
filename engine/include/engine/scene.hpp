@@ -10,6 +10,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <typeindex>
 #include <unordered_map>
@@ -63,6 +65,12 @@ namespace vlx::engine
     class Scene
     {
     public:
+        struct Change
+        {
+            EntityId entity;
+            uint64_t revision{0};
+        };
+
         explicit Scene(std::string name);
         ~Scene();
         Scene(const Scene&) = delete;
@@ -87,6 +95,7 @@ namespace vlx::engine
         const std::string& getName() const;
         uint32_t getEntityCount() const;
         uint64_t getRevision() const;
+        std::optional<std::span<const Change>> getChangesSince(uint64_t revision) const;
 
     private:
         // Per-entity access goes through Entity only
@@ -107,7 +116,14 @@ namespace vlx::engine
             components::Transform before;
         };
 
-        bool takeMovedEntities(std::vector<EntityId>& moved);
+        struct Changes
+        {
+            std::vector<EntityId> moved;
+            std::vector<EntityId> restructured;
+        };
+
+        bool takeChanges(Changes& changes);
+        void markRestructured(EntityId entity);
 
         void destroyEntity(EntityId entity);
         void removeEntity(EntityId entity);
@@ -132,9 +148,12 @@ namespace vlx::engine
         std::vector<EntityId> m_roots;
         EntityId m_activeCamera;
         uint64_t m_revision{1};
+        std::vector<Change> m_changes;
+        uint64_t m_forgottenRevision{1};
+        uint64_t m_takenRevision{0};
         std::vector<TouchedEntity> m_touched;
         uint64_t m_touchRound{1};
-        bool m_recordsTouches{false};
+        bool m_recordsChanges{false};
         std::unordered_map<std::type_index, std::unique_ptr<detail::IComponentStorage>> m_storages;
     };
 
@@ -165,7 +184,7 @@ namespace vlx::engine
     template<typename T>
     T& Scene::add(EntityId entity, T value)
     {
-        ++m_revision;
+        markRestructured(entity);
         return storage<T>().add(entity, std::move(value));
     }
 
@@ -185,7 +204,7 @@ namespace vlx::engine
         if(!components || !components->get(entity))
             return;
 
-        ++m_revision;
+        markRestructured(entity);
         components->remove(entity);
     }
 

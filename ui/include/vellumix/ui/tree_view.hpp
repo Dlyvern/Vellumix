@@ -67,6 +67,8 @@ namespace vlx::ui
         TreeView();
 
         TreeItem& addItem(std::string text);
+        void removeItems(const std::vector<TreeItem*>& items);
+        void sortItems(TreeItem* parent, const std::function<bool(const TreeItem&, const TreeItem&)>& isBefore);
         void clear();
 
         void setSelected(TreeItem* item);

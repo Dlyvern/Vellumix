@@ -21,6 +21,12 @@ namespace vlx::core
         return text;
     }
 
+    inline std::string_view trim(std::string_view text)
+    {
+        text.remove_prefix(std::min(text.find_first_not_of(' '), text.size()));
+        return text.substr(0, text.find_last_not_of(' ') + 1);
+    }
+
     inline bool containsIgnoreCase(std::string_view text, std::string_view pattern)
     {
         if(pattern.empty())

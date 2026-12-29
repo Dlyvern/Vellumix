@@ -155,7 +155,10 @@ namespace vlx::ui
 
     bool DockArea::loadLayout(std::string_view text)
     {
-        if(!m_layout->load(text, m_panels))
+        std::vector<DockPanel*> savedPanels = m_panels;
+        std::erase_if(savedPanels, [](const DockPanel* panel) { return panel->isTemporary(); });
+
+        if(!m_layout->load(text, savedPanels))
             return false;
 
         for(DockPanel* panel : m_panels)
@@ -474,6 +477,9 @@ namespace vlx::ui
 
     void DockArea::closeByUser(DockPanel& panel)
     {
+        if(panel.canClose && !panel.canClose())
+            return;
+
         close(panel);
 
         if(panel.onClosed)
@@ -498,8 +504,10 @@ namespace vlx::ui
         for(DockPanel* panel : m_panels)
         {
             const DockNode* group = m_layout->findGroup(*panel);
-            panel->setVisible(group && group->current == panel);
+            const bool isShown = group && DockLayout::isShown(*group);
+            panel->setVisible(isShown && group->current == panel);
             panel->m_toggleAction->setChecked(panel->isOpen());
+            panel->m_toggleAction->setEnabled(isShown || !panel->m_collapsed);
         }
 
         m_draggedSplit = nullptr;

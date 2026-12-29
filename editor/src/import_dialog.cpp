@@ -1,35 +1,34 @@
 #include "import_dialog.hpp"
 
-#include "linear_color.hpp"
+#include "asset_folders.hpp"
+
+#include "engine/assets/material_file.hpp"
 
 #include "vellumix/core/path.hpp"
 #include "vellumix/core/text.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cstdint>
 #include <format>
+#include <optional>
 #include <utility>
 
 namespace vlx::editor
 {
     using engine::DetailLevel;
-    using engine::assets::AlphaMode;
-    using engine::assets::MaterialSettings;
+    using engine::assets::MeshSettings;
     using engine::assets::SpecularPacking;
 
     namespace
     {
         constexpr std::array<std::string_view, 4> k_detailNames{"Full", "High", "Normal", "Low"};
-        constexpr float k_sliderStep = 0.01f;
-        constexpr float k_sliderValueWidth = 44.0f;
         constexpr const char* k_loadFailedText = "This model could not be loaded. The log says why.";
     } //namespace
 
     ImportDialog::ImportDialog(engine::ModelLoader& models, engine::assets::AssetDatabase& database) : ui::Dialog("Import Settings"), m_models(models), m_database(database)
     {
         constexpr float k_width = 760.0f;
-        constexpr float k_contentHeight = 420.0f;
+        constexpr float k_contentHeight = 460.0f;
         constexpr float k_columnGap = 20.0f;
 
         setWidth(k_width);
@@ -168,9 +167,7 @@ namespace vlx::editor
         if(m_importer->isInProject())
             return "This model is new in the project. You can change these settings later too.";
 
-        const std::filesystem::path folder = m_folder.lexically_relative(m_database.getRoot());
-        const std::string shownFolder = folder == "." ? "Content" : "Content/" + core::toUtf8(folder.generic_u8string());
-        return std::format("The model and its textures are copied into a new folder in {}.", shownFolder);
+        return std::format("The model and its textures are copied into a new folder in {}.", AssetFolders::getShownPath(m_folder, m_database.getRoot()));
     }
 
     void ImportDialog::finishImport()
@@ -178,10 +175,10 @@ namespace vlx::editor
         const std::unique_ptr<engine::ModelImporter> importer = std::move(m_importer);
         const std::filesystem::path& model = importer->getModelPath();
 
-        if(!importer->isInProject())
+        if(!importer->isInProject() || m_importsMaterials->isChecked())
             m_database.scan(m_database.getRoot());
 
-        m_models.changeSettings(model, m_import.settings);
+        m_models.changeSettings(model, importer->getImport().settings);
         close();
 
         if(const ImportedCallback onImported = std::exchange(m_onImported, {}))
@@ -274,68 +271,68 @@ namespace vlx::editor
         m_tabs->addTab("Meshes");
         m_tabs->onSelected = [this](size_t) { showList(); };
 
+        addMaterialImport(column);
+
         m_search = &column.add<ui::TextField>();
         m_search->onChanged = [this](const std::string& text)
         {
             m_list->setFilter([text](const ui::TreeItem& item) { return core::containsIgnoreCase(item.getText(), text); });
             m_list->setSelected(nullptr);
-            showOptions();
+            showMeshOptions();
         };
 
         m_list = &column.add<ui::TreeView>();
         m_list->setStretch(1.0f);
         m_list->setMultiSelect(true);
-        m_list->onSelected = [this](ui::TreeItem*) { showOptions(); };
+        m_list->onSelected = [this](ui::TreeItem*) { showMeshOptions(); };
 
-        addMaterialOptions(column);
+        m_materialNote = &column.add<ui::Label>("To change a material, double click its file in the Content Browser.");
+        m_materialNote->setStyle(ui::TextStyle::Dim);
+
         addMeshOptions(column);
     }
 
-    void ImportDialog::addMaterialOptions(ui::Widget& parent)
+    void ImportDialog::addMaterialImport(ui::Widget& parent)
     {
-        m_materialOptions = &addRow(parent, "Surface");
+        constexpr float k_gap = 12.0f;
 
-        m_surface = &m_materialOptions->add<ui::ComboBox>();
-        m_surface->setStretch(1.0f);
-        m_surface->setTooltip("Cut-out leaves holes where the colour texture is see-through, for example in leaves and fences");
-        m_surface->onSelected = [this](size_t choice) { changeSurface(choice); };
+        m_materialImport = &parent.add<ui::Widget>();
+        m_materialImport->setLayout({ui::Direction::Row, k_gap, {}, ui::Align::Center});
 
-        m_doubleSided = &m_materialOptions->add<ui::Checkbox>("Two-sided");
-        m_doubleSided->setTooltip("Also draws the back of the surface");
-        m_doubleSided->onChanged = [this](bool doubleSided) { changeSides(doubleSided); };
+        m_importsMaterials = &m_materialImport->add<ui::Checkbox>("Import materials");
+        m_importsMaterials->setTooltip("Makes a file in the project for every material that has none yet. Only a material with a file can be changed in the editor.\nA file that is already there is used and never overwritten.");
+        m_importsMaterials->onChanged = [this](bool imports) { m_materialFolder->setEnabled(imports); };
 
-        m_textureOptions = &addRow(parent, "Textures");
-
-        m_compression = &m_textureOptions->add<ui::ComboBox>();
-        m_compression->setStretch(1.0f);
-        m_compression->setTooltip("Compressed textures need a quarter of the video memory and lose a little colour. Uncompressed keeps every pixel as it is in the file.\nOnly for PNG, JPG, TGA, BMP and PSD files, a DDS file is used as it is. A texture stays uncompressed if any of its materials asks for it.");
-        m_compression->onSelected = [this](size_t choice) { changeCompression(choice); };
-
-        m_subsurface = addSliderRow(parent, "Subsurface", "Light from behind shines through, for example in leaves, curtains and paper. 0 is off, a leaf is about 0.5.");
-        m_subsurface.slider->onChanged = [this](float subsurface) { changeMaterials(&MaterialSettings::subsurface, subsurface); };
-
-        m_subsurfaceColorOptions = &addRow(parent, "Subsurface color");
-
-        m_subsurfaceColor = &m_subsurfaceColorOptions->add<ui::ColorPicker>();
-        m_subsurfaceColor->setStretch(1.0f);
-        m_subsurfaceColor->setTooltip("Multiplied with the colour texture. White keeps the colour of the texture.");
-        m_subsurfaceColor->onChanged = [this](ui::Color color) { changeSubsurfaceColor(color); };
-
-        m_flutter = addSliderRow(parent, "Flutter", "How much the surface trembles in the wind, for leaves and grass. Not for bark and trunks. 0 is off, leaves are about 0.5.\nBending the whole plant is \"Sway\" in the Meshes tab. The scene needs a Wind component.");
-        m_flutter.slider->onChanged = [this](float flutter) { changeMaterials(&MaterialSettings::flutter, flutter); };
+        m_materialFolder = &m_materialImport->add<ui::TextField>();
+        m_materialFolder->setStretch(1.0f);
+        m_materialFolder->setPlaceholder("The folder of the model");
+        m_materialFolder->setTooltip("The folder for the material files, inside the folder of the model. Start with / to begin at Content, for example /Materials.");
     }
 
     void ImportDialog::addMeshOptions(ui::Widget& parent)
     {
-        m_meshOptions = &addRow(parent, "Detail");
+        constexpr float k_gap = 8.0f;
+        constexpr float k_swayStep = 0.01f;
+        constexpr float k_swayValueWidth = 44.0f;
 
-        m_detail = &m_meshOptions->add<ui::ComboBox>();
+        m_meshOptions = &parent.add<ui::Widget>();
+        m_meshOptions->setLayout({ui::Direction::Column, k_gap});
+
+        m_detail = &addRow(*m_meshOptions, "Detail").add<ui::ComboBox>();
         m_detail->setStretch(1.0f);
         m_detail->setTooltip("Full always draws every triangle. Normal follows the Model detail of the settings, High keeps the mesh finer for longer, Low makes it simpler sooner.");
         m_detail->onSelected = [this](size_t choice) { changeDetail(choice); };
 
-        m_sway = addSliderRow(parent, "Sway", "How far the mesh bends in the wind, for trees, grass and bushes. The bottom stays where it is, the top moves the most. 0 is off, a tree is about 0.5, grass 1.\nTrembling leaves are \"Flutter\" in the Materials tab. The scene needs a Wind component.");
-        m_sway.slider->onChanged = [this](float sway) { changeSway(sway); };
+        ui::Widget& sway = addRow(*m_meshOptions, "Sway");
+
+        m_sway = &sway.add<ui::Slider>();
+        m_sway->setStretch(1.0f);
+        m_sway->setStep(k_swayStep);
+        m_sway->setTooltip("How far the mesh bends in the wind, for trees, grass and bushes. The bottom stays where it is, the top moves the most. 0 is off, a tree is about 0.5, grass 1.\nTrembling leaves are \"Flutter\" in the material editor. The scene needs a Wind component.");
+        m_sway->onChanged = [this](float value) { changeSway(value); };
+
+        m_swayValue = &sway.add<ui::Label>("");
+        m_swayValue->setSize({k_swayValueWidth, 0.0f});
     }
 
     ui::Widget& ImportDialog::addRow(ui::Widget& parent, std::string_view name)
@@ -348,28 +345,24 @@ namespace vlx::editor
         return row;
     }
 
-    ImportDialog::SliderRow ImportDialog::addSliderRow(ui::Widget& parent, std::string_view name, const std::string& tooltip)
-    {
-        SliderRow result;
-        result.row = &addRow(parent, name);
-
-        result.slider = &result.row->add<ui::Slider>();
-        result.slider->setStretch(1.0f);
-        result.slider->setStep(k_sliderStep);
-        result.slider->setTooltip(tooltip);
-
-        result.value = &result.row->add<ui::Label>("");
-        result.value->setSize({k_sliderValueWidth, 0.0f});
-        return result;
-    }
-
     void ImportDialog::showImport()
     {
         m_tabs->setSelected(0);
         showSummary();
         showMissingTextures();
+        showMaterialImport();
         showList();
         m_list->requestFocus();
+    }
+
+    void ImportDialog::showMaterialImport()
+    {
+        const bool isCopied = m_importer && !m_importer->isInProject();
+        const bool canImport = canImportMaterials();
+
+        m_importsMaterials->setChecked(canImport);
+        m_materialFolder->setText(isCopied ? std::string(engine::assets::k_materialFolder) : engine::assets::suggestMaterialFolder(m_path, m_import.settings));
+        m_materialFolder->setEnabled(canImport);
     }
 
     void ImportDialog::showMissingTextures()
@@ -410,17 +403,13 @@ namespace vlx::editor
 
         showNames();
 
-        if(count > 0)
+        if(!showsMaterials() && count > 0)
             m_list->setSelected(&m_list->getItem(0));
 
-        m_materialOptions->setVisible(showsMaterials());
-        m_textureOptions->setVisible(showsMaterials());
-        m_subsurface.row->setVisible(showsMaterials());
-        m_subsurfaceColorOptions->setVisible(showsMaterials());
-        m_flutter.row->setVisible(showsMaterials());
+        m_materialImport->setVisible(showsMaterials() && canImportMaterials());
+        m_materialNote->setVisible(showsMaterials());
         m_meshOptions->setVisible(!showsMaterials());
-        m_sway.row->setVisible(!showsMaterials());
-        showOptions();
+        showMeshOptions();
     }
 
     void ImportDialog::showNames()
@@ -433,79 +422,29 @@ namespace vlx::editor
         }
     }
 
-    void ImportDialog::showOptions()
+    void ImportDialog::showMeshOptions()
     {
-        const std::vector<size_t> selection = getSelection();
-
-        const auto findShared = [&selection](const auto& getValue) -> std::optional<size_t>
-        {
-            const size_t first = selection.empty() ? 0 : getValue(selection.front());
-            const bool same = std::ranges::all_of(selection, [&](size_t index) { return getValue(index) == first; });
-            return same ? std::optional(first) : std::nullopt;
-        };
-
         if(showsMaterials())
-        {
-            const auto getMaterial = [this](size_t index) -> const MaterialGuess& { return m_import.materials[index]; };
+            return;
 
-            showChoice(*m_surface, {"Solid", "Cut-out"}, findShared([&](size_t index) { return static_cast<size_t>(getSurface(getMaterial(index))); }));
-            m_surface->setEnabled(std::ranges::any_of(selection, [&](size_t index) { return getMaterial(index).hasTexture; }));
+        const std::vector<MeshSettings> selected = getSelectedMeshes();
+        const MeshSettings shown = selected.empty() ? MeshSettings{} : selected.front();
 
-            m_doubleSided->setChecked(!selection.empty() && std::ranges::all_of(selection, [&](size_t index) { return isDoubleSided(getMaterial(index)); }));
-            m_doubleSided->setEnabled(!selection.empty());
+        const bool sameDetail = std::ranges::all_of(selected, [&shown](const MeshSettings& mesh) { return mesh.detail == shown.detail; });
+        const bool sameSway = std::ranges::all_of(selected, [&shown](const MeshSettings& mesh) { return mesh.sway == shown.sway; });
 
-            showChoice(*m_compression, {"Compressed", "Uncompressed"}, findShared([&](size_t index) { return isCompressed(getMaterial(index)) ? size_t{0} : size_t{1}; }));
-            m_compression->setEnabled(std::ranges::any_of(selection, [&](size_t index) { return getMaterial(index).canCompress; }));
+        std::vector<std::string> details(k_detailNames.begin(), k_detailNames.end());
 
-            showMaterialSliders(selection);
-        }
-        else
-        {
-            showChoice(*m_detail, std::vector<std::string>(k_detailNames.begin(), k_detailNames.end()), findShared([&](size_t index) { return static_cast<size_t>(m_import.settings.getMesh(m_import.meshes[index]).detail); }));
-            m_detail->setEnabled(!selection.empty());
+        if(!sameDetail)
+            details.push_back("Mixed");
 
-            showSway(selection);
-        }
-    }
+        m_detail->setItems(std::move(details));
+        m_detail->setSelected(sameDetail ? static_cast<size_t>(shown.detail) : k_detailNames.size());
+        m_detail->setEnabled(!selected.empty());
 
-    template<typename GetValue>
-    void ImportDialog::showSlider(const SliderRow& row, const std::vector<size_t>& selection, const GetValue& getValue)
-    {
-        const float shown = selection.empty() ? 0.0f : getValue(selection.front());
-        const bool same = std::ranges::all_of(selection, [&](size_t index) { return getValue(index) == shown; });
-
-        row.slider->setValue(shown);
-        row.slider->setEnabled(!selection.empty());
-        row.value->setText(same ? std::format("{:.2f}", shown) : "Mixed");
-    }
-
-    void ImportDialog::showSway(const std::vector<size_t>& selection)
-    {
-        showSlider(m_sway, selection, [this](size_t index) { return m_import.settings.getMesh(m_import.meshes[index]).sway; });
-    }
-
-    void ImportDialog::showMaterialSliders(const std::vector<size_t>& selection)
-    {
-        const auto getSettings = [this](size_t index) { return m_import.settings.getMaterial(m_import.materials[index].name); };
-        const MaterialSettings shown = selection.empty() ? MaterialSettings{} : getSettings(selection.front());
-
-        showSlider(m_subsurface, selection, [&](size_t index) { return getSettings(index).subsurface; });
-        showSlider(m_flutter, selection, [&](size_t index) { return getSettings(index).flutter; });
-
-        if(const ui::Color color = toSrgb(shown.subsurfaceColor); color != m_subsurfaceColor->getColor())
-            m_subsurfaceColor->setColor(color);
-
-        m_subsurfaceColor->setEnabled(std::ranges::any_of(selection, [&](size_t index) { return getSettings(index).subsurface > 0.0f; }));
-    }
-
-    void ImportDialog::showChoice(ui::ComboBox& box,std::vector<std::string> choices, std::optional<size_t> selected)
-    {
-        if(!selected)
-            choices.push_back("Mixed");
-
-        const size_t shown = selected.value_or(choices.size() - 1);
-        box.setItems(std::move(choices));
-        box.setSelected(shown);
+        m_sway->setValue(shown.sway);
+        m_sway->setEnabled(!selected.empty());
+        m_swayValue->setText(sameSway ? std::format("{:.2f}", shown.sway) : "Mixed");
     }
 
     bool ImportDialog::showsMaterials() const
@@ -513,48 +452,32 @@ namespace vlx::editor
         return m_tabs->getSelected() == 0;
     }
 
-    std::vector<size_t> ImportDialog::getSelection() const
+    bool ImportDialog::canImportMaterials() const
     {
-        std::vector<size_t> selection;
-
-        for(const ui::TreeItem* item : m_list->getSelection())
-            selection.push_back(item->getId());
-
-        return selection;
+        return std::ranges::any_of(m_import.materials, [](const engine::ModelImport::MaterialGuess& material) { return !material.hasFile; });
     }
 
-    std::string ImportDialog::getMaterialText(const MaterialGuess& material) const
+    std::vector<MeshSettings> ImportDialog::getSelectedMeshes() const
     {
-        const bool isCutOut = getSurface(material) == AlphaMode::Mask;
-        const bool doubleSided = isDoubleSided(material);
+        std::vector<MeshSettings> meshes;
 
-        std::string text = material.name.empty() ? "(unnamed)" : material.name;
+        for(const ui::TreeItem* item : m_list->getSelection())
+            meshes.push_back(m_import.settings.getMesh(m_import.meshes[item->getId()]));
 
-        if(isCutOut)
-            text += " \xC2\xB7 Cut-out";
+        return meshes;
+    }
 
-        if(doubleSided != isCutOut)
-            text += doubleSided ? " \xC2\xB7 Two-sided" : " \xC2\xB7 One-sided";
-
-        if(!isCompressed(material))
-            text += " \xC2\xB7 Uncompressed";
-
-        const MaterialSettings settings = m_import.settings.getMaterial(material.name);
-
-        if(settings.subsurface > 0.0f)
-            text += std::format(" \xC2\xB7 Subsurface {:.2f}", settings.subsurface);
-
-        if(settings.flutter > 0.0f)
-            text += std::format(" \xC2\xB7 Flutter {:.2f}", settings.flutter);
-
-        return text;
+    std::string ImportDialog::getMaterialText(const engine::ModelImport::MaterialGuess& material)
+    {
+        const std::string name = material.name.empty() ? "(unnamed)" : material.name;
+        return material.hasFile ? name + " \xC2\xB7 Material file" : name;
     }
 
     std::string ImportDialog::getMeshText(const std::string& mesh) const
     {
         std::string text = mesh.empty() ? "(unnamed)" : mesh;
 
-        const engine::assets::MeshSettings settings = m_import.settings.getMesh(mesh);
+        const MeshSettings settings = m_import.settings.getMesh(mesh);
 
         if(settings.detail != DetailLevel::Normal)
             text += std::format(" \xC2\xB7 {}", k_detailNames[static_cast<size_t>(settings.detail)]);
@@ -565,122 +488,55 @@ namespace vlx::editor
         return text;
     }
 
-    AlphaMode ImportDialog::getSurface(const MaterialGuess& material) const
-    {
-        return m_import.settings.getMaterial(material.name).alphaMode.value_or(material.alphaMode);
-    }
-
-    bool ImportDialog::isDoubleSided(const MaterialGuess& material) const
-    {
-        return m_import.settings.getMaterial(material.name).doubleSided.value_or(getSurface(material) == AlphaMode::Mask);
-    }
-
-    bool ImportDialog::isCompressed(const MaterialGuess& material) const
-    {
-        return m_import.settings.getMaterial(material.name).compressTextures;
-    }
-
-    void ImportDialog::setSurface(const MaterialGuess& material, AlphaMode surface)
-    {
-        m_import.settings.materials[material.name].alphaMode = surface == material.alphaMode ? std::nullopt : std::optional(surface);
-    }
-
-    void ImportDialog::setDoubleSided(const MaterialGuess& material, bool doubleSided)
-    {
-        const bool isUsual = doubleSided == (getSurface(material) == AlphaMode::Mask);
-        m_import.settings.materials[material.name].doubleSided = isUsual ? std::nullopt : std::optional(doubleSided);
-    }
-
-    void ImportDialog::changeSurface(size_t choice)
-    {
-        if(choice > static_cast<size_t>(AlphaMode::Mask))
-            return;
-
-        for(const size_t index : getSelection())
-        {
-            const MaterialGuess& material = m_import.materials[index];
-
-            if(material.hasTexture)
-                setSurface(material, static_cast<AlphaMode>(choice));
-        }
-
-        showNames();
-        showOptions();
-    }
-
-    void ImportDialog::changeSides(bool doubleSided)
-    {
-        for(const size_t index : getSelection())
-            setDoubleSided(m_import.materials[index], doubleSided);
-
-        showNames();
-        showOptions();
-    }
-
-    void ImportDialog::changeCompression(size_t choice)
-    {
-        constexpr size_t k_uncompressed = 1;
-
-        if(choice > k_uncompressed)
-            return;
-
-        for(const size_t index : getSelection())
-        {
-            const MaterialGuess& material = m_import.materials[index];
-
-            if(material.canCompress)
-                m_import.settings.materials[material.name].compressTextures = choice != k_uncompressed;
-        }
-
-        showNames();
-        showOptions();
-    }
-
-    void ImportDialog::changeMaterials(float MaterialSettings::* setting, float value)
-    {
-        for(const size_t index : getSelection())
-            m_import.settings.materials[m_import.materials[index].name].*setting = value;
-
-        showNames();
-        showOptions();
-    }
-
-    void ImportDialog::changeSubsurfaceColor(ui::Color color)
-    {
-        for(const size_t index : getSelection())
-            m_import.settings.materials[m_import.materials[index].name].subsurfaceColor = toLinear(color);
-
-        showOptions();
-    }
-
     void ImportDialog::changeDetail(size_t choice)
     {
         if(choice >= k_detailNames.size())
             return;
 
-        for(const size_t index : getSelection())
-            m_import.settings.meshes[m_import.meshes[index]].detail = static_cast<DetailLevel>(choice);
+        for(const ui::TreeItem* item : m_list->getSelection())
+            m_import.settings.meshes[m_import.meshes[item->getId()]].detail = static_cast<DetailLevel>(choice);
 
         showNames();
-        showOptions();
+        showMeshOptions();
     }
 
     void ImportDialog::changeSway(float sway)
     {
-        for(const size_t index : getSelection())
-            m_import.settings.meshes[m_import.meshes[index]].sway = sway;
+        for(const ui::TreeItem* item : m_list->getSelection())
+            m_import.settings.meshes[m_import.meshes[item->getId()]].sway = sway;
 
         showNames();
-        showOptions();
+        showMeshOptions();
     }
 
     void ImportDialog::apply()
     {
+        const std::optional<std::string> folderText = m_importsMaterials->isChecked() ? std::optional(m_materialFolder->getText()) : std::nullopt;
+        const std::filesystem::path modelFolder = m_importer && !m_importer->isInProject() ? m_folder / m_path.stem() : m_path.parent_path();
+        const std::optional<std::filesystem::path> materialFolder = engine::assets::findMaterialFolder(m_database.getRoot(), modelFolder, folderText.value_or(""));
+
+        if(!materialFolder)
+        {
+            setText("This folder cannot be used for the materials. Write a name like Materials, or /Materials to start at Content.");
+            return;
+        }
+
         if(m_importer)
         {
-            m_importer->copyInto(m_folder);
+            m_importer->copyInto(m_folder, m_import.settings, folderText);
             showImporter();
             return;
+        }
+
+        if(folderText)
+        {
+            if(!m_models.unpackMaterials(m_path, *materialFolder, m_import.settings))
+            {
+                setText("The materials could not be imported. The log says why.");
+                return;
+            }
+
+            m_database.scan(m_database.getRoot());
         }
 
         if(m_models.changeSettings(m_path, m_import.settings))

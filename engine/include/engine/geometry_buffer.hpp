@@ -28,6 +28,10 @@ namespace vlx::engine
 
         GeometrySize clamp(const GeometrySize& smallest, const GeometrySize& largest) const;
         uint64_t getBytes() const;
+
+        gpu::BufferDesc getVertexBuffer() const;
+        gpu::BufferDesc getIndexBuffer() const;
+        gpu::BufferDesc getGroupBuffer() const;
     };
 
     struct GeometryRange
@@ -41,17 +45,28 @@ namespace vlx::engine
         uint32_t getFirstGroup() const { return static_cast<uint32_t>(groups.getOffset()); }
     };
 
+    struct GeometryMemory
+    {
+        GeometrySize size;
+        std::unique_ptr<gpu::BufferMemory> vertices;
+        std::unique_ptr<gpu::BufferMemory> indices;
+        std::unique_ptr<gpu::BufferMemory> groups;
+
+        static GeometryMemory create(gpu::Device& device, const GeometrySize& size);
+    };
+
     class GeometryBuffer
     {
     public:
         static std::shared_ptr<GeometryBuffer> create(gpu::Device& device, const GeometrySize& size);
+        static std::shared_ptr<GeometryBuffer> create(gpu::Device& device, GeometryMemory memory);
 
         GeometryBuffer(const GeometryBuffer&) = delete;
         GeometryBuffer& operator=(const GeometryBuffer&) = delete;
 
         bool hasRoom(const GeometrySize& size) const;
         std::optional<GeometryRange> allocate(const GeometrySize& size);
-        bool write(const GeometryRange& range, const assets::PackedMesh& mesh);
+        bool write(const GeometryRange& range, const assets::PackedMesh& mesh, uint64_t firstByte = 0, uint64_t byteCount = UINT64_MAX);
 
         void bind(gpu::CommandList& commands, gpu::IndexType indexType) const;
         uint64_t getGroupsAddress() const;

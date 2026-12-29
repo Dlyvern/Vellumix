@@ -1,0 +1,56 @@
+#ifndef VLX_EDITOR_PREVIEW_VIEW_HPP
+#define VLX_EDITOR_PREVIEW_VIEW_HPP
+
+#include "editor_settings.hpp"
+#include "property_list.hpp"
+
+#include "engine/assets/asset_database.hpp"
+#include "engine/assets/material_file.hpp"
+#include "engine/material_preview.hpp"
+#include "engine/material_preview_renderer.hpp"
+
+#include "vellumix/core/thread_pool.hpp"
+#include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
+#include "vellumix/ui/widget.hpp"
+
+#include <memory>
+
+namespace vlx::editor
+{
+    struct PreviewDesc
+    {
+        gpu::Device& device;
+        core::ThreadPool& threadPool;
+        engine::assets::AssetDatabase& database;
+        const EditorSettings& settings;
+        float scale{1.0f};
+    };
+
+    class PreviewView : public ui::Widget
+    {
+    public:
+        explicit PreviewView(const PreviewDesc& desc);
+
+        void open(const engine::assets::MaterialFile& material);
+        void setMaterial(const engine::assets::MaterialFile& material);
+        void setRunning(bool running);
+        bool isRunning() const;
+
+        void update();
+        void render(gpu::CommandList& commands, engine::MaterialPreviewRenderer& renderer);
+
+    private:
+        class Picture;
+
+        PreviewDesc m_desc;
+        engine::assets::MaterialFile m_material;
+        engine::PreviewLight m_light;
+        std::unique_ptr<engine::MaterialPreview> m_preview;
+
+        Picture* m_picture{nullptr};
+        PropertyList* m_properties{nullptr};
+    };
+} //namespace vlx::editor
+
+#endif //VLX_EDITOR_PREVIEW_VIEW_HPP

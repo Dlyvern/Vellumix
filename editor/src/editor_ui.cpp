@@ -43,7 +43,7 @@ namespace vlx::editor
         return std::unique_ptr<EditorUi>(new EditorUi(desc, scale, std::move(renderer), std::move(font), std::move(titleFont)));
     }
 
-    EditorUi::EditorUi(const EditorUiDesc& desc, float scale, std::unique_ptr<ui::UiRenderer> renderer, std::unique_ptr<ui::Font> font, std::unique_ptr<ui::Font> titleFont) : m_window(desc.window), m_assetDatabase(desc.assetDatabase), m_selection(desc.selection), m_history(desc.history), m_settings(desc.settings), m_layoutFile(desc.layoutFile), m_scale(scale), m_renderer(std::move(renderer)), m_font(std::move(font)), m_titleFont(std::move(titleFont))
+    EditorUi::EditorUi(const EditorUiDesc& desc, float scale, std::unique_ptr<ui::UiRenderer> renderer, std::unique_ptr<ui::Font> font, std::unique_ptr<ui::Font> titleFont) : m_window(desc.window), m_models(desc.models), m_assetDatabase(desc.assetDatabase), m_selection(desc.selection), m_history(desc.history), m_probeFill(desc.probeFill), m_settings(desc.settings), m_layoutFile(desc.layoutFile), m_scale(scale), m_renderer(std::move(renderer)), m_font(std::move(font)), m_titleFont(std::move(titleFont))
     {
         m_root.setFont(*m_font);
         m_root.setLayout({ui::Direction::Column});
@@ -60,8 +60,21 @@ namespace vlx::editor
         addViewMenu(bar);
         addPlayMenu(bar);
         m_importDialog = &m_root.add<ImportDialog>(desc.models, desc.assetDatabase);
+        m_newMaterialDialog = &m_root.add<NewMaterialDialog>(desc.assetDatabase);
+        m_newMaterialDialog->onCreated = [this](const std::filesystem::path& material)
+        {
+            m_browser->showItem(material);
+            m_materials->open(material);
+        };
+
         addSettings(desc);
         m_dialogs.emplace(m_root, desc.document);
+
+        const PreviewDesc preview{desc.device, desc.threadPool, desc.assetDatabase, desc.settings, m_scale};
+        m_materials.emplace(MaterialTabsDesc{preview, desc.models, m_root, *m_dock, *m_viewportPanel});
+
+        m_texture.emplace(TextureWindowDesc{desc.device, desc.threadPool, desc.assetDatabase, desc.models}, *m_dock, *m_viewportPanel);
+        m_texture->onTextureChanged = [this] { m_materials->reloadTextures(); };
 
         loadLayout();
     }
@@ -151,7 +164,7 @@ namespace vlx::editor
 
     void EditorUi::addSettings(const EditorUiDesc& desc)
     {
-        m_settingsDialog = &m_root.add<SettingsDialog>(desc.settings, desc.device, desc.swapchain, *m_font, *m_titleFont);
+        m_settingsDialog = &m_root.add<SettingsDialog>(desc.settings, desc.settingsLayers, desc.device, desc.swapchain, *m_font, *m_titleFont);
         m_settingsDialog->onDisplayChanged = [this]
         {
             if(onDisplayChanged)
@@ -192,10 +205,10 @@ namespace vlx::editor
         constexpr float k_statsHeight = 250.0f;
         constexpr float k_browserHeight = 260.0f;
 
-        ui::DockPanel& viewportPanel = m_dock->addPanel("Viewport");
-        viewportPanel.setClosable(false);
-        addPlayBar(viewportPanel.getContent());
-        m_viewport = &viewportPanel.getContent().add<ViewportView>(desc.renderGraph, m_scale, desc.selection, desc.history, desc.settings);
+        m_viewportPanel = &m_dock->addPanel("Viewport");
+        m_viewportPanel->setClosable(false);
+        addPlayBar(m_viewportPanel->getContent());
+        m_viewport = &m_viewportPanel->getContent().add<ViewportView>(desc.renderGraph, m_scale, desc.selection, desc.history, desc.settings);
         m_viewport->setStretch(1.0f);
         m_viewport->onPicked = [this](uint32_t x, uint32_t y, bool focuses)
         {
@@ -222,22 +235,28 @@ namespace vlx::editor
 
         m_inspectorPanel = &m_dock->addPanel("Inspector", DockSide::Right);
         m_inspectorPanel->setSize({k_rightWidth, 0.0f});
-        m_inspector = &m_inspectorPanel->getContent().add<InspectorView>(desc.selection, desc.assets, desc.scripts, desc.history);
+        m_inspector = &m_inspectorPanel->getContent().add<InspectorView>(desc.selection, desc.assets, desc.models, desc.assetDatabase, desc.scripts, desc.history, desc.probeFill);
         m_inspector->setStretch(1.0f);
         m_inspector->onNameChanged = [this](engine::Entity entity) { m_hierarchy->updateName(entity); };
+        m_inspector->onMaterialOpened = [this](const std::filesystem::path& path) { m_materials->open(path); };
 
         m_statsPanel = &m_dock->addPanel("Stats", DockSide::Bottom, *m_inspectorPanel);
         m_statsPanel->setSize({k_rightWidth, k_statsHeight});
         m_stats = &m_statsPanel->getContent().add<StatsView>(desc.stats, *m_titleFont);
         m_stats->setStretch(1.0f);
 
-        m_browserPanel = &m_dock->addPanel("Content Browser", DockSide::Bottom, viewportPanel);
+        m_browserPanel = &m_dock->addPanel("Content Browser", DockSide::Bottom, *m_viewportPanel);
         m_browserPanel->setSize({0.0f, k_browserHeight});
-        m_browser = &m_browserPanel->getContent().add<ContentBrowserView>(desc.assetDatabase, desc.document);
+        m_browser = &m_browserPanel->getContent().add<ContentBrowserView>(desc.assetDatabase, desc.models, desc.document);
         m_browser->setStretch(1.0f);
         m_browser->onImportRequested = [this](const std::filesystem::path& folder) { m_importFolder = folder; };
         m_browser->onImportSettingsRequested = [this](const std::filesystem::path& path) { m_importDialog->show(path); };
         m_browser->onModelChosen = [this](const std::filesystem::path& path) { addToScene(path); };
+        m_browser->onMaterialChosen = [this](const std::filesystem::path& path) { m_materials->open(path); };
+        m_browser->onNewMaterialRequested = [this](const std::filesystem::path& folder) { m_newMaterialDialog->show(folder); };
+        m_browser->onTextureChosen = [this](const std::filesystem::path& path) { m_texture->open(path); };
+
+        desc.models.onFailed = [this](const std::filesystem::path& path) { m_viewport->getLoadingNotice().addFailure(path); };
     }
 
     void EditorUi::addToScene(const std::filesystem::path& model)
@@ -280,8 +299,16 @@ namespace vlx::editor
 
     void EditorUi::addFileMenu(ui::MenuBar& bar, SceneDocument& document)
     {
-        m_fileMenu.emplace(m_root, bar.addMenu("File"), document);
+        ui::Menu& file = bar.addMenu("File");
+        m_fileMenu.emplace(m_root, file, document);
         m_fileMenu->onStarting = [this] { finishEditing(); };
+
+        m_saveMaterial = &m_root.addAction("Save Material");
+        m_saveMaterial->setEnabled(false);
+        m_saveMaterial->onTriggered = [this] { m_materials->saveActive(); };
+
+        file.addSeparator();
+        file.addItem(*m_saveMaterial);
     }
 
     void EditorUi::addEditMenu(ui::MenuBar& bar)
@@ -289,11 +316,11 @@ namespace vlx::editor
         using platform::Key;
 
         m_undo = &m_root.addAction("Undo", {Key::Z, {.control = true}});
-        m_undo->onTriggered = [this] { m_history.undo(); };
+        m_undo->onTriggered = [this] { getActiveHistory().undo(); };
 
         m_redo = &m_root.addAction("Redo", {Key::Y, {.control = true}});
         m_redo->addShortcut({Key::Z, {.control = true, .shift = true}});
-        m_redo->onTriggered = [this] { m_history.redo(); };
+        m_redo->onTriggered = [this] { getActiveHistory().redo(); };
 
         ui::Action& settings = m_root.addAction("Settings...", {Key::Comma, {.control = true}});
         settings.onTriggered = [this]
@@ -311,8 +338,9 @@ namespace vlx::editor
         edit.addItem(settings);
         edit.onOpening = [this]
         {
-            m_undo->setText(m_history.canUndo() ? "Undo " + m_history.getUndoLabel() : "Undo");
-            m_redo->setText(m_history.canRedo() ? "Redo " + m_history.getRedoLabel() : "Redo");
+            const history::History& history = getActiveHistory();
+            m_undo->setText(history.canUndo() ? "Undo " + history.getUndoLabel() : "Undo");
+            m_redo->setText(history.canRedo() ? "Redo " + history.getRedoLabel() : "Redo");
         };
     }
 
@@ -453,10 +481,13 @@ namespace vlx::editor
         if(state == m_playState)
             return;
 
-        m_playState = state;
-
         const bool playing = state != PlayState::Stopped;
         const bool paused = state == PlayState::Paused;
+
+        if(playing && m_playState == PlayState::Stopped)
+            m_viewportPanel->open();
+
+        m_playState = state;
 
         m_play->setText(playing ? "Stop" : "Play");
         m_play->setEnabled(true);
@@ -535,6 +566,11 @@ namespace vlx::editor
         return m_inputTarget == InputTarget::FreeCamera;
     }
 
+    bool EditorUi::isViewportVisible() const
+    {
+        return m_viewportPanel->isVisible();
+    }
+
     bool EditorUi::isViewportHovered() const
     {
         return m_viewport->isHovered();
@@ -543,6 +579,11 @@ namespace vlx::editor
     bool EditorUi::isInteracting() const
     {
         return m_window.getInput().isDown(platform::MouseButton::Left);
+    }
+
+    bool EditorUi::isEditingSelection() const
+    {
+        return m_viewport->getGizmo().isDragging() || m_inspector->containsFocus();
     }
 
     bool EditorUi::isSettingsOpen() const
@@ -554,6 +595,18 @@ namespace vlx::editor
     {
         if(m_inspector->containsFocus())
             m_inspector->requestFocus();
+
+        m_materials->finishEditing();
+    }
+
+    void EditorUi::askToSaveMaterials(std::function<void()> onAnswered)
+    {
+        m_materials->askToSave(std::move(onAnswered));
+    }
+
+    bool EditorUi::isAskingToSave() const
+    {
+        return m_materials->isAsking();
     }
 
     void EditorUi::update()
@@ -566,15 +619,16 @@ namespace vlx::editor
         m_root.setSize(math::Vec2(width, height) / m_scale);
 
         m_dialogs->update();
-        m_undo->setEnabled(m_history.canUndo());
-        m_redo->setEnabled(m_history.canRedo());
-
         m_titleBar->update(m_scale);
         updatePanels();
+        updateActions();
 
         const bool hadGameInput = m_inputTarget == InputTarget::Game;
         m_root.handleInput(input, m_scale);
         updateInputTarget(input);
+        collapseScenePanels();
+        m_materials->endFrame(isInteracting());
+        m_texture->endFrame(isInteracting());
         m_sendsGameInput = hadGameInput && m_inputTarget == InputTarget::Game;
 
         if(input.wasPressed(platform::MouseButton::Right) && m_viewport->isHovered())
@@ -601,17 +655,68 @@ namespace vlx::editor
         if(m_inspectorPanel->isVisible())
             m_inspector->update();
 
+        LoadingNotice& loadingNotice = m_viewport->getLoadingNotice();
+        loadingNotice.update(m_models.isLoading() ? m_models.getProgress() : m_probeFill.getProgress());
+
         if(m_browserPanel->isVisible())
+        {
             m_browser->update();
+            m_browser->showProgress(loadingNotice.showsProgress());
+        }
 
         if(m_statsPanel->isVisible())
             m_stats->update();
 
+        m_materials->update(isInteracting());
+        m_texture->update();
         m_importDialog->update();
         m_settingsDialog->update();
 
         if(const size_t view = static_cast<size_t>(m_settings.debugView); view != m_viewMode->getSelected())
             m_viewMode->setSelected(view);
+    }
+
+    void EditorUi::updateActions()
+    {
+        const history::History& history = getActiveHistory();
+        m_undo->setEnabled(history.canUndo());
+        m_redo->setEnabled(history.canRedo());
+
+        const bool editsMaterial = m_materials->getActive() != nullptr;
+
+        if(editsMaterial == m_saveMaterial->isEnabled())
+            return;
+
+        constexpr ui::Shortcut k_save{platform::Key::S, {.control = true}};
+
+        m_saveMaterial->setEnabled(editsMaterial);
+        m_saveMaterial->setShortcut(editsMaterial ? k_save : ui::Shortcut{});
+        m_fileMenu->setSaveShortcut(editsMaterial ? ui::Shortcut{} : k_save);
+    }
+
+    history::History& EditorUi::getActiveHistory()
+    {
+        MaterialDocument* material = m_materials->getActive();
+        TextureDocument* texture = m_texture->getDocument();
+        const bool coversViewport = m_texture->isVisible() && !m_viewportPanel->isVisible();
+
+        if(texture && (m_texture->containsFocus() || (coversViewport && !material)))
+            return texture->getHistory();
+
+        return material ? material->getHistory() : m_history;
+    }
+
+    void EditorUi::collapseScenePanels()
+    {
+        const bool coversViewport = (m_materials->isVisible() || m_texture->isVisible()) && !m_viewportPanel->isVisible();
+
+        for(ui::DockPanel* panel : {m_hierarchyPanel, m_inspectorPanel, m_statsPanel})
+            panel->setCollapsed(coversViewport);
+    }
+
+    void EditorUi::renderPreviews(gpu::CommandList& commands)
+    {
+        m_materials->renderPreviews(commands);
     }
 
     void EditorUi::render(gpu::CommandList& commands)

@@ -14,8 +14,10 @@
 
 namespace vlx::engine
 {
-    std::unique_ptr<gpu::Texture> uploadTexture(gpu::Device& device, const assets::TextureData& data, bool srgb);
+    gpu::TextureDesc describeTexture(const assets::TextureData& data, bool srgb);
+    std::unique_ptr<gpu::Texture> uploadTexture(gpu::Device& device, const assets::TextureData& data, bool srgb, std::unique_ptr<gpu::TextureMemory> memory = nullptr);
 
+    Mesh makeMesh(const std::shared_ptr<GeometryBuffer>& geometry, GeometryRange range, const assets::PackedMesh& data, std::span<const MaterialId> materials);
     bool uploadMesh(const std::shared_ptr<GeometryBuffer>& geometry, GeometryRange range, const assets::PackedMesh& data, std::span<const MaterialId> materials, Mesh& out);
 } //namespace vlx::engine
 

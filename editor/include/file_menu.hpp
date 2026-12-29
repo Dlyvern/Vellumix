@@ -19,6 +19,8 @@ namespace vlx::editor
         FileMenu(const FileMenu&) = delete;
         FileMenu& operator=(const FileMenu&) = delete;
 
+        void setSaveShortcut(ui::Shortcut shortcut);
+
         std::function<void()> onStarting;
 
     private:

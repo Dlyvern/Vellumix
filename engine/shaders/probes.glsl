@@ -6,10 +6,13 @@
 #include "octahedral.glsl"
 #include "probe_data.glsl"
 
-const float k_probeNormalBias = 0.1;
+const float k_probeNormalBias = 0.2;
 const float k_probeViewBias = 0.2;
-const float k_probeMinVisibility = 0.05;
+const float k_probeMinVisibility = 0.005;
 const float k_probeWeakWeight = 0.2;
+const float k_probeBehindWeight = 0.0001;
+const float k_probeBehindSide = -0.2;
+const float k_probeFrontSide = 0.05;
 const float k_probeFadeCells = 4.0;
 const float k_probeFullShare = 0.999;
 const float k_probeSharpRoughness = 0.3;
@@ -95,8 +98,9 @@ float probeVisibility(vec2 moments, float reach)
     float variance = abs(moments.y - moments.x * moments.x);
     float excess = reach - moments.x;
     float visibility = variance / (variance + excess * excess);
+    float cubed = visibility * visibility * visibility;
 
-    return visibility * visibility * visibility;
+    return cubed * cubed;
 }
 
 float probeWeight(float weight)
@@ -127,9 +131,12 @@ ProbeCorner loadProbeCorner(ProbeData probes, ProbeGrid grid, ProbeCell cell, ui
 
     ProbeCorner probe;
     probe.probe = probeIndex(grid, cell.base + corner);
+
+    ProbePlace place = loadProbePlace(probes, probe.probe);
+
     probe.tile = probeTile(probes, probe.probe);
-    probe.position = vec3(grid.firstCell + cell.base + corner) * grid.spacing;
-    probe.share = axis.x * axis.y * axis.z * probes.fades.items[probe.probe];
+    probe.position = (vec3(grid.firstCell + cell.base + corner) + place.offset) * grid.spacing;
+    probe.share = axis.x * axis.y * axis.z * place.fade;
     probe.visibility = 0.0;
 
     if(probe.share <= 0.0)
@@ -173,8 +180,10 @@ ProbeLight sampleProbeGrid(ProbeData probes, uint index, vec3 position, vec3 geo
             continue;
 
         vec3 toProbe = probe.position - position;
-        float facing = dot(toProbe / max(length(toProbe), 1e-4), geometricNormal) * 0.5 + 0.5;
-        float weight = probeWeight((facing * facing + 0.2) * probe.visibility) * probe.share;
+        float side = dot(toProbe / max(length(toProbe), 1e-4), geometricNormal);
+        float facing = side * 0.5 + 0.5;
+        float inFront = mix(k_probeBehindWeight, 1.0, smoothstep(k_probeBehindSide, k_probeFrontSide, side));
+        float weight = probeWeight((facing * facing + 0.2) * probe.visibility) * probe.share * inFront;
 
         result.irradiance += sampleProbeIrradiance(probes, probe.tile, normal) * weight;
         total += weight;

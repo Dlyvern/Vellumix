@@ -1,5 +1,6 @@
 #include "engine/scene_file.hpp"
 
+#include "assets/asset_json.hpp"
 #include "json_number.hpp"
 
 #include "engine/components/camera.hpp"
@@ -8,6 +9,7 @@
 #include "engine/components/light_probes.hpp"
 #include "engine/components/missing_mesh.hpp"
 #include "engine/components/name.hpp"
+#include "engine/components/own_materials.hpp"
 #include "engine/components/physics.hpp"
 #include "engine/components/scripts.hpp"
 #include "engine/components/sky.hpp"
@@ -318,6 +320,15 @@ namespace vlx::engine
             read(json, "lastPath", missing.lastPath);
         }
 
+        void fromJson(const nlohmann::json& json, components::OwnMaterials& materials)
+        {
+            for(const auto& [modelMaterial, file] : json.items())
+            {
+                if(std::optional<assets::AssetReference> reference = assets::readReference(file))
+                    materials.set(modelMaterial, std::move(*reference));
+            }
+        }
+
         template<typename T>
         void saveComponent(nlohmann::json& json, const char* key, Entity entity)
         {
@@ -373,6 +384,7 @@ namespace vlx::engine
                     entity.add<components::Name>(components::Name{name->get<std::string>()});
 
                 loadStaticMesh(entityJson, entity, models);
+                loadComponent<components::OwnMaterials>(entityJson, "materials", entity);
                 loadComponent<components::Camera>(entityJson, "camera", entity);
                 loadComponent<components::DirectionalLight>(entityJson, "directionalLight", entity);
                 loadComponent<components::PointLight>(entityJson, "pointLight", entity);
@@ -409,9 +421,22 @@ namespace vlx::engine
         nlohmann::json describeMesh(components::MissingMesh reference, const assets::AssetDatabase& database)
         {
             if(const auto source = database.findPath(reference.asset))
-                reference.lastPath = core::toUtf8(source->lexically_relative(database.getRoot()).generic_u8string());
+                reference.lastPath = database.makeReference(*source).lastPath;
 
             return toJson(reference);
+        }
+
+        nlohmann::json describeMaterials(const components::OwnMaterials& materials, const assets::AssetDatabase& database)
+        {
+            nlohmann::json json = nlohmann::json::object();
+
+            for(const auto& [modelMaterial, file] : materials.getFiles())
+            {
+                const std::optional<std::filesystem::path> path = database.findPath(file);
+                assets::writeReference(path ? database.makeReference(*path) : file, json[modelMaterial]);
+            }
+
+            return json;
         }
 
         std::string toText(Scene& scene, const AssetStore& assets, const assets::AssetDatabase& database, uint32_t& skippedMeshes)
@@ -452,6 +477,9 @@ namespace vlx::engine
                         ++skippedMeshes;
                     }
                 }
+
+                if(const auto* materials = entity.get<components::OwnMaterials>(); materials && !materials->isEmpty())
+                    json["materials"] = describeMaterials(*materials, database);
 
                 saveComponent<components::Camera>(json, "camera", entity);
                 saveComponent<components::DirectionalLight>(json, "directionalLight", entity);

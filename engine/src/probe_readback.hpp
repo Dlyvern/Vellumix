@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -29,6 +30,8 @@ namespace vlx::engine
             ProbeCell cell;
             math::Vec3 position{0.0f};
             double time{0.0};
+            uint32_t moves{0};
+            bool fillsScene{false};
         };
 
         struct Layout
@@ -38,11 +41,14 @@ namespace vlx::engine
             uint32_t columns{1};
         };
 
+        using Receiver = std::function<void(const Look& look, std::span<const uint32_t> pictures)>;
+
         explicit ProbeReadback(gpu::Device& device);
 
         void clear();
-        void collect(ProbeCache& cache);
-        void save(gpu::CommandList& commands, std::span<const gpu::TextureHandle, k_surfaceCount> surfaces, const Layout& layout, std::span<const Look> looks);
+        bool isEmpty() const;
+        void collect(const Receiver& receiver);
+        bool save(gpu::CommandList& commands, std::span<const gpu::TextureHandle, k_surfaceCount> surfaces, const Layout& layout, std::span<const Look> looks);
         void forget(const math::AABB& area);
 
     private:

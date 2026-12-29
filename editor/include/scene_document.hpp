@@ -81,6 +81,8 @@ namespace vlx::editor
         bool isQuitting() const;
         bool isRestarting() const;
         bool takeSceneReplaced();
+        std::optional<engine::assets::AssetId> takeSavedScene();
+        std::optional<engine::assets::AssetId> findSceneId();
 
         std::string getTitle() const;
         std::string getSceneName() const;
@@ -110,7 +112,6 @@ namespace vlx::editor
         void setPath(const std::filesystem::path& path);
         void rememberSaved();
         bool hasChanges() const;
-        std::optional<engine::assets::AssetId> findSceneId();
 
         engine::AssetStore& m_assets;
         engine::ModelLoader& m_models;
@@ -130,6 +131,7 @@ namespace vlx::editor
 
         bool m_locked{false};
         bool m_replaced{false};
+        std::optional<engine::assets::AssetId> m_savedScene;
         bool m_quitting{false};
         bool m_restarting{false};
     };

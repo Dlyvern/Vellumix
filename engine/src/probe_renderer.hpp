@@ -4,13 +4,22 @@
 #include "detail_limit.hpp"
 #include "draw_list.hpp"
 #include "gpu_draw_list.hpp"
+#include "probe_block.hpp"
 #include "probe_cache.hpp"
+#include "probe_fill.hpp"
 #include "probe_grids.hpp"
+#include "probe_index.hpp"
+#include "probe_light.hpp"
+#include "probe_light_readback.hpp"
+#include "probe_placement.hpp"
 #include "probe_readback.hpp"
+#include "probe_tour.hpp"
 #include "render_scene.hpp"
+#include "scene_look.hpp"
 
 #include "engine/camera.hpp"
 #include "engine/components/light_probes.hpp"
+#include "engine/probe_fill_status.hpp"
 #include "engine/probe_settings.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
@@ -35,6 +44,8 @@ namespace vlx::graph
 
 namespace vlx::engine
 {
+    class ProbeStorage;
+
     class ProbeRenderer
     {
     public:
@@ -45,8 +56,10 @@ namespace vlx::engine
             uint32_t looks{0};
             uint32_t restores{0};
             uint32_t cachedProbes{0};
+            uint32_t savedProbes{0};
             uint64_t memoryBytes{0};
             uint64_t cacheBytes{0};
+            uint64_t savedBytes{0};
         };
 
         static std::unique_ptr<ProbeRenderer> create(gpu::Device& device, gpu::Format colorFormat, gpu::Format depthFormat);
@@ -58,6 +71,25 @@ namespace vlx::engine
 
         void setLightProbes(const std::optional<components::LightProbes>& lightProbes);
         bool isActive() const;
+
+        void setLighting(const ProbeLighting& lighting);
+        const ProbeLighting& getLighting() const;
+
+        void setWaiting(bool waiting);
+        void setStorage(ProbeStorage* storage);
+        void forget(std::span<const math::AABB> changedObjects);
+        void forgetPictures();
+
+        void savePictures(const SceneLook& scene);
+        bool wantsToSaveSettled() const;
+        void saveSettled(const SceneLook& scene);
+
+        void startSceneFill(const math::Vec3& viewer, const SceneLook& scene);
+        void stopSceneFill();
+        const ProbeFillStatus& getFillStatus() const;
+
+        bool isTouring() const;
+        std::optional<math::Vec3> getTourStop() const;
 
         void update(const Camera& camera, std::span<const math::AABB> sceneChanges);
         float getSunShadowRadius() const;
@@ -82,7 +114,25 @@ namespace vlx::engine
             float maxDistance{0.0f};
             uint64_t pictures{0};
             uint32_t hasGlow{0};
-            uint32_t padding[3]{};
+            uint32_t padding{0};
+            uint64_t light{0};
+        };
+
+        enum class TourStep
+        {
+            Restore,
+            Relight,
+            Read,
+            Return
+        };
+
+        struct TargetCounts
+        {
+            uint32_t looks{0};
+            uint32_t relights{0};
+            uint32_t lights{0};
+
+            bool operator==(const TargetCounts&) const = default;
         };
 
         struct FillPush
@@ -105,26 +155,52 @@ namespace vlx::engine
         explicit ProbeRenderer(gpu::Device& device);
 
         double getTime() const;
+        void resetGrids();
         void resizeTargets();
         gpu::Extent2D getBlockExtent(uint32_t columns, uint32_t count) const;
         bool hasTargets() const;
 
+        size_t getPictureWords() const;
+        uint32_t getLookCount() const;
         uint32_t getRelightCount() const;
         uint32_t getRestoreCount(const gpu::CommandList& commands) const;
-        void forgetChanges(std::span<const math::AABB> sceneChanges);
+        TargetCounts getTargetCounts() const;
+
+        ProbeKind getPictureKind() const;
+        const ProbeIndex* findSaved() const;
+        void loadPictures(const math::Vec3& viewer);
+        bool isMemoryTight() const;
+
+        void updateSceneFill(const math::Vec3& viewer);
+        void endSceneFill(ProbeFillStatus::State state, const math::Vec3& viewer);
+        void chooseFillPlaces();
+        bool makeRoomForFill();
+
+        void startTour(std::span<const ProbeCell> cells, const math::Vec3& viewer);
+        void continueTour(bool restores);
+        void chooseRelights(bool restores);
+
+        void chooseSettledLights();
+        void chooseTourLights();
+        void addLightPlace(uint32_t probe);
 
         TileGpuData makeTile(uint32_t probe) const;
-        void restore(gpu::CommandList& commands, TileGpuData* tiles);
+        const ProbeLight* findSavedLight(uint32_t probe) const;
+        void receive(const ProbeReadback::Look& look, std::span<const uint32_t> pictures);
+        void receiveFilled(const ProbeReadback::Look& look, std::span<const uint32_t> pictures);
+        size_t restore(gpu::CommandList& commands, TileGpuData* tiles);
         DetailLimit getDetailLimit(const math::Vec3& viewer) const;
         void measureLooks(const gpu::CommandList& commands);
-        const LightBlockers& countBlockers(const RenderScene& scene, uint32_t probe);
+        const LightBlockers& countBlockers(const RenderScene& scene, const math::Vec3& position);
         double getExpectedMs(uint64_t triangles) const;
         uint64_t limitLooks(const RenderScene& scene);
         void look(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, uint64_t counter);
         bool lookFrom(gpu::CommandList& commands, const RenderScene& scene, GpuDrawList& drawList, uint64_t counter, size_t firstLook, size_t count);
         void remember(gpu::CommandList& commands, uint64_t tiles);
+        void restoreLight(gpu::CommandList& commands, uint64_t tiles, size_t count);
         void save(gpu::CommandList& commands);
         void relight(gpu::CommandList& commands, uint64_t sceneData, uint64_t tiles);
+        void saveLight(gpu::CommandList& commands);
 
         FillPush makePush(graph::TargetHandle target, uint64_t tiles) const;
         void drawTiles(gpu::CommandList& commands, const gpu::GraphicsPipelineDesc& pipeline, const FillPush& push, size_t count) const;
@@ -143,10 +219,13 @@ namespace vlx::engine
         graph::TargetHandle m_skyVisibility;
         graph::TargetHandle m_reflection;
         graph::TargetHandle m_reflectionSky;
+        graph::TargetHandle m_savedLight;
 
         MeshPipelines m_lookPipelines;
         gpu::GraphicsPipelineDesc m_storePipeline;
         gpu::GraphicsPipelineDesc m_restorePipeline;
+        gpu::GraphicsPipelineDesc m_restoreLightPipeline;
+        gpu::GraphicsPipelineDesc m_saveLightPipeline;
         gpu::GraphicsPipelineDesc m_distancePipeline;
         gpu::GraphicsPipelineDesc m_relightPipeline;
         gpu::GraphicsPipelineDesc m_irradiancePipeline;
@@ -156,17 +235,44 @@ namespace vlx::engine
         ProbeSettings m_wantedSettings;
         ProbeSettings m_settings;
         components::LightProbes m_lightProbes;
+        ProbeLighting m_lighting;
         bool m_active{false};
+        bool m_waiting{false};
 
         ProbeGrids m_grids;
         ProbeCache m_cache;
+        ProbeStorage* m_storage{nullptr};
+        std::vector<ProbeWish> m_wishes;
+        double m_saveTime{0.0};
+        ProbePlacement m_placement;
         ProbeReadback m_readback;
         Stats m_stats;
+
+        ProbeFill m_sceneFill;
+        ProbeFillStatus m_fillStatus;
+        std::vector<ProbeFill::Place> m_fillPlaces;
+        bool m_memoryFull{false};
+
+        ProbeTour m_tour;
+        TourStep m_tourStep{TourStep::Restore};
+        uint32_t m_tourRelights{0};
+        std::vector<ProbeCell> m_tourCells;
+        ProbeFillStatus::State m_stateAfterTour{ProbeFillStatus::State::Idle};
+
+        ProbeLightReadback m_lightReadback;
+        std::vector<ProbeLightReadback::Place> m_lightPlaces;
+        std::vector<uint32_t> m_probesToSave;
+        uint32_t m_lightCursor{0};
+        double m_lightBudget{0.0};
+        double m_lightSaveTime{0.0};
+        ProbeLighting m_steadyLighting;
+        double m_lightingTime{0.0};
 
         std::vector<uint32_t> m_looks;
         std::vector<uint32_t> m_restores;
         std::vector<uint32_t> m_relights;
-        std::vector<ProbeReadback::Look> m_savedLooks;
+        std::vector<ProbeReadback::Look> m_lookPlaces;
+        TargetCounts m_targetCounts;
         std::vector<math::Mat4> m_lookMatrices;
         std::vector<math::AABB> m_changes;
         uint32_t m_columns{1};
@@ -178,6 +284,7 @@ namespace vlx::engine
         double m_time{0.0};
         double m_changeTime{0.0};
         bool m_filled{false};
+        bool m_hasLight{false};
         std::chrono::steady_clock::time_point m_start{std::chrono::steady_clock::now()};
     };
 } //namespace vlx::engine

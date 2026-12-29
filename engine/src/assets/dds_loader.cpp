@@ -138,11 +138,9 @@ namespace
 
 namespace vlx::engine::assets
 {
-    bool loadDds(const std::filesystem::path& path, TextureData& out, uint32_t largestSide)
+    static bool readLayout(std::ifstream& file, const std::string& name, TextureData& out)
     {
-        const std::string name = core::toUtf8(path.filename());
-
-        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        file.seekg(0, std::ios::end);
         const std::streamoff end = file ? static_cast<std::streamoff>(file.tellg()) : -1;
 
         if(end < 0)
@@ -264,16 +262,28 @@ namespace vlx::engine::assets
             return false;
         }
 
-        TextureData texture;
-        texture.format = format;
-        texture.width = header.width;
-        texture.height = header.height;
-        texture.mipmaps = std::move(mipmaps);
+        out.format = format;
+        out.width = header.width;
+        out.height = header.height;
+        out.mipmaps = std::move(mipmaps);
+        return true;
+    }
 
+    bool loadDds(const std::filesystem::path& path, TextureData& out, uint32_t largestSide)
+    {
+        const std::string name = core::toUtf8(path.filename());
+
+        std::ifstream file(path, std::ios::binary);
+        TextureData texture;
+
+        if(!readLayout(file, name, texture))
+            return false;
+
+        const uint64_t size = texture.mipmaps.back().offset + texture.mipmaps.back().size;
         const uint64_t skipped = removeLargeLevels(texture, largestSide);
 
-        texture.bytes.resize(static_cast<size_t>(offset - skipped));
-        file.seekg(static_cast<std::streamoff>(dataOffset + skipped));
+        texture.bytes.resize(static_cast<size_t>(size - skipped));
+        file.seekg(static_cast<std::streamoff>(skipped), std::ios::cur);
 
         if(!file.read(reinterpret_cast<char*>(texture.bytes.data()), static_cast<std::streamsize>(texture.bytes.size())))
         {
@@ -282,6 +292,18 @@ namespace vlx::engine::assets
         }
 
         out = std::move(texture);
+        return true;
+    }
+
+    bool loadDdsLayout(const std::filesystem::path& path, TextureData& out)
+    {
+        std::ifstream file(path, std::ios::binary);
+        TextureData layout;
+
+        if(!readLayout(file, core::toUtf8(path.filename()), layout))
+            return false;
+
+        out = std::move(layout);
         return true;
     }
 } //namespace vlx::engine::assets

@@ -3,6 +3,7 @@
 
 #include "vellumix/core/pool.hpp"
 #include "context.hpp"
+#include "background_memory.hpp"
 #include "bindless_set.hpp"
 #include "deletion_queue.hpp"
 #include "uploader.hpp"
@@ -23,6 +24,7 @@ namespace vlx::gpu::vk
         VkExtent2D extent{};
         uint32_t mipLevels{1};
         VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
+        uint64_t uploadedBytes{0};
         bool sampled{false};
     };
 
@@ -39,30 +41,37 @@ namespace vlx::gpu::vk
     class TexturePool : private core::Pool<TextureSlot, TextureHandle>
     {
     public:
-        TexturePool(Context& context, BindlessSet& bindless, Uploader& uploader, DeletionQueue& deletions);
+        TexturePool(Context& context, BindlessSet& bindless, Uploader& uploader, DeletionQueue& deletions, BackgroundMemory& memory);
         ~TexturePool();
 
         using Pool::get;
         using Pool::getCount;
 
-        TextureHandle create(const TextureInfo& info);
+        static VkImageCreateInfo makeImageInfo(const TextureInfo& info);
+        bool isValid(const TextureInfo& info) const;
+
+        TextureHandle create(const TextureInfo& info, const AllocatedImage& prepared = {});
 
         TextureHandle adopt(VkImage image, const TextureInfo& info);
 
         void destroy(TextureHandle handle);
 
         bool update(TextureHandle handle, const void* data, uint64_t dataSize);
+        bool uploadNextPart(TextureHandle handle, const void* data, uint64_t maxBytes);
+        uint64_t getMissingBytes(TextureHandle handle) const;
 
         bool createDefaultTexture();
         TextureHandle getDefaultTexture() const;
 
     private:
         bool upload(TextureSlot& slot, const TextureInfo& info);
+        bool uploadPart(TextureSlot& slot, const void* data, uint64_t byteCount);
 
         Context& m_context;
         BindlessSet& m_bindless;
         Uploader& m_uploader;
         DeletionQueue& m_deletions;
+        BackgroundMemory& m_memory;
         TextureHandle m_defaultTexture;
     };
 

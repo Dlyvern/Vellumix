@@ -16,10 +16,44 @@ layout(location = 0) out vec4 outColor;
 const float k_triangle = -2.0;
 const uint k_fontTexture = 1u;
 const uint k_imageTexture = 2u;
+const uint k_inspectedTexture = 4u;
+const uint k_inspectedNormal = 5u;
+const uint k_allChannels = 0u;
+const uint k_alphaChannel = 4u;
 
 vec3 srgbToLinear(vec3 color)
 {
     return mix(color / 12.92, pow((color + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), color));
+}
+
+vec4 readLevel(float level)
+{
+    vec2 pixels = vec2(textureSize(sampler2D(textures[nonuniformEXT(inTexture)], samplers[k_samplerLinearClamp]), 0));
+    vec2 across = dFdx(inUv) * pixels;
+    vec2 down = dFdy(inUv) * pixels;
+    float shownLevel = 0.5 * log2(max(max(dot(across, across), dot(down, down)), 0.000001));
+
+    if(shownLevel > level)
+        return textureLod(sampler2D(textures[nonuniformEXT(inTexture)], samplers[k_samplerLinearClamp]), inUv, shownLevel);
+
+    return textureLod(sampler2D(textures[nonuniformEXT(inTexture)], samplers[k_samplerNearestClamp]), inUv, level);
+}
+
+vec3 inspect(uint kind, float level, uint channel)
+{
+    vec4 color = readLevel(level);
+
+    if(kind == k_inspectedNormal)
+    {
+        vec2 tilt = color.rg * 2.0 - 1.0;
+        float height = sqrt(max(1.0 - dot(tilt, tilt), 0.0));
+        color = vec4(srgbToLinear(vec3(color.rg, height * 0.5 + 0.5)), 1.0);
+    }
+
+    if(channel == k_allChannels)
+        return color.rgb;
+
+    return channel == k_alphaChannel ? srgbToLinear(color.aaa) : vec3(color[channel - 1u]);
 }
 
 float getDistance(vec2 point, vec2 halfSize, float radius)
@@ -60,12 +94,16 @@ void main()
 {
     float pixelSize = max(fwidth(inLocal.x), 0.0001);
 
+    uint kind = inTextureKind & 0xFFu;
+
     outColor = vec4(srgbToLinear(inColor.rgb), inColor.a);
 
-    if(inTextureKind == k_fontTexture)
+    if(kind == k_fontTexture)
         outColor.a *= texture(sampler2D(textures[nonuniformEXT(inTexture)], samplers[k_samplerLinearClamp]), inUv).r;
-    else if(inTextureKind == k_imageTexture)
+    else if(kind == k_imageTexture)
         outColor *= texture(sampler2D(textures[nonuniformEXT(inTexture)], samplers[k_samplerLinearClamp]), inUv);
+    else if(kind == k_inspectedTexture || kind == k_inspectedNormal)
+        outColor.rgb *= inspect(kind, float(inTextureKind >> 8 & 0xFFu), inTextureKind >> 16);
 
     if(inShape.w == k_triangle)
     {

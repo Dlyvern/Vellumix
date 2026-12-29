@@ -14,6 +14,7 @@
 namespace vlx::graph
 {
     using TargetHandle = core::Handle<struct TargetTag>;
+    using PassGroupHandle = core::Handle<struct PassGroupTag>;
 
     struct TargetDesc
     {

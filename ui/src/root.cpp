@@ -388,7 +388,7 @@ namespace vlx::ui
             return false;
 
         for(Widget* widget = target; widget; widget = widget->m_parent)
-            if(widget->onScroll(delta))
+            if(widget->onScroll(toLocal(*widget, m_mouse), delta))
                 return true;
 
         return false;

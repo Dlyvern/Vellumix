@@ -1,0 +1,218 @@
+#include "engine/assets/material_file.hpp"
+
+#include "assets/asset_json.hpp"
+#include "assets/file_name.hpp"
+#include "assets/parallel_files.hpp"
+#include "json_number.hpp"
+
+#include "vellumix/core/log.hpp"
+#include "vellumix/core/path.hpp"
+#include "vellumix/core/text.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <exception>
+#include <format>
+#include <fstream>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace vlx::engine::assets
+{
+    namespace
+    {
+        constexpr int k_formatVersion = 1;
+
+        constexpr std::array<std::pair<const char*, std::optional<AssetReference> MaterialFile::*>, 7> k_textures
+        {{
+            {"baseColor", &MaterialFile::baseColorTexture},
+            {"normal", &MaterialFile::normalTexture},
+            {"occlusionRoughnessMetal", &MaterialFile::occlusionRoughnessMetalTexture},
+            {"occlusion", &MaterialFile::occlusionTexture},
+            {"roughness", &MaterialFile::roughnessTexture},
+            {"metallic", &MaterialFile::metallicTexture},
+            {"glow", &MaterialFile::glowTexture}
+        }};
+    } //namespace
+
+    bool loadMaterial(const std::filesystem::path& path, MaterialFile& out)
+    {
+        std::ifstream stream(path);
+
+        if(!stream)
+        {
+            VLX_ERROR("Failed to open material: {}", core::toUtf8(path));
+            return false;
+        }
+
+        try
+        {
+            const nlohmann::json json = nlohmann::json::parse(stream);
+            const int formatVersion = json.at("formatVersion").get<int>();
+
+            if(formatVersion != k_formatVersion)
+            {
+                VLX_ERROR("Material format {} is not supported: {}", formatVersion, core::toUtf8(path));
+                return false;
+            }
+
+            const auto readShare = [&json](const char* key, float fallback) { return std::clamp(json.value(key, fallback), 0.0f, 1.0f); };
+
+            MaterialFile material;
+            material.surface = readOption(json, "surface", k_surfaceOptions).value_or(material.surface);
+            material.alphaCutoff = readShare("alphaCutoff", material.alphaCutoff);
+            material.doubleSided = json.value("doubleSided", material.doubleSided);
+            material.transparent = json.value("transparent", material.transparent);
+
+            const auto color = json.value("color", std::array{1.0f, 1.0f, 1.0f, 1.0f});
+            material.color = {color[0], color[1], color[2], color[3]};
+            material.roughness = readShare("roughness", material.roughness);
+            material.metallic = readShare("metallic", material.metallic);
+            material.occlusion = readShare("occlusion", material.occlusion);
+            material.glow = readColor(json, "glow", material.glow);
+
+            material.subsurface = readShare("subsurface", material.subsurface);
+            material.subsurfaceColor = readColor(json, "subsurfaceColor", material.subsurfaceColor);
+            material.flutter = readShare("flutter", material.flutter);
+
+            const nlohmann::json textures = json.value("textures", nlohmann::json::object());
+
+            for(const auto& [name, texture] : k_textures)
+            {
+                if(const auto found = textures.find(name); found != textures.end())
+                    material.*texture = readReference(*found);
+            }
+
+            out = std::move(material);
+            return true;
+        }
+        catch(const std::exception& error)
+        {
+            VLX_ERROR("Failed to read material {}: {}", core::toUtf8(path), error.what());
+            return false;
+        }
+    }
+
+    bool saveMaterial(const std::filesystem::path& path, const MaterialFile& material)
+    {
+        nlohmann::json json;
+        json["formatVersion"] = k_formatVersion;
+
+        json["surface"] = getOptionText(material.surface, k_surfaceOptions);
+        json["alphaCutoff"] = toNumber(material.alphaCutoff);
+        json["doubleSided"] = material.doubleSided;
+        json["transparent"] = material.transparent;
+
+        json["color"] = {toNumber(material.color.r), toNumber(material.color.g), toNumber(material.color.b), toNumber(material.color.a)};
+        json["roughness"] = toNumber(material.roughness);
+        json["metallic"] = toNumber(material.metallic);
+        json["occlusion"] = toNumber(material.occlusion);
+        json["glow"] = toJson(material.glow);
+
+        json["subsurface"] = toNumber(material.subsurface);
+        json["subsurfaceColor"] = toJson(material.subsurfaceColor);
+        json["flutter"] = toNumber(material.flutter);
+
+        for(const auto& [name, texture] : k_textures)
+        {
+            if(const std::optional<AssetReference>& reference = material.*texture)
+                writeReference(*reference, json["textures"][name]);
+        }
+
+        if(saveJson(path, json))
+            return true;
+
+        VLX_ERROR("Failed to write material: {}", core::toUtf8(path));
+        return false;
+    }
+
+    MaterialFiles loadMaterials(const MaterialPaths& paths)
+    {
+        const std::vector<std::pair<std::string, std::filesystem::path>> sources(paths.begin(), paths.end());
+        std::vector<std::optional<MaterialFile>> loaded(sources.size());
+
+        forEachFileInParallel(sources.size(), [&](size_t i)
+        {
+            MaterialFile file;
+
+            if(loadMaterial(sources[i].second, file))
+                loaded[i] = std::move(file);
+        });
+
+        MaterialFiles files;
+
+        for(size_t i = 0; i < sources.size(); ++i)
+        {
+            if(loaded[i])
+                files.emplace(sources[i].first, std::move(*loaded[i]));
+        }
+
+        return files;
+    }
+
+    std::string suggestMaterialName(const std::filesystem::path& folder)
+    {
+        for(int number = 1;; ++number)
+        {
+            std::string name = number == 1 ? "New Material" : std::format("New Material {}", number);
+            std::error_code error;
+
+            if(!std::filesystem::exists(folder / (name + std::string(k_materialExtension)), error))
+                return name;
+        }
+    }
+
+    std::optional<std::filesystem::path> makeMaterialPath(const std::filesystem::path& folder, std::string_view name)
+    {
+        name = core::trim(name);
+
+        if(name.ends_with(k_materialExtension))
+            name.remove_suffix(k_materialExtension.size());
+
+        if(name.empty() || toFileName(name) != name)
+            return std::nullopt;
+
+        return folder / core::fromUtf8(std::string(name) + std::string(k_materialExtension));
+    }
+
+    std::string suggestMaterialFolder(const std::filesystem::path& model, const ImportSettings& settings)
+    {
+        const bool hasOwnFiles = std::ranges::any_of(settings.materials, [](const auto& material) { return material.second.file.has_value(); });
+        std::error_code error;
+
+        if(hasOwnFiles || !std::filesystem::exists(model.parent_path() / k_materialFolder, error))
+            return std::string(k_materialFolder);
+
+        return std::format("{}/{}", k_materialFolder, toFileName(core::toUtf8(model.stem())));
+    }
+
+    std::optional<std::filesystem::path> findMaterialFolder(const std::filesystem::path& root, const std::filesystem::path& modelFolder, std::string_view text)
+    {
+        constexpr std::string_view k_slashes = "/\\";
+
+        text = core::trim(text);
+
+        const bool startsAtRoot = text.starts_with('/') || text.starts_with('\\');
+        std::filesystem::path folder = startsAtRoot ? root : modelFolder;
+
+        for(size_t start = 0; start < text.size();)
+        {
+            const size_t end = std::min(text.find_first_of(k_slashes, start), text.size());
+            const std::string_view part = text.substr(start, end - start);
+            start = end + 1;
+
+            if(part.empty())
+                continue;
+
+            if(toFileName(part) != part)
+                return std::nullopt;
+
+            folder /= core::fromUtf8(part);
+        }
+
+        return folder;
+    }
+} //namespace vlx::engine::assets

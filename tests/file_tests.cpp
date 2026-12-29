@@ -98,7 +98,7 @@ namespace vlx::tests
         saved.importSettings.meshes["Trunk"] = {.detail = engine::DetailLevel::Full, .sway = 0.3f};
         saved.importSettings.meshes["Crown"] = {.detail = engine::DetailLevel::Low, .sway = 1.0f};
         saved.importSettings.materials["Leaf"] = {.alphaMode = AlphaMode::Mask, .doubleSided = true, .compressTextures = false, .subsurface = 0.6f, .subsurfaceColor = {0.2f, 0.8f, 0.1f}, .flutter = 0.7f};
-        saved.importSettings.materials["Bark"] = {.alphaMode = AlphaMode::Opaque, .doubleSided = false};
+        saved.importSettings.materials["Bark"] = {.file = AssetReference{AssetId{2}, "tree/Materials/Bark.vlxmaterial"}, .alphaMode = AlphaMode::Opaque, .doubleSided = false};
 
         const TestFolder folder;
         const std::filesystem::path file = getMetaPath(folder.getPath() / "tree.fbx");
@@ -127,6 +127,7 @@ namespace vlx::tests
             const MaterialSettings expected = saved.importSettings.getMaterial(name);
             const MaterialSettings material = loaded.importSettings.getMaterial(name);
 
+            CHECK(material.file == expected.file);
             CHECK(material.alphaMode == expected.alphaMode);
             CHECK(material.doubleSided == expected.doubleSided);
             CHECK(material.compressTextures == expected.compressTextures);

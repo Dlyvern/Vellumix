@@ -116,11 +116,15 @@ namespace vlx::engine::assets
         writeArray(std::span<const char>(text));
     }
 
-    bool BinaryWriter::finish()
+    void BinaryWriter::writeChecksum()
     {
         const uint64_t checksum = m_checksum;
         write(checksum);
+    }
 
+    bool BinaryWriter::finish()
+    {
+        writeChecksum();
         m_stream.close();
 
         if(m_stream.fail())
@@ -152,6 +156,11 @@ namespace vlx::engine::assets
         m_remaining = m_size;
     }
 
+    BinaryReader::BinaryReader(std::span<const std::byte> bytes) : m_bytes(bytes), m_size(bytes.size()), m_remaining(bytes.size()), m_good(true)
+    {
+
+    }
+
     size_t BinaryReader::readCount(size_t elementSize)
     {
         const uint64_t count = read<uint64_t>();
@@ -171,12 +180,18 @@ namespace vlx::engine::assets
         return {text.begin(), text.end()};
     }
 
+    bool BinaryReader::readChecksum()
+    {
+        const uint64_t checksum = m_checksum;
+        return read<uint64_t>() == checksum && m_good;
+    }
+
     void BinaryReader::skip(uint64_t size)
     {
         if(!m_good)
             return;
 
-        if(size > m_remaining || !m_stream.seekg(static_cast<std::streamoff>(size), std::ios::cur))
+        if(size > m_remaining || (!m_bytes && !m_stream.seekg(static_cast<std::streamoff>(size), std::ios::cur)))
         {
             m_good = false;
             return;
@@ -197,8 +212,7 @@ namespace vlx::engine::assets
 
     bool BinaryReader::finish()
     {
-        const uint64_t checksum = m_checksum;
-        return read<uint64_t>() == checksum && m_good && m_remaining == 0;
+        return readChecksum() && m_remaining == 0;
     }
 
     void BinaryReader::readBytes(void* data, size_t size)
@@ -206,7 +220,7 @@ namespace vlx::engine::assets
         if(!m_good || size == 0)
             return;
 
-        if(size > m_remaining || !m_stream.read(static_cast<char*>(data), static_cast<std::streamsize>(size)))
+        if(size > m_remaining || !copyNext(data, size))
         {
             m_good = false;
             return;
@@ -214,5 +228,14 @@ namespace vlx::engine::assets
 
         m_checksum = addToChecksum(m_checksum, data, size);
         m_remaining -= size;
+    }
+
+    bool BinaryReader::copyNext(void* data, size_t size)
+    {
+        if(!m_bytes)
+            return static_cast<bool>(m_stream.read(static_cast<char*>(data), static_cast<std::streamsize>(size)));
+
+        std::memcpy(data, m_bytes->data() + (m_size - m_remaining), size);
+        return true;
     }
 } //namespace vlx::engine::assets

@@ -54,9 +54,9 @@ namespace vlx::editor
         setLayout({ui::Direction::Row, k_nameGap});
         setSize({0.0f, k_rowHeight});
 
-        auto& label = add<ui::Label>(std::move(name));
-        label.setStyle(ui::TextStyle::Dim);
-        label.setSize({nameWidth, 0.0f});
+        m_name = &add<ui::Label>(std::move(name));
+        m_name->setStyle(ui::TextStyle::Dim);
+        m_name->setSize({nameWidth, 0.0f});
 
         m_content = &add<ui::Widget>();
         m_content->setLayout({ui::Direction::Row, k_fieldGap});
@@ -78,6 +78,12 @@ namespace vlx::editor
     PropertyRow& PropertyRow::showIf(std::function<bool()> condition)
     {
         m_isShown = std::move(condition);
+        return *this;
+    }
+
+    PropertyRow& PropertyRow::shortenName()
+    {
+        m_name->setElide(ui::Elide::Middle);
         return *this;
     }
 
@@ -210,14 +216,19 @@ namespace vlx::editor
 
     PropertyRow& PropertyList::addColor(std::string name, Property<math::Vec3> linear)
     {
+        return addColor(std::move(name), [linear] { return linear(); }, [linear](math::Vec3 color) { linear() = color; });
+    }
+
+    PropertyRow& PropertyList::addColor(std::string name, std::function<math::Vec3()> getLinear, std::function<void(math::Vec3)> setLinear)
+    {
         PropertyRow& row = addRow(std::move(name));
         auto& picker = row.getContent().add<ui::ColorPicker>();
         picker.setStretch(1.0f);
-        picker.onChanged = [linear](ui::Color color) { linear() = toLinear(color); };
+        picker.onChanged = [setLinear = std::move(setLinear)](ui::Color color) { setLinear(toLinear(color)); };
 
-        row.onUpdate = [&picker, linear]
+        row.onUpdate = [&picker, getLinear = std::move(getLinear)]
         {
-            const ui::Color color = toSrgb(linear());
+            const ui::Color color = toSrgb(getLinear());
 
             if(color != picker.getColor())
                 picker.setColor(color);

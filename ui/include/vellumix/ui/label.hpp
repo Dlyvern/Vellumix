@@ -21,6 +21,7 @@ namespace vlx::ui
     {
         None,
         Start,
+        Middle,
         End
     };
 

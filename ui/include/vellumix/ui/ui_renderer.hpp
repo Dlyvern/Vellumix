@@ -37,19 +37,22 @@ namespace vlx::ui
             None,
             Font,
             Image,
-            Missing
+            Missing,
+            Inspected,
+            InspectedNormal
         };
 
         struct SourceGpuData
         {
             uint32_t textureIndex{0};
-            TextureKind textureKind{TextureKind::None};
+            uint32_t textureKind{0};
         };
 
         UiRenderer(gpu::Device& device, gpu::GraphicsPipelineDesc pipeline);
 
         void removeUnusedTextures();
         SourceGpuData makeSourceData(const DrawSource& source);
+        static uint32_t packLook(const TextureLook& look);
 
         const gpu::Texture* findTexture(const Font& font);
         const gpu::Texture* findTexture(const Bitmap& bitmap);

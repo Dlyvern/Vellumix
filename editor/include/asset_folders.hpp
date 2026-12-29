@@ -3,7 +3,6 @@
 
 #include "engine/assets/asset_database.hpp"
 
-#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -19,7 +18,9 @@ namespace vlx::editor
         {
             Folder,
             Model,
-            Scene
+            Scene,
+            Texture,
+            Material
         };
 
         struct Item
@@ -29,7 +30,6 @@ namespace vlx::editor
             std::string name;
             std::filesystem::path path;
             std::string id;
-            uintmax_t size{0};
 
             bool operator==(const Item&) const = default;
         };
@@ -42,6 +42,7 @@ namespace vlx::editor
         };
 
         static std::string getParent(const std::string& key);
+        static std::string getShownPath(const std::filesystem::path& folder, const std::filesystem::path& root);
 
         void rebuild(const engine::assets::AssetDatabase& database);
         void clear();
@@ -53,6 +54,7 @@ namespace vlx::editor
 
     private:
         void addFolder(const std::string& key);
+        void addFile(ItemType type, const std::filesystem::path& path, const std::filesystem::path& root, std::string id = {});
         void collectItems(const std::string& key, std::string_view search, std::vector<Item>& items) const;
 
         std::map<std::string, Folder> m_folders;

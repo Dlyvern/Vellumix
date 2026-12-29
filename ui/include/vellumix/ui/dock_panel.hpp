@@ -22,6 +22,8 @@ namespace vlx::ui
         void setTitle(std::string title);
         void setClosable(bool closable);
         void setMain(bool main);
+        void setTemporary(bool temporary);
+        void setCollapsed(bool collapsed);
 
         Widget& getContent();
         Action& getToggleAction();
@@ -30,7 +32,10 @@ namespace vlx::ui
         bool isOpen() const;
         bool isClosable() const;
         bool isMain() const;
+        bool isTemporary() const;
+        bool isCollapsed() const;
 
+        std::function<bool()> canClose;
         std::function<void()> onClosed;
 
     protected:
@@ -51,6 +56,8 @@ namespace vlx::ui
         DockSide m_side{DockSide::Center};
         bool m_closable{true};
         bool m_main{false};
+        bool m_temporary{false};
+        bool m_collapsed{false};
     };
 } //namespace vlx::ui
 

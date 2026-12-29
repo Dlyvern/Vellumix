@@ -10,6 +10,9 @@
 #include "import_dialog.hpp"
 #include "inspector_view.hpp"
 #include "layout_file.hpp"
+#include "light_probe_fill.hpp"
+#include "material_tabs.hpp"
+#include "new_material_dialog.hpp"
 #include "play_session.hpp"
 #include "scene_dialogs.hpp"
 #include "scene_document.hpp"
@@ -17,6 +20,7 @@
 #include "settings_dialog.hpp"
 #include "stats_data.hpp"
 #include "stats_view.hpp"
+#include "texture_tab.hpp"
 #include "viewport_view.hpp"
 
 #include "engine/asset_store.hpp"
@@ -25,6 +29,8 @@
 #include "engine/model_loader.hpp"
 #include "engine/scene_renderer.hpp"
 #include "engine/script/script_registry.hpp"
+#include "engine/settings/settings_layers.hpp"
+#include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/command_list.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/swapchain.hpp"
@@ -63,11 +69,14 @@ namespace vlx::editor
         engine::AssetStore& assets;
         engine::ModelLoader& models;
         engine::assets::AssetDatabase& assetDatabase;
+        core::ThreadPool& threadPool;
         const engine::script::ScriptRegistry& scripts;
         SceneSelection& selection;
         history::History& history;
         SceneDocument& document;
+        LightProbeFill& probeFill;
         EditorSettings& settings;
+        engine::SettingsLayers& settingsLayers;
         StatsData& stats;
         std::filesystem::path layoutFile;
     };
@@ -87,14 +96,19 @@ namespace vlx::editor
         void setSceneRenderer(const engine::SceneRenderer* sceneRenderer);
         void setPlayState(PlayState state);
 
+        bool isViewportVisible() const;
         bool isViewportHovered() const;
         bool isInteracting() const;
+        bool isEditingSelection() const;
         bool isSettingsOpen() const;
         bool hasGameInput() const;
         bool hasFreeCamera() const;
         void finishEditing();
+        void askToSaveMaterials(std::function<void()> onAnswered);
+        bool isAskingToSave() const;
 
         void update();
+        void renderPreviews(gpu::CommandList& commands);
         void render(gpu::CommandList& commands);
 
         std::function<void()> onFixedViewportSizeReset;
@@ -131,6 +145,9 @@ namespace vlx::editor
         void loadLayout();
         void showGizmoState();
         void updatePanels();
+        void updateActions();
+        history::History& getActiveHistory();
+        void collapseScenePanels();
         void setInputTarget(InputTarget target);
         void updateInputTarget(const platform::Input& input);
         bool hasGameCamera() const;
@@ -140,9 +157,11 @@ namespace vlx::editor
         void importFile(const std::filesystem::path& file, const std::filesystem::path& folder);
 
         platform::Window& m_window;
+        const engine::ModelLoader& m_models;
         engine::assets::AssetDatabase& m_assetDatabase;
         SceneSelection& m_selection;
         history::History& m_history;
+        const LightProbeFill& m_probeFill;
         EditorSettings& m_settings;
         LayoutFile m_layoutFile;
         std::string m_defaultLayout;
@@ -155,6 +174,7 @@ namespace vlx::editor
         ui::TitleBar* m_titleBar{nullptr};
         ui::DockArea* m_dock{nullptr};
 
+        ui::DockPanel* m_viewportPanel{nullptr};
         ui::DockPanel* m_hierarchyPanel{nullptr};
         ui::DockPanel* m_inspectorPanel{nullptr};
         ui::DockPanel* m_statsPanel{nullptr};
@@ -166,11 +186,13 @@ namespace vlx::editor
         StatsView* m_stats{nullptr};
         ContentBrowserView* m_browser{nullptr};
         ImportDialog* m_importDialog{nullptr};
+        NewMaterialDialog* m_newMaterialDialog{nullptr};
         std::optional<std::filesystem::path> m_importFolder;
         SettingsDialog* m_settingsDialog{nullptr};
         ui::Dialog* m_restartDialog{nullptr};
         ui::ComboBox* m_viewMode{nullptr};
 
+        ui::Action* m_saveMaterial{nullptr};
         ui::Action* m_undo{nullptr};
         ui::Action* m_redo{nullptr};
         ui::Action* m_fixedSizeAction{nullptr};
@@ -192,6 +214,8 @@ namespace vlx::editor
 
         std::optional<FileMenu> m_fileMenu;
         std::optional<SceneDialogs> m_dialogs;
+        std::optional<MaterialTabs> m_materials;
+        std::optional<TextureTab> m_texture;
     };
 } //namespace vlx::editor
 

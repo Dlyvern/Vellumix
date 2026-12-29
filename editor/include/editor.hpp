@@ -4,10 +4,10 @@
 #include "editor_settings.hpp"
 #include "editor_ui.hpp"
 #include "history/history.hpp"
+#include "light_probe_fill.hpp"
 #include "play_session.hpp"
 #include "scene_document.hpp"
 #include "scene_selection.hpp"
-#include "settings_file.hpp"
 #include "stats_data.hpp"
 
 #include "engine/asset_store.hpp"
@@ -15,8 +15,11 @@
 #include "engine/camera.hpp"
 #include "engine/model_loader.hpp"
 #include "engine/scene.hpp"
+#include "engine/scene_renderer.hpp"
 #include "engine/script/script_registry.hpp"
+#include "engine/settings/settings_layers.hpp"
 #include "vellumix/core/profiler.hpp"
+#include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/command_list.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/swapchain.hpp"
@@ -26,6 +29,7 @@
 
 #include <filesystem>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -35,7 +39,7 @@ namespace vlx::editor
     class Editor
     {
     public:
-        static std::unique_ptr<Editor> create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, const engine::script::ScriptRegistry& scripts, std::filesystem::path layoutFile, std::filesystem::path settingsFile);
+        static std::unique_ptr<Editor> create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, core::ThreadPool& threadPool, const engine::script::ScriptRegistry& scripts, engine::SettingsLayers& settingsLayers, std::filesystem::path layoutFile);
         ~Editor();
         Editor(const Editor&) = delete;
         Editor& operator=(const Editor&) = delete;
@@ -46,12 +50,14 @@ namespace vlx::editor
         void setFixedViewportSize(std::optional<gpu::Extent2D> size);
         gpu::Extent2D getViewportSize() const;
         void setCamera(const engine::Camera* camera);
-        void setSceneRenderer(const engine::SceneRenderer* sceneRenderer);
+        void setSceneRenderer(engine::SceneRenderer* sceneRenderer);
         void setPlaySession(PlaySession* session);
 
         void update();
+        void renderPreviews(gpu::CommandList& commands);
         void render(gpu::CommandList& commands);
 
+        bool isViewportVisible() const;
         bool isViewportHovered() const;
         engine::Entity getSelected() const;
         void setSelected(engine::Entity entity);
@@ -71,6 +77,7 @@ namespace vlx::editor
 
         engine::Scene* getScene() const;
         history::History& getHistory();
+        LightProbeFill& getLightProbeFill();
 
         bool importModel(const std::filesystem::path& path);
         void finishLoading();
@@ -92,35 +99,40 @@ namespace vlx::editor
         void switchScene(engine::Scene* scene);
 
     private:
-        Editor(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, std::filesystem::path settingsFile);
+        Editor(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, engine::SettingsLayers& settingsLayers);
 
-        static void addModel(engine::Scene& scene, const engine::Model& model, const std::string& name);
+        bool importModel(const std::filesystem::path& path, engine::ModelLoader::AddedCallback onAdded);
 
         void connectUi();
+        void addChosenModel(const std::filesystem::path& path);
         void updatePlay();
         void togglePlay();
         void updateMouseLock();
         void applySceneReplaced();
+        void saveLightProbes();
         void updateTitle();
         void applyDisplaySettings();
 
         platform::Window& m_window;
         engine::ModelLoader& m_models;
+        const engine::assets::AssetDatabase& m_assetDatabase;
         gpu::Swapchain& m_swapchain;
         graph::RenderGraph& m_renderGraph;
         core::CpuProfiler& m_profiler;
 
+        engine::SettingsLayers& m_settingsLayers;
         EditorSettings m_settings;
-        SettingsFile m_settingsFile;
         bool m_settingsChanged{false};
         SceneSelection m_selection;
         history::History m_history;
         history::History m_editHistory;
         StatsData m_statsData;
         SceneDocument m_document;
+        LightProbeFill m_probeFill;
         std::unique_ptr<EditorUi> m_ui;
         std::string m_title;
 
+        engine::SceneRenderer* m_sceneRenderer{nullptr};
         PlaySession* m_playSession{nullptr};
         bool m_playToggled{false};
         bool m_mouseLocked{false};

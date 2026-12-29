@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <unordered_set>
 #include <utility>
 
 namespace vlx::ui
@@ -560,6 +561,38 @@ namespace vlx::ui
     TreeItem& TreeView::addItem(std::string text)
     {
         return m_root->addItem(std::move(text));
+    }
+
+    void TreeView::removeItems(const std::vector<TreeItem*>& items)
+    {
+        const std::unordered_set<const TreeItem*> removed(items.begin(), items.end());
+        std::unordered_set<TreeItem*> parents;
+
+        for(const TreeItem* item : items)
+        {
+            const TreeItem* parent = item->m_parent;
+
+            while(parent && !removed.contains(parent))
+                parent = parent->m_parent;
+
+            if(parent)
+                continue;
+
+            forget(*item);
+            parents.insert(item->m_parent);
+        }
+
+        for(TreeItem* parent : parents)
+            std::erase_if(parent->m_children, [&removed](const auto& child) { return removed.contains(child.get()); });
+
+        if(!parents.empty())
+            invalidate();
+    }
+
+    void TreeView::sortItems(TreeItem* parent, const std::function<bool(const TreeItem&, const TreeItem&)>& isBefore)
+    {
+        std::ranges::stable_sort(parent ? parent->m_children : m_root->m_children, [&isBefore](const auto& first, const auto& second) { return isBefore(*first, *second); });
+        invalidate();
     }
 
     void TreeView::clear()

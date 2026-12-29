@@ -4,10 +4,14 @@
 #include "engine/asset_store.hpp"
 #include "engine/assets/asset_database.hpp"
 #include "engine/assets/asset_meta.hpp"
+#include "engine/assets/material_file.hpp"
 #include "engine/assets/model_data.hpp"
+#include "engine/assets/texture_import.hpp"
+#include "engine/detail_level.hpp"
 #include "engine/geometry_buffer.hpp"
 #include "engine/load_progress.hpp"
 #include "engine/model_import.hpp"
+#include "engine/scene.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/device.hpp"
@@ -17,11 +21,13 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace vlx::engine
@@ -30,7 +36,6 @@ namespace vlx::engine
     class ModelImporter;
     class ModelReader;
     class ModelTextures;
-    class Scene;
 
     struct Model
     {
@@ -43,7 +48,7 @@ namespace vlx::engine
     class ModelLoader
     {
     public:
-        using LoadedCallback = std::function<void(const Model&)>;
+        using AddedCallback = std::function<void(Entity)>;
 
         ModelLoader(gpu::Device& device, AssetStore& assets, const assets::AssetDatabase& database, core::ThreadPool& threadPool);
         ~ModelLoader();
@@ -51,19 +56,28 @@ namespace vlx::engine
         ModelLoader& operator=(const ModelLoader&) = delete;
 
         const Model* load(const std::filesystem::path& path);
-        void loadInBackground(const std::filesystem::path& path, LoadedCallback onLoaded = {});
+        void loadInBackground(const std::filesystem::path& path);
         void loadInBackground(std::span<const assets::AssetId> ids);
+        void addToScene(Scene& scene, const std::filesystem::path& path, AddedCallback onAdded = {});
         MeshId loadPrimitive(Primitive primitive);
 
         std::unique_ptr<ModelImporter> startImport(const std::filesystem::path& path) const;
         std::optional<ModelImport> readImport(const std::filesystem::path& path);
+        bool unpackMaterials(const std::filesystem::path& path, const std::filesystem::path& folder, assets::ImportSettings& settings);
         bool changeSettings(const std::filesystem::path& path, const assets::ImportSettings& settings);
+        void reloadTexture(const std::filesystem::path& texture);
+        std::optional<assets::TextureImport> findTextureImport(const std::filesystem::path& texture) const;
+        void reloadMaterial(const std::filesystem::path& material);
+        void setTextureQuality(DetailLevel quality);
 
         void update();
         bool isLoading() const;
+        const LoadProgress& getProgress() const;
+        std::unordered_map<std::filesystem::path, float> getLoadingModels() const;
         bool hasMissingTextures() const;
         void finishModels();
         void finishLoading();
+        void finishAdding();
         void cancelLoading();
 
         void setOpenScenes(std::vector<Scene*> scenes);
@@ -73,6 +87,7 @@ namespace vlx::engine
         void removeOutdatedImports();
 
         LoadProgressCallback onProgress;
+        std::function<void(const std::filesystem::path&)> onFailed;
 
     private:
         enum class LoadState
@@ -89,6 +104,7 @@ namespace vlx::engine
             Model model;
             std::unordered_map<std::string, MeshId> meshesByName;
             std::unique_ptr<ModelTextures> textures;
+            uint64_t meshBytes{0};
             bool hasRoom{true};
             uint64_t lastUse{0};
         };
@@ -103,7 +119,37 @@ namespace vlx::engine
         {
             GeometrySize waiting;
             std::shared_ptr<GeometryBuffer> buffer;
-            std::vector<Mesh> meshes;
+            std::future<GeometryMemory> memory;
+            std::optional<GeometryRange> range;
+            uint64_t writtenBytes{0};
+        };
+
+        struct NewObjects
+        {
+            Scene* scene{nullptr};
+            std::filesystem::path model;
+            AddedCallback onAdded;
+            Entity root;
+            size_t addedCount{0};
+        };
+
+        struct MeshPlace
+        {
+            Entity entity;
+            MeshId mesh;
+        };
+
+        struct LeavingModel
+        {
+            std::vector<MeshId> meshes;
+            uint64_t meshBytes{0};
+        };
+
+        struct UsedAssets
+        {
+            std::unordered_set<uint32_t> meshes;
+            std::unordered_set<uint32_t> materials;
+            std::unordered_set<assets::AssetId> sources;
         };
 
         using Clock = std::chrono::steady_clock;
@@ -132,23 +178,41 @@ namespace vlx::engine
 
         void loadModels(LoadBudget& budget);
         LoadState advance(LoadingModel& loading, LoadBudget& budget);
-        void prepareUpload(LoadingModel& loading);
+        void prepareUpload(LoadingModel& loading, bool waits);
+        void addMesh(LoadingModel& loading, const assets::PackedMesh& packed);
         void complete(LoadingModel& loading, LoadState state);
         void addLoaded(LoadingModel& loading);
+        static void logMeshes(const LoadingModel& loading);
 
-        void placeMeshes();
+        assets::ImportSettings readSettings(const std::filesystem::path& path) const;
+        assets::MaterialPaths findMaterials(const std::filesystem::path& model, const assets::ImportSettings& settings) const;
+        void reloadTextures(const std::filesystem::path& path, LoadedModel& loaded);
+        void readMissingTextures(const std::filesystem::path& path, LoadedModel& loaded);
+
+        bool isAdding() const;
+        void addNewObjects(Clock::time_point end);
+        static bool addObjects(NewObjects& objects, const Model& model, Clock::time_point end);
+        void findPlaces();
+        void placeMeshes(Clock::time_point end);
+        void loadOwnMaterials();
         void reportMissingMeshes();
         void countFrame();
 
-        std::optional<uint64_t> loadNextTexture(bool wait);
-        bool uploadNextMesh(const assets::PackedMesh& mesh, std::span<const MaterialId> materials, GeometryBuffers& buffers, MeshUpload& upload);
-        std::optional<GeometryPlace> findPlace(const assets::PackedMesh& mesh, const GeometrySize& waiting, GeometryBuffers& buffers);
+        bool loadNextTexture(LoadBudget& budget);
+        LoadState uploadNextMesh(const assets::PackedMesh& mesh, GeometryBuffers& buffers, MeshUpload& upload, LoadBudget& budget);
+        LoadState reserveRange(const assets::PackedMesh& mesh, GeometryBuffers& buffers, MeshUpload& upload, bool waits);
+        static std::optional<GeometryPlace> findPlace(const GeometrySize& mesh, const GeometrySize& waiting, GeometryBuffers& buffers);
+        static GeometrySize chooseBufferSize(const GeometrySize& mesh, const GeometrySize& waiting);
+        bool prepareGeometry(const GeometrySize& mesh, MeshUpload& upload);
+        std::shared_ptr<GeometryBuffer> createGeometry(const GeometrySize& mesh, MeshUpload& upload);
 
-        bool fitsInMemory(uint64_t bytes) const;
+        bool fitsInMemory(uint64_t bytes, bool rightNow = false) const;
         void warnIfFull() const;
-        bool makeRoom(uint64_t bytes);
-        LoadedModels::iterator findOldestUnused();
-        void remove(const Model& model);
+        bool makeRoom(uint64_t bytes, bool waits = false);
+        UsedAssets findUsedAssets() const;
+        LoadedModels::iterator findOldestUnused(const UsedAssets& used);
+        void removeLater(Model& model, uint64_t meshBytes);
+        void removeLeaving(Clock::time_point end);
 
         gpu::Device& m_device;
         AssetStore& m_assets;
@@ -162,9 +226,14 @@ namespace vlx::engine
         std::vector<std::unique_ptr<ModelReader>> m_cancelledReaders;
         std::unordered_map<Primitive, MeshId> m_primitives;
         std::vector<Scene*> m_openScenes;
+        std::deque<NewObjects> m_newObjects;
+        std::vector<MeshPlace> m_places;
+        std::deque<LeavingModel> m_leavingModels;
         uint64_t m_useCounter{0};
+        DetailLevel m_textureQuality{DetailLevel::Full};
 
         bool m_placesMeshes{false};
+        bool m_loadsOwnMaterials{false};
         bool m_reportsMissing{false};
         Clock::time_point m_lastPlaced;
         std::optional<LoadTimes> m_times;

@@ -242,6 +242,32 @@ namespace vlx::editor::icons
         canvas.drawBorder(center - half, half * 2.0f, fade(color, 0.7f), size * 0.03f, size * 0.06f);
     }
 
+    void drawTexture(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        constexpr int k_squares = 4;
+
+        const float square = size * 0.92f / k_squares;
+        const math::Vec2 corner = center - square * k_squares * 0.5f;
+
+        for(int row = 0; row < k_squares; ++row)
+        {
+            for(int column = 0; column < k_squares; ++column)
+                canvas.drawRect(corner + math::Vec2(column, row) * square, math::Vec2(square), (row + column) % 2 == 0 ? color : fade(color, 0.3f));
+        }
+    }
+
+    void drawMaterial(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const auto drawDisc = [&](float shift, float radius, ui::Color discColor)
+        {
+            canvas.drawRect(center - (shift + radius) * size, math::Vec2(radius * 2.0f * size), discColor, radius * size);
+        };
+
+        drawDisc(0.0f, 0.5f, darken(color, 0.52f));
+        drawDisc(0.07f, 0.38f, darken(color, 0.76f));
+        drawDisc(0.15f, 0.18f, color);
+    }
+
     void drawPlay(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
     {
         const math::Vec2 half(size * 0.36f, size * 0.44f);

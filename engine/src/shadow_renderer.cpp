@@ -1,5 +1,6 @@
 #include "shadow_renderer.hpp"
 
+#include "scene_gpu_data.hpp"
 #include "sun_projection.hpp"
 
 #include "vellumix/gpu/shader_file.hpp"
@@ -15,7 +16,6 @@ namespace vlx::engine
 {
     namespace
     {
-        constexpr uint32_t k_noTexture = 0xFFFFFFFFu;
         constexpr uint32_t k_minResolution = 256;
         constexpr uint32_t k_maxResolution = 4096;
         constexpr uint32_t k_minLocalResolution = 128;
@@ -31,34 +31,6 @@ namespace vlx::engine
             math::Vec3(0.0f, 1.0f, 0.0f), math::Vec3(0.0f, -1.0f, 0.0f),
             math::Vec3(0.0f, 0.0f, 1.0f), math::Vec3(0.0f, 0.0f, -1.0f)
         };
-
-        struct ShadowGpuData
-        {
-            uint32_t sunTexture{k_noTexture};
-            float sunTexelSize{0.0f};
-            float normalBias{0.0f};
-            float filterRadius{1.0f};
-            math::Vec4 cascadeSplits{0.0f};
-            math::Vec4 cascadeTexelSizes{0.0f};
-            std::array<math::Mat4, ShadowRenderer::k_cascadeCount> cascadeMatrices{};
-            uint32_t localTexture{k_noTexture};
-            float localTexelSize{0.0f};
-            math::Vec2 localTileScale{0.0f};
-            uint64_t localTiles{0};
-            uint32_t wideSunTexture{k_noTexture};
-            float wideSunTexelSize{0.0f};
-            math::Mat4 wideSunMatrix{1.0f};
-            math::Vec4 cascadeRanges{1.0f};
-            math::Vec4 cascadeNearBlockers{0.0f};
-            math::Vec4 cascadeWidestRadii{0.0f};
-            float sunTangent{0.0f};
-            uint32_t fogSunTexture{k_noTexture};
-            float fogSunRadius{0.0f};
-            float padding{0.0f};
-            math::Mat4 fogSunMatrix{1.0f};
-        };
-
-        static_assert(offsetof(ShadowGpuData, cascadeSplits) == 16 && offsetof(ShadowGpuData, cascadeMatrices) == 48 && offsetof(ShadowGpuData, localTexture) == 304 && offsetof(ShadowGpuData, localTiles) == 320 && offsetof(ShadowGpuData, wideSunMatrix) == 336 && offsetof(ShadowGpuData, cascadeRanges) == 400 && offsetof(ShadowGpuData, sunTangent) == 448 && offsetof(ShadowGpuData, fogSunMatrix) == 464, "ShadowGpuData must match the shader ShadowData block");
 
         struct ShadowTileGpuData
         {
@@ -276,7 +248,7 @@ namespace vlx::engine
         ++m_frame;
         m_stats = {};
         m_receiversFound = false;
-        m_sunActive =m_settings.enabled && sun.castShadow && m_graph && m_graph->getTexture(m_sunAtlas).valid();
+        m_sunActive = m_settings.enabled && sun.castShadow && !wideSun.isOnlySun && m_graph && m_graph->getTexture(m_sunAtlas).valid();
         m_softSunActive = m_sunActive && m_settings.softSun && camera.getProjectionMode() == Camera::ProjectionMode::Perspective;
         m_sunTangent = std::tan(math::radians(sun.diskSize) * 0.5f);
 

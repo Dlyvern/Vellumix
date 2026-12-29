@@ -72,6 +72,17 @@ namespace vlx::engine
         const assets::ModelCache cache(m_source.cacheDirectory);
 
         Result result;
+        result.materials = assets::loadMaterials(m_source.materials);
+
+        if(m_source.path.extension() == assets::k_materialExtension)
+        {
+            if(result.materials.empty())
+                return std::nullopt;
+
+            result.model.materialsData.emplace_back().name = result.materials.begin()->first;
+            return result;
+        }
+
         result.cacheKey = assets::ModelCache::makeKey(m_source.id, m_source.path);
         result.cached = result.cacheKey && cache.load(*result.cacheKey, m_source.path, result.model, [this](float fraction) { m_fraction = fraction; });
 

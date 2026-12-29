@@ -79,6 +79,9 @@ namespace vlx::editor::tools
         if(stats.readyProbes < stats.probes)
             unfinished["probes"] = {{"ready", stats.readyProbes}, {"all", stats.probes}};
 
+        if(m_sceneRenderer.getProbeFillStatus().isFilling())
+            unfinished["probe_fill"] = toJson(m_sceneRenderer.getProbeFillStatus());
+
         const EditorSettings& settings = m_editor.getSettings();
 
         if(settings.autoExposure.enabled && settings.debugView == engine::DebugView::Lit && !m_exposureSteady)

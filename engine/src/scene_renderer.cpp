@@ -12,9 +12,12 @@
 #include "light_clusters.hpp"
 #include "object_motion.hpp"
 #include "plant_leans.hpp"
+#include "probe_archive.hpp"
+#include "probe_file.hpp"
 #include "probe_renderer.hpp"
 #include "reflections.hpp"
 #include "render_scene.hpp"
+#include "scene_gpu_data.hpp"
 #include "scene_surface.hpp"
 #include "screen_rays.hpp"
 #include "shadow_renderer.hpp"
@@ -37,42 +40,8 @@ namespace vlx::engine
 {
     namespace
     {
-        constexpr uint32_t k_noTexture = 0xFFFFFFFFu;
         constexpr size_t k_maxProbeLights = 256;
         constexpr float k_prepassDepthBias = 2.0f;
-
-        struct SceneGpuData
-        {
-            math::Vec3 sunDirection{0.0f, 1.0f, 0.0f};
-            float exposure{1.0f};
-            math::Vec3 sunIlluminance{0.0f};
-            uint32_t debugView{0};
-            math::Vec3 ambientIlluminance{0.0f};
-            uint32_t lightCount{0};
-            math::Vec3 cameraPosition{0.0f};
-            float clusterSliceScale{0.0f};
-            math::Vec3 cameraForward{0.0f, 0.0f, -1.0f};
-            float clusterSliceBias{0.0f};
-            math::Vec2 clusterTileScale{0.0f};
-            uint64_t shadows{0};
-            uint64_t lights{0};
-            uint64_t lightClusters{0};
-            uint64_t lightIndices{0};
-            math::Vec2 cloudShadowOrigin{0.0f};
-            math::Vec3 skyScale{0.0f};
-            uint32_t iblTexture{k_noTexture};
-            float cloudShadowScale{0.0f};
-            uint32_t cloudShadowTexture{k_noTexture};
-            uint64_t probes{0};
-            uint64_t probeLights{0};
-            uint32_t probeLightCount{0};
-            uint32_t occlusionTexture{k_noTexture};
-            float textureBias{0.0f};
-            uint32_t contactShadowTexture{k_noTexture};
-            uint32_t softSunTexture{k_noTexture};
-        };
-
-        static_assert(offsetof(SceneGpuData, clusterTileScale) == 80 && offsetof(SceneGpuData, shadows) == 88 && offsetof(SceneGpuData, lights) == 96 && offsetof(SceneGpuData, cloudShadowOrigin) == 120 && offsetof(SceneGpuData, skyScale) == 128 && offsetof(SceneGpuData, cloudShadowTexture) == 148 && offsetof(SceneGpuData, probes) == 152 && offsetof(SceneGpuData, probeLightCount) == 168 && offsetof(SceneGpuData, occlusionTexture) == 172 && offsetof(SceneGpuData, textureBias) == 176 && offsetof(SceneGpuData, contactShadowTexture) == 180 && offsetof(SceneGpuData, softSunTexture) == 184, "SceneGpuData must match the shader SceneData block");
 
         bool isVisible(const math::Frustum& frustum, const LightBounds& bounds)
         {
@@ -91,11 +60,11 @@ namespace vlx::engine
         MeshPipelines surfaceWithSubsurface;
     };
 
-    std::unique_ptr<SceneRenderer> SceneRenderer::create(gpu::Device& device, AssetStore& store, gpu::Format colorFormat, gpu::Format depthFormat)
+    std::unique_ptr<SceneRenderer> SceneRenderer::create(gpu::Device& device, AssetStore& store, FileStreamer& streamer, core::ThreadPool& threadPool, gpu::Format colorFormat, gpu::Format depthFormat)
     {
         constexpr uint64_t k_tileDrawListBytes = 40 * 1024 * 1024;
 
-        auto renderer = std::unique_ptr<SceneRenderer>(new SceneRenderer(device, store));
+        auto renderer = std::unique_ptr<SceneRenderer>(new SceneRenderer(device, store, streamer, threadPool));
         renderer->m_shadows = ShadowRenderer::create(device);
         renderer->m_probes = ProbeRenderer::create(device, colorFormat, depthFormat);
         renderer->m_ambientOcclusion = AmbientOcclusion::create();
@@ -169,7 +138,7 @@ namespace vlx::engine
         return renderer;
     }
 
-    SceneRenderer::SceneRenderer(gpu::Device& device, AssetStore& store) : m_assets(store), m_surface(std::make_unique<SceneSurface>()), m_renderScene(std::make_unique<RenderScene>(device)), m_pipelines(std::make_unique<ScenePipelines>()),
+    SceneRenderer::SceneRenderer(gpu::Device& device, AssetStore& store, FileStreamer& streamer, core::ThreadPool& threadPool) : m_assets(store), m_probeArchive(std::make_unique<ProbeArchive>(streamer, threadPool)), m_surface(std::make_unique<SceneSurface>()), m_renderScene(std::make_unique<RenderScene>(device)), m_pipelines(std::make_unique<ScenePipelines>()),
     m_lightClusters(std::make_unique<LightClusters>())
     {
 
@@ -177,7 +146,7 @@ namespace vlx::engine
 
     SceneRenderer::~SceneRenderer() = default;
 
-    void SceneRenderer::addPasses(graph::RenderGraph& graph, graph::TargetHandle output)
+    void SceneRenderer::addLightingPasses(graph::RenderGraph& graph, graph::TargetHandle output)
     {
         m_graph = &graph;
         m_output = output;
@@ -203,7 +172,7 @@ namespace vlx::engine
         cullPass->name = "Culling";
         cullPass->execute = [this](gpu::CommandList& commands)
         {
-            if(m_gathered)
+            if(m_gathered && !isPicturePaused())
                 cull(commands, *m_camera);
         };
 
@@ -214,7 +183,7 @@ namespace vlx::engine
         depthPass->depth = m_depth;
         depthPass->execute = [this](gpu::CommandList& commands)
         {
-            if(m_gathered)
+            if(m_gathered && !isPicturePaused())
                 renderDepth(commands, *m_camera);
         };
 
@@ -262,23 +231,24 @@ namespace vlx::engine
 
         graph.addPass(std::move(wideSunPass));
 
-        const auto [wideSunMap, windySunMap] = m_shadows->getWideSunMaps();
-
         auto probePass = std::make_unique<graph::RenderGraphPass>();
         probePass->name = "Light probes";
-        probePass->reads = {wideSunMap, m_shadows->getLocalAtlas()};
+        probePass->reads = {m_shadows->getWideSunMaps().front(), m_shadows->getLocalAtlas()};
         probePass->execute = [this](gpu::CommandList& commands)
         {
             if(!m_gathered)
                 return;
 
-            if(m_probes->isActive())
-                m_probes->fill(commands, *m_renderScene, *m_camera, writeSceneData(commands, *m_camera), *m_tileDrawList, m_drawCounters->getAddress(DrawGroup::Probes));
-
+            fillProbes(commands);
             m_drawCounters->finish(commands);
         };
 
         graph.addPass(std::move(probePass));
+    }
+
+    void SceneRenderer::addPasses(graph::RenderGraph& graph)
+    {
+        const auto [wideSunMap, windySunMap] = m_shadows->getWideSunMaps();
 
         auto occlusionPass = std::make_unique<graph::RenderGraphPass>();
         occlusionPass->name = "Ambient occlusion";
@@ -454,6 +424,7 @@ namespace vlx::engine
 
         m_renderScene->gather(*m_scene, m_assets, m_emissiveStrength);
         m_probes->setLightProbes(m_renderScene->getLightProbes());
+        updateProbeLighting();
 
         std::span<const math::AABB> changes;
 
@@ -461,7 +432,10 @@ namespace vlx::engine
             changes = m_renderScene->findChanges();
 
         m_shadows->markChanged(*m_renderScene, changes);
-        m_probes->update(*m_camera, changes);
+        updateProbes(changes);
+
+        m_viewer = *m_camera;
+        m_viewer.setPosition(m_probes->getTourStop().value_or(m_camera->getPosition()));
 
         if(!m_renderScene->upload(commands, *m_plantLeans))
             return;
@@ -471,17 +445,59 @@ namespace vlx::engine
 
         ShadowRenderer::WideSunNeed wideSun;
         wideSun.probeRadius = m_probes->getSunShadowRadius();
-        wideSun.fogRadius = hasSunRays() ? FogRenderer::k_reach : 0.0f;
+        wideSun.fogRadius = hasSunRays() && !isPicturePaused() ? FogRenderer::k_reach : 0.0f;
         wideSun.plantsMove = m_renderScene->hasWind() && m_renderScene->hasSwayingObjects();
+        wideSun.isOnlySun = isPicturePaused();
 
-        chooseLights(*m_camera);
-        m_shadows->update(*m_camera, sun, m_lights, m_visibleBounds.size(), wideSun);
+        chooseLights(m_viewer);
+        m_shadows->update(m_viewer, sun, m_lights, m_visibleBounds.size(), wideSun);
         m_shadowData = m_shadows->writeData(commands);
-        m_lightAddresses = writeLights(commands, *m_camera);
+        m_lightAddresses = writeLights(commands, m_viewer);
 
-        m_stats.objects = static_cast<uint32_t>(m_renderScene->getObjects().size());
+        m_stats.objects = m_renderScene->getObjectCount();
         m_gathered = m_shadowData != 0 && m_drawCounters->begin(commands);
         readDrawCounters();
+    }
+
+    void SceneRenderer::updateProbes(std::span<const math::AABB> changes)
+    {
+        const bool wasWaiting = m_probeArchive->isWaiting();
+
+        m_probeArchive->update(*m_probes, *m_renderScene, m_assets, m_sceneLoading);
+        m_probes->setWaiting(m_probeArchive->isWaiting());
+        m_probes->update(*m_camera, wasWaiting ? std::span<const math::AABB>() : changes);
+    }
+
+    void SceneRenderer::updateProbeLighting()
+    {
+        ProbeLighting lighting;
+        lighting.sunDirection = m_renderScene->getSun().direction;
+        lighting.sunIlluminance = getSunIlluminance();
+
+        if(m_sky && m_sky->getLighting().active)
+        {
+            lighting.skyBrightness = m_sky->getLighting().iblScale;
+            lighting.sky = m_renderScene->getSky();
+        }
+
+        m_probes->setLighting(lighting);
+    }
+
+    void SceneRenderer::fillProbes(gpu::CommandList& commands)
+    {
+        if(m_probes->isActive())
+            m_probes->fill(commands, *m_renderScene, m_viewer, writeSceneData(commands, m_viewer), *m_tileDrawList, m_drawCounters->getAddress(DrawGroup::Probes));
+
+        const ProbeRenderer::Stats& probes = m_probes->getStats();
+        m_stats.probes = probes.probes;
+        m_stats.readyProbes = probes.readyProbes;
+        m_stats.probeLooks = probes.looks;
+        m_stats.probeRestores = probes.restores;
+        m_stats.cachedProbes = probes.cachedProbes;
+        m_stats.savedProbes = probes.savedProbes;
+        m_stats.probeMemoryBytes = probes.memoryBytes;
+        m_stats.probeCacheBytes = probes.cacheBytes;
+        m_stats.savedProbeBytes = probes.savedBytes;
     }
 
     void SceneRenderer::readDrawCounters()
@@ -555,7 +571,7 @@ namespace vlx::engine
 
     void SceneRenderer::cullSunShadows(gpu::CommandList& commands, const Camera& camera)
     {
-        if(camera.getProjectionMode() == Camera::ProjectionMode::Perspective)
+        if(camera.getProjectionMode() == Camera::ProjectionMode::Perspective && !isPicturePaused())
             m_shadows->findReceivers(commands, camera, {m_graph->getTextureIndex(m_depth), m_graph->getExtent(m_depth), getScreenShift()}, m_shadowData);
 
         m_sunDrawList->clear();
@@ -816,15 +832,6 @@ namespace vlx::engine
 
         m_drawList->record(commands, *m_renderScene, m_cameraView, getJitteredViewProjection(camera), getLitPipelines(), m_sceneData);
 
-        const ProbeRenderer::Stats& probes = m_probes->getStats();
-        m_stats.probes = probes.probes;
-        m_stats.readyProbes = probes.readyProbes;
-        m_stats.probeLooks = probes.looks;
-        m_stats.probeRestores = probes.restores;
-        m_stats.cachedProbes = probes.cachedProbes;
-        m_stats.probeMemoryBytes = probes.memoryBytes;
-        m_stats.probeCacheBytes = probes.cacheBytes;
-
         const ShadowRenderer::Stats& shadows = m_shadows->getStats();
         m_stats.redrawnShadowTiles = shadows.redrawnTiles;
         m_stats.shadowedLights = shadows.shadowedLights;
@@ -911,6 +918,53 @@ namespace vlx::engine
         return m_probes->getSettings();
     }
 
+    void SceneRenderer::setSceneLoading(bool loading)
+    {
+        m_sceneLoading = loading;
+    }
+
+    void SceneRenderer::openProbeFile(const std::filesystem::path& cacheDirectory, assets::AssetId scene)
+    {
+        m_probeArchive->open(ProbeFile(cacheDirectory, scene), *m_probes);
+    }
+
+    void SceneRenderer::closeProbeFile()
+    {
+        m_probeArchive->close(*m_probes);
+    }
+
+    void SceneRenderer::saveProbeFile(const std::filesystem::path& cacheDirectory, assets::AssetId scene)
+    {
+        if(!m_sceneLoading)
+            m_probeArchive->save(ProbeFile(cacheDirectory, scene), *m_probes, *m_renderScene, m_assets);
+    }
+
+    bool SceneRenderer::canFillProbes() const
+    {
+        return m_probes->isActive() && m_camera && !m_sceneLoading && !m_probeArchive->isWaiting();
+    }
+
+    void SceneRenderer::startProbeFill()
+    {
+        if(canFillProbes())
+            m_probes->startSceneFill(m_camera->getPosition(), m_renderScene->makeLook(m_assets));
+    }
+
+    void SceneRenderer::stopProbeFill()
+    {
+        m_probes->stopSceneFill();
+    }
+
+    const ProbeFillStatus& SceneRenderer::getProbeFillStatus() const
+    {
+        return m_probes->getFillStatus();
+    }
+
+    bool SceneRenderer::isPicturePaused() const
+    {
+        return m_probes->isTouring();
+    }
+
     void SceneRenderer::setAmbientOcclusionSettings(const AmbientOcclusionSettings& settings)
     {
         m_ambientOcclusion->setSettings(settings);
@@ -978,10 +1032,11 @@ namespace vlx::engine
         m_probeLights.clear();
 
         const math::Frustum frustum = math::makeFrustum(camera.getProjectionMatrix() * camera.getViewMatrix());
+        const auto isShown = [&](const RenderLight& light) { return !isPicturePaused() && isVisible(frustum, light.bounds); };
 
         for(const RenderLight& light : m_renderScene->getLights())
         {
-            if(light.range <= 0.0f || !isVisible(frustum, light.bounds))
+            if(light.range <= 0.0f || !isShown(light))
                 continue;
 
             m_lights.push_back(light);
@@ -990,7 +1045,7 @@ namespace vlx::engine
 
         for(const RenderLight& light : m_renderScene->getLights())
         {
-            if(light.range > 0.0f && !isVisible(frustum, light.bounds) && m_probes->isNear(light.bounds))
+            if(light.range > 0.0f && !isShown(light) && m_probes->isNear(light.bounds))
                 m_lights.push_back(light);
         }
 

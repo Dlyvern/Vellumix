@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,7 @@ namespace vlx::ui
         void setIcon(IconFunction icon);
         void setBitmap(std::shared_ptr<const Bitmap> bitmap);
         void setMarked(bool marked);
+        void setProgress(std::optional<float> progress);
         void setId(uint64_t id);
 
         const std::string& getText() const;
@@ -43,6 +45,7 @@ namespace vlx::ui
         const std::string& getTooltip() const;
         IconFunction getIcon() const;
         const Bitmap* getBitmap() const;
+        std::optional<float> getProgress() const;
         uint64_t getId() const;
         bool isMarked() const;
 
@@ -54,6 +57,7 @@ namespace vlx::ui
         std::string m_tooltip;
         std::shared_ptr<const Bitmap> m_bitmap;
         IconFunction m_icon{nullptr};
+        std::optional<float> m_progress;
         uint64_t m_id{0};
         bool m_marked{false};
     };

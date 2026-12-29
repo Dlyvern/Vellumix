@@ -18,23 +18,42 @@ add_library(vellumix_engine STATIC
     src/scene.cpp
     src/scene_file.cpp
     src/world.cpp
+    src/components/own_materials.cpp
     src/components/transform.cpp
     src/draw_counters.cpp
+    src/draw_items.cpp
     src/draw_list.cpp
     src/gpu_draw_list.cpp
     src/kept_shadow.cpp
     src/light_clusters.cpp
+    src/material_preview.cpp
+    src/material_preview_renderer.cpp
+    src/mesh_gpu_data.cpp
     src/object_motion.cpp
     src/physics_runner.cpp
     src/plant_leans.cpp
     src/primitives.cpp
+    src/probe_archive.cpp
+    src/probe_block.cpp
     src/probe_cache.cpp
+    src/probe_file.cpp
+    src/probe_fill.cpp
     src/probe_grid.cpp
     src/probe_grids.cpp
+    src/probe_index.cpp
+    src/probe_light.cpp
+    src/probe_light_readback.cpp
+    src/probe_loader.cpp
+    src/probe_photo.cpp
+    src/probe_placement.cpp
     src/probe_readback.cpp
     src/probe_renderer.cpp
+    src/probe_storage.cpp
+    src/probe_tour.cpp
+    src/probe_writer.cpp
     src/reflections.cpp
     src/render_scene.cpp
+    src/scene_look.cpp
     src/scene_renderer.cpp
     src/scene_surface.cpp
     src/scene_table.cpp
@@ -53,9 +72,15 @@ add_library(vellumix_engine STATIC
     src/wide_sun_shadow.cpp
     src/assets/asset_database.cpp
     src/assets/asset_id.cpp
+    src/assets/asset_json.cpp
     src/assets/asset_meta.cpp
     src/assets/binary_file.cpp
+    src/assets/created_files.cpp
+    src/assets/file_name.cpp
+    src/assets/imported_texture.cpp
     src/assets/material_data.cpp
+    src/assets/material_file.cpp
+    src/assets/material_unpacker.cpp
     src/assets/model_cache.cpp
     src/assets/model_data.cpp
     src/assets/fbx_loader.cpp
@@ -65,7 +90,11 @@ add_library(vellumix_engine STATIC
     src/assets/texture_cache.cpp
     src/assets/texture_compressor.cpp
     src/assets/texture_data.cpp
+    src/assets/texture_decoder.cpp
     src/assets/texture_finder.cpp
+    src/assets/texture_import.cpp
+    src/assets/texture_picture.cpp
+    src/assets/texture_source.cpp
     src/assets/dds_loader.cpp
     src/assets/stb_image.cpp
     src/events/events.cpp
@@ -73,6 +102,13 @@ add_library(vellumix_engine STATIC
     src/input/input_map.cpp
     src/script/script_registry.cpp
     src/script/script_runner.cpp
+    src/settings/setting.cpp
+    src/settings/setting_levels.cpp
+    src/settings/setting_list.cpp
+    src/settings/settings_file.cpp
+    src/settings/settings_layers.cpp
+    src/streaming/file_streamer.cpp
+    src/streaming/stream_queue.cpp
 )
 add_library(vellumix::engine ALIAS vellumix_engine)
 
@@ -105,6 +141,7 @@ vlx_compile_shaders(vellumix_engine
     shaders/fullscreen.vert
     shaders/tonemap.frag
     shaders/fxaa.frag
+    shaders/stretch.frag
     shaders/taa.frag
     shaders/taa_sharpen.frag
     shaders/fsr3_prepare_inputs.comp
@@ -149,10 +186,16 @@ vlx_compile_shaders(vellumix_engine
     shaders/bloom_downsample.frag
     shaders/bloom_upsample.frag
     shaders/shadow_masked.frag
+    shaders/preview_material.frag
+    shaders/preview_floor.frag
+    shaders/preview_surroundings.frag
+    shaders/preview_picture.frag
     shaders/probe_look.frag
     shaders/probe_tile.vert
     shaders/probe_store.frag
     shaders/probe_restore.frag
+    shaders/probe_restore_light.frag
+    shaders/probe_save_light.frag
     shaders/probe_distance.frag
     shaders/probe_relight.frag
     shaders/probe_irradiance.frag

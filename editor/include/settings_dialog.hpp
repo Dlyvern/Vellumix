@@ -6,6 +6,7 @@
 #include "setting_row.hpp"
 
 #include "engine/scene_renderer.hpp"
+#include "engine/settings/settings_layers.hpp"
 
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/swapchain.hpp"
@@ -14,13 +15,16 @@
 #include "vellumix/ui/font.hpp"
 #include "vellumix/ui/label.hpp"
 #include "vellumix/ui/scroll_area.hpp"
+#include "vellumix/ui/section.hpp"
 #include "vellumix/ui/text_field.hpp"
 #include "vellumix/ui/tree_view.hpp"
 
 #include <array>
-#include <cstdint>
+#include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vlx::editor
@@ -28,7 +32,7 @@ namespace vlx::editor
     class SettingsDialog : public ui::Dialog
     {
     public:
-        SettingsDialog(EditorSettings& settings, const gpu::Device& device, const gpu::Swapchain& swapchain, const ui::Font& font, const ui::Font& titleFont);
+        SettingsDialog(EditorSettings& settings, engine::SettingsLayers& layers, const gpu::Device& device, const gpu::Swapchain& swapchain, const ui::Font& font, const ui::Font& titleFont);
 
         void setSceneRenderer(const engine::SceneRenderer* sceneRenderer);
         void show();
@@ -46,92 +50,99 @@ namespace vlx::editor
         {
             Display,
             Quality,
-            SceneLook,
             LightProbes,
-            Debugging
+            Debugging,
+            GameLook,
+            GameQuality,
+            GameLightProbes
+        };
+
+        struct PageText
+        {
+            const char* place{""};
+            const char* name{""};
+            const char* note{""};
         };
 
         struct Entry
         {
             SettingRow* row{nullptr};
             Page page{Page::Display};
+            ui::Section* section{nullptr};
         };
 
-        struct Preset
+        struct Group
         {
-            const char* name{""};
-            engine::Upscaling upscaling{engine::Upscaling::Off};
-            uint32_t shadowResolution{0};
-            uint32_t localShadowResolution{0};
-            engine::SoftSunQuality softSun{engine::SoftSunQuality::High};
-            engine::ContactShadowQuality contactShadows{engine::ContactShadowQuality::High};
-            engine::AmbientOcclusionQuality occlusion{engine::AmbientOcclusionQuality::High};
-            engine::ReflectionQuality reflections{engine::ReflectionQuality::High};
-            engine::BouncedLightQuality bouncedLight{engine::BouncedLightQuality::High};
-            engine::CloudQuality clouds{engine::CloudQuality::High};
-            engine::FogQuality fog{engine::FogQuality::High};
-            engine::WindShadowQuality windShadows{engine::WindShadowQuality::High};
-            engine::DetailLevel detail{engine::DetailLevel::Full};
+            ui::Section* section{nullptr};
+            Page page{Page::Display};
+            std::string name;
+            bool open{true};
         };
 
-        template<typename T>
-        using Field = T& (*)(EditorSettings&);
-
+        void addPages(ui::Widget& parent);
         void addPresets(ui::Widget& parent);
-        void addDisplay();
+        void addDisplay(Page page);
         void addGpu();
-        void addQuality();
+        void addQuality(Page page);
         void addSceneLook();
-        void addLightProbes();
+        void addLightProbes(Page page);
         void addDebugging();
 
-        SettingRow& addRow(Page page, std::string name, std::string description);
-        SettingRow& addStatus(Page page, std::string name, std::string description, std::function<std::string()> getText);
-        SettingRow& addToggle(Page page, std::string name, std::string description, Field<bool> field);
+        void addGroup(Page page, std::string name);
+        SettingRow& addRow(Page page, std::string title, std::string description);
+        SettingRow& addStatus(Page page, std::string title, std::string description, std::function<std::string()> getText);
+        SettingRow& addSwitch(Page page, std::string title, std::string description, bool& value, bool normal);
+        SettingRow& addToggle(Page page, std::string_view name, std::string title, std::string description);
+        SettingRow& addNumber(Page page, std::string_view name, std::string title, std::string description, NumberStyle style, std::function<math::Vec2()> getRange = {});
+        SettingRow& addChoice(Page page, std::string_view name, std::string title, std::string description, std::string suffix = "", std::vector<engine::SettingValue> choices = {});
+        SettingRow& addOptions(Page page, std::string_view name, std::string title, std::string description, std::vector<std::string> options);
 
-        template<typename T>
-        SettingRow& addNumber(Page page, std::string name, std::string description, NumberStyle style, Field<T> field);
-
-        template<typename T>
-        SettingRow& addChoice(Page page, std::string name, std::string description, std::vector<T> values, std::string suffix, Field<T> field);
-
-        template<typename E>
-        SettingRow& addOptions(Page page, std::string name, std::string description, std::vector<std::string> options, Field<E> field);
-
-        template<typename T>
-        void bind(SettingRow& row, Field<T> field);
+        static engine::SettingsLayer getLayer(Page page);
+        const engine::Settings& getShown(Page page) const;
+        SettingRow& bind(SettingRow& row, Page page, const engine::Setting& setting);
+        void edit(Page page, const engine::Setting& setting, const engine::SettingValue& value);
+        void reset(Page page, const engine::Setting& setting);
+        void readLayers();
+        bool isDifferent(Page page, const engine::Setting& setting) const;
 
         void showRows();
         void showPresets();
-        void applyPreset(const Preset& preset);
-        bool isCurrent(const Preset& preset) const;
+        bool hasPresets(Page page) const;
+        void applyLevel(std::optional<size_t> level);
+        void resetPage();
         void reportChange();
 
         engine::SceneRenderer::Stats getStats() const;
         std::string describeProbes() const;
         std::string describeProbeCache() const;
 
-        static const std::array<Preset, 4> k_presets;
+        static const std::array<PageText, 7> k_pages;
 
         EditorSettings& m_settings;
-        EditorSettings m_defaults;
+        engine::SettingsLayers& m_layers;
+        engine::Settings m_saved;
+        engine::Settings m_gameSettings;
+        engine::SettingLevels m_levels;
         const gpu::Device& m_device;
         const gpu::Swapchain& m_swapchain;
         const ui::Font& m_font;
+        const ui::Font& m_titleFont;
         const engine::SceneRenderer* m_sceneRenderer{nullptr};
 
         std::vector<Entry> m_entries;
+        std::vector<Group> m_groups;
         Page m_page{Page::Quality};
         bool m_searching{false};
         bool m_showsAdvanced{false};
 
         ui::TextField* m_search{nullptr};
         ui::TreeView* m_pages{nullptr};
+        std::vector<ui::TreeItem*> m_pageItems;
         ui::Label* m_heading{nullptr};
         ui::Label* m_note{nullptr};
         ui::Button* m_resetPage{nullptr};
         ui::Widget* m_presetBar{nullptr};
-        std::array<ui::Button*, 4> m_presetButtons{};
+        std::array<ui::Button*, 5> m_presetButtons{};
         ui::Label* m_customPreset{nullptr};
         ui::ScrollArea* m_area{nullptr};
         ui::Label* m_empty{nullptr};

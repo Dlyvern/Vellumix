@@ -65,6 +65,10 @@ namespace vlx::engine
         void setSharpness(float sharpness);
         float getSharpness() const;
 
+        void setPictureScale(float scale);
+        float getPictureScale() const;
+
+        gpu::Extent2D getPictureExtent(gpu::Extent2D viewport) const;
         gpu::Extent2D getRenderExtent(gpu::Extent2D viewport) const;
         graph::TargetHandle getResult() const;
 
@@ -100,6 +104,7 @@ namespace vlx::engine
         void clear(gpu::CommandList& commands, graph::TargetHandle target, float value) const;
         uint64_t uploadData(gpu::CommandList& commands, float exposure) const;
         void dispatch(gpu::CommandList& commands, Step step, uint64_t data, gpu::Extent2D size, uint32_t groupSize, std::initializer_list<graph::TargetHandle> writes) const;
+        static gpu::Extent2D divide(gpu::Extent2D extent, float ratio);
         float getRatio() const;
         uint32_t getJitterCount() const;
 
@@ -133,6 +138,7 @@ namespace vlx::engine
         Upscaling m_mode{Upscaling::Off};
         UpscalingMethod m_method{UpscalingMethod::Fsr};
         float m_sharpness{0.0f};
+        float m_pictureScale{1.0f};
         math::Vec2 m_previousJitter{0.0f};
         float m_previousExposure{0.0f};
         uint32_t m_current{0};

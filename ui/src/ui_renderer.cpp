@@ -84,7 +84,7 @@ namespace vlx::ui
     {
         const auto fromTexture = [](const gpu::Texture* texture, TextureKind kind)
         {
-            return texture ? SourceGpuData{texture->getIndex(), kind} : SourceGpuData{0, TextureKind::Missing};
+            return texture ? SourceGpuData{texture->getIndex(), static_cast<uint32_t>(kind)} : SourceGpuData{0, static_cast<uint32_t>(TextureKind::Missing)};
         };
 
         if(source.font)
@@ -94,9 +94,18 @@ namespace vlx::ui
             return fromTexture(findTexture(*source.bitmap), TextureKind::Image);
 
         if(source.textureIndex != DrawSource::k_noTexture)
-            return {source.textureIndex, TextureKind::Image};
+            return {source.textureIndex, source.look ? packLook(*source.look) : static_cast<uint32_t>(TextureKind::Image)};
 
         return {};
+    }
+
+    uint32_t UiRenderer::packLook(const TextureLook& look)
+    {
+        constexpr uint32_t k_levelShift = 8;
+        constexpr uint32_t k_channelShift = 16;
+
+        const TextureKind kind = look.isNormal ? TextureKind::InspectedNormal : TextureKind::Inspected;
+        return static_cast<uint32_t>(kind) | look.level << k_levelShift | static_cast<uint32_t>(look.channel) << k_channelShift;
     }
 
     const gpu::Texture* UiRenderer::findTexture(const Font& font)

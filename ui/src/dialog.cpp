@@ -104,7 +104,7 @@ namespace vlx::ui
         canvas.drawRect({}, getSize(), getTheme().shade);
     }
 
-    bool Dialog::onScroll(float delta)
+    bool Dialog::onScroll(math::Vec2 position, float delta)
     {
         return true;
     }

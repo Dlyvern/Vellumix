@@ -3,16 +3,19 @@
 
 #include "engine/ambient_occlusion_settings.hpp"
 #include "engine/asset_store.hpp"
+#include "engine/assets/asset_id.hpp"
 #include "engine/bounced_light_settings.hpp"
 #include "engine/camera.hpp"
 #include "engine/contact_shadow_settings.hpp"
 #include "engine/detail_level.hpp"
 #include "engine/fog_settings.hpp"
+#include "engine/probe_fill_status.hpp"
 #include "engine/probe_settings.hpp"
 #include "engine/reflection_settings.hpp"
 #include "engine/scene.hpp"
 #include "engine/shadow_settings.hpp"
 
+#include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/command_list.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/format.hpp"
@@ -21,8 +24,10 @@
 #include "vellumix/math/math.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace vlx::graph
@@ -59,11 +64,13 @@ namespace vlx::engine
     class BouncedLight;
     class ContactShadows;
     class DrawCounters;
+    class FileStreamer;
     class FogRenderer;
     class GpuDrawList;
     class LightClusters;
     class ObjectMotion;
     class PlantLeans;
+    class ProbeArchive;
     class ProbeRenderer;
     class Reflections;
     class RenderScene;
@@ -81,12 +88,13 @@ namespace vlx::engine
     class SceneRenderer
     {
     public:
-        static std::unique_ptr<SceneRenderer> create(gpu::Device& device, AssetStore& store, gpu::Format colorFormat, gpu::Format depthFormat);
+        static std::unique_ptr<SceneRenderer> create(gpu::Device& device, AssetStore& store, FileStreamer& streamer, core::ThreadPool& threadPool, gpu::Format colorFormat, gpu::Format depthFormat);
         ~SceneRenderer();
         SceneRenderer(const SceneRenderer&) = delete;
         SceneRenderer& operator=(const SceneRenderer&) = delete;
 
-        void addPasses(graph::RenderGraph& graph, graph::TargetHandle output);
+        void addLightingPasses(graph::RenderGraph& graph, graph::TargetHandle output);
+        void addPasses(graph::RenderGraph& graph);
         void addScreenRayPasses(graph::RenderGraph& graph, graph::TargetHandle motion);
         void addFogPass(graph::RenderGraph& graph);
         void addObjectMotionPass(graph::RenderGraph& graph, graph::TargetHandle motion);
@@ -140,6 +148,17 @@ namespace vlx::engine
         void setProbeSettings(const ProbeSettings& settings);
         const ProbeSettings& getProbeSettings() const;
 
+        void setSceneLoading(bool loading);
+        void openProbeFile(const std::filesystem::path& cacheDirectory, assets::AssetId scene);
+        void closeProbeFile();
+        void saveProbeFile(const std::filesystem::path& cacheDirectory, assets::AssetId scene);
+
+        bool canFillProbes() const;
+        void startProbeFill();
+        void stopProbeFill();
+        const ProbeFillStatus& getProbeFillStatus() const;
+        bool isPicturePaused() const;
+
         void setAmbientOcclusionSettings(const AmbientOcclusionSettings& settings);
         const AmbientOcclusionSettings& getAmbientOcclusionSettings() const;
 
@@ -178,8 +197,10 @@ namespace vlx::engine
             uint32_t probeLooks{0};
             uint32_t probeRestores{0};
             uint32_t cachedProbes{0};
+            uint32_t savedProbes{0};
             uint64_t probeMemoryBytes{0};
             uint64_t probeCacheBytes{0};
+            uint64_t savedProbeBytes{0};
         };
 
         const Stats& getStats() const;
@@ -206,9 +227,12 @@ namespace vlx::engine
             uint64_t probeLights{0};
         };
 
-        SceneRenderer(gpu::Device& device, AssetStore& store);
+        SceneRenderer(gpu::Device& device, AssetStore& store, FileStreamer& streamer, core::ThreadPool& threadPool);
 
         void gather(gpu::CommandList& commands);
+        void updateProbes(std::span<const math::AABB> changes);
+        void updateProbeLighting();
+        void fillProbes(gpu::CommandList& commands);
         void readDrawCounters();
         math::Vec3 getSunIlluminance() const;
         bool castsSunShadow() const;
@@ -245,12 +269,15 @@ namespace vlx::engine
         AssetStore& m_assets;
         Scene* m_scene{nullptr};
         const Camera* m_camera{nullptr};
+        Camera m_viewer;
         SkyRenderer* m_sky{nullptr};
         graph::RenderGraph* m_graph{nullptr};
         graph::TargetHandle m_output;
         graph::TargetHandle m_depth;
         std::unique_ptr<ShadowRenderer> m_shadows;
         std::unique_ptr<ProbeRenderer> m_probes;
+        std::unique_ptr<ProbeArchive> m_probeArchive;
+        bool m_sceneLoading{false};
         uint64_t m_probeData{0};
         std::unique_ptr<AmbientOcclusion> m_ambientOcclusion;
         std::unique_ptr<SceneSurface> m_surface;

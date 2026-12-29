@@ -13,7 +13,7 @@ layout(location = 1) flat in ivec2 inOrigin;
 
 layout(location = 0) out vec2 outMoments;
 
-const float k_sharpness = 50.0;
+const float k_sharpness = 1000.0;
 const float k_insideOutScale = 0.2;
 const float k_maxInsideOut = 0.25;
 

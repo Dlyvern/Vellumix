@@ -48,6 +48,15 @@ namespace vlx::ui
         requestRedraw();
     }
 
+    void Button::setElide(Elide elide)
+    {
+        if(elide == m_elide)
+            return;
+
+        m_elide = elide;
+        requestRedraw();
+    }
+
     const std::string& Button::getText() const
     {
         return m_text;
@@ -108,7 +117,7 @@ namespace vlx::ui
             return;
 
         const float iconSpace = m_icon ? k_iconSize + k_iconGap : 0.0f;
-        const std::string text = shorten(*font, m_text, getSize().x - iconSpace - k_textMargin * 2.0f, Elide::End);
+        const std::string text = shorten(*font, m_text, getSize().x - iconSpace - k_textMargin * 2.0f, m_elide);
         const math::Vec2 textSize = font->measure(text);
         const float left = (getSize().x - textSize.x - iconSpace) * 0.5f;
 

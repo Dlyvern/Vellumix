@@ -239,6 +239,11 @@ namespace vlx::editor
         return std::exchange(m_replaced, false);
     }
 
+    std::optional<engine::assets::AssetId> SceneDocument::takeSavedScene()
+    {
+        return std::exchange(m_savedScene, std::nullopt);
+    }
+
     std::string SceneDocument::getTitle() const
     {
         if(!m_project)
@@ -317,9 +322,11 @@ namespace vlx::editor
         {
             std::error_code compareError;
 
-            if(std::filesystem::equivalent(existing, path, compareError))
+            if(existing.extension() == engine::k_sceneExtension && std::filesystem::equivalent(existing, path, compareError))
                 target = existing;
         });
+
+        m_models.finishAdding();
 
         if(!engine::saveScene(target, *m_scene, m_assets, m_database))
             return false;
@@ -327,6 +334,7 @@ namespace vlx::editor
         setPath(target);
         m_database.scan(m_project->getAssetsDirectory());
         rememberSaved();
+        m_savedScene = findSceneId();
 
         if(m_project->defaultScene.empty())
             setDefaultScene();

@@ -20,8 +20,7 @@ namespace vlx::engine
         {
             std::string name;
             assets::AlphaMode alphaMode{assets::AlphaMode::Opaque};
-            bool hasTexture{false};
-            bool canCompress{false};
+            bool hasFile{false};
         };
 
         std::vector<MaterialGuess> materials;
