@@ -89,6 +89,14 @@ namespace vlx::ui
         setVisible(false);
     }
 
+    void Dialog::cancel()
+    {
+        close();
+
+        if(onCancelled)
+            onCancelled();
+    }
+
     bool Dialog::isOpen() const
     {
         return isVisible();
@@ -127,12 +135,7 @@ namespace vlx::ui
     bool Dialog::onKeyPress(const KeyEvent& event)
     {
         if(event.key == platform::Key::Escape && !event.repeated)
-        {
-            close();
-
-            if(onCancelled)
-                onCancelled();
-        }
+            cancel();
 
         return event.key != platform::Key::Tab;
     }

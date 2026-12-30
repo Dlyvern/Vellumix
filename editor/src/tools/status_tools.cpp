@@ -34,13 +34,14 @@ namespace vlx::editor::tools
     {
         tools.add({
             .name = "editor_status",
-            .description = "Timings of the last frame (CPU and GPU zones in milliseconds), draw calls, visible objects, shadow casters, lights, light probes, video memory, process memory, viewport size in pixels and window state. CPU frame time includes waiting: an unfocused editor deliberately runs at about 10 fps, use performance_measure for speed. frame_memory is what the last frame used of the per-frame buffer for shader data. video_memory used is what this editor holds, budget what the system lets it have. graphics_card is the card in use and every card that could be used: start the editor with --gpu and one of these names to test on another one.",
+            .description = "Timings of the last frame (CPU and GPU zones in milliseconds), draw calls, visible objects, shadow casters, lights, light probes, video memory, process memory, viewport size in pixels and window state. CPU frame time includes waiting: an unfocused editor deliberately runs at about 10 fps, use performance_measure for speed. frame_memory is what the last frame used of the per-frame buffer for shader data. video_memory used is what this editor holds, budget what the system lets it have. streamed_textures are the textures of models: loaded is in video memory now, full is what they would take with texture_streaming off. graphics_card is the card in use and every card that could be used: pass one of these names to editor_launch as gpu to test on another one.",
             .inputSchema = R"({"type":"object","properties":{}})",
             .run = [&](const nlohmann::json&)
             {
                 const gpu::FrameStats& frame = renderGraph.getLastFrameStats();
                 const engine::SceneRenderer::Stats& scene = sceneRenderer.getStats();
                 const platform::ProcessMemory memory = platform::getProcessMemory();
+                const engine::TextureStreamingStats& textures = editor.getTextureStreamingStats();
                 const gpu::Extent2D viewport = editor.getViewportSize();
 
                 uint64_t videoMemoryUsed = 0;
@@ -82,6 +83,14 @@ namespace vlx::editor::tools
                     {"probes_saved", scene.savedProbes},
                     {"probe_disk_mb", scene.savedProbeBytes / (1024 * 1024)},
                     {"probe_fill", toJson(sceneRenderer.getProbeFillStatus())},
+                    {"streamed_textures",
+                    {
+                        {"count", textures.textures},
+                        {"loading", textures.waiting},
+                        {"loaded_mb", textures.loadedBytes / (1024 * 1024)},
+                        {"full_mb", textures.fullBytes / (1024 * 1024)},
+                        {"limit_mb", textures.memoryLimit / (1024 * 1024)}
+                    }},
                     {"video_memory_mb", {{"used", videoMemoryUsed / (1024 * 1024)}, {"budget", videoMemoryBudget / (1024 * 1024)}}},
                     {"frame_memory_kb", {{"used", frame.frameMemoryUsed / 1024}, {"peak", frame.frameMemoryPeak / 1024}, {"capacity", frame.frameMemoryCapacity / 1024}}},
                     {"process_memory_mb", memory.privateBytes / (1024 * 1024)}

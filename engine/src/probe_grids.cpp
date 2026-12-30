@@ -1,6 +1,8 @@
 #include "probe_grids.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <optional>
 
 namespace vlx::engine
@@ -29,10 +31,43 @@ namespace vlx::engine
             m_grids[i].reset(count, ProbeCell::getSpacing(i, spacing));
     }
 
-    void ProbeGrids::follow(const math::Vec3& position, bool exactly)
+    void ProbeGrids::setSceneBounds(const std::optional<math::AABB>& bounds)
+    {
+        m_sceneBounds = bounds;
+    }
+
+    void ProbeGrids::follow(const math::Vec3& viewer, bool exactly)
+    {
+        for(size_t i = 0; i < m_grids.size(); ++i)
+        {
+            const bool isWide = i > 0;
+            m_grids[i].follow(isWide && m_sceneBounds ? moveToScene(m_grids[i], viewer, *m_sceneBounds) : viewer, exactly);
+        }
+    }
+
+    void ProbeGrids::goTo(const math::Vec3& middle)
     {
         for(ProbeGrid& grid : m_grids)
-            grid.follow(position, exactly);
+            grid.follow(middle, true);
+    }
+
+    math::Vec3 ProbeGrids::moveToScene(const ProbeGrid& grid, const math::Vec3& viewer, const math::AABB& scene)
+    {
+        const int32_t cellsBelow = grid.getCount().y / 2;
+        const int32_t cellsAbove = grid.getCount().y - 1 - cellsBelow;
+
+        const float spacing = grid.getSpacing();
+        const auto below = static_cast<float>(cellsBelow);
+        const auto above = static_cast<float>(cellsAbove);
+
+        const float onGround = std::floor(scene.min.y / spacing) + below;
+        const float underTop = std::ceil(scene.max.y / spacing) - above;
+        const float height = viewer.y / spacing;
+
+        const float inScene = std::clamp(height, std::min(onGround, underTop), std::max(onGround, underTop));
+        const float aroundViewer = std::clamp(inScene, height - above, height + below);
+
+        return {viewer.x, aroundViewer * spacing, viewer.z};
     }
 
     void ProbeGrids::choosePictures(uint32_t lookCount, uint32_t restoreCount, const math::Vec3& position, double time, double freshTime, const ProbeCache& cache, const ProbeIndex* saved,

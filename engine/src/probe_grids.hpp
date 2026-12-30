@@ -24,7 +24,9 @@ namespace vlx::engine
 
         void clear();
         void reset(const math::IVec3& count, float spacing, bool coarseGrid);
-        void follow(const math::Vec3& position, bool exactly);
+        void setSceneBounds(const std::optional<math::AABB>& bounds);
+        void follow(const math::Vec3& viewer, bool exactly);
+        void goTo(const math::Vec3& middle);
 
         void choosePictures(uint32_t lookCount, uint32_t restoreCount, const math::Vec3& position, double time, double freshTime, const ProbeCache& cache, const ProbeIndex* saved,
             std::vector<uint32_t>& looks, std::vector<uint32_t>& restores);
@@ -72,9 +74,11 @@ namespace vlx::engine
         };
 
         Place find(uint32_t probe) const;
+        static math::Vec3 moveToScene(const ProbeGrid& grid, const math::Vec3& viewer, const math::AABB& scene);
         static void takeBest(uint32_t count, std::vector<Candidate>& candidates, std::vector<uint32_t>& probes);
 
         std::vector<ProbeGrid> m_grids{1};
+        std::optional<math::AABB> m_sceneBounds;
         std::vector<Candidate> m_candidates;
         std::vector<Candidate> m_cached;
         std::unordered_set<ProbeBlock, ProbeBlockHash> m_neededBlocks;

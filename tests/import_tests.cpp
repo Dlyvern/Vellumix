@@ -1,6 +1,5 @@
 #include "test_folder.hpp"
-
-#include "tools/base64.hpp"
+#include "test_model.hpp"
 
 #include "engine/assets/asset_database.hpp"
 #include "engine/assets/asset_meta.hpp"
@@ -18,9 +17,7 @@
 
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -37,70 +34,6 @@ namespace vlx::tests
     using engine::assets::AssetDatabase;
     using engine::assets::AssetMeta;
     using engine::assets::TextureFinder;
-
-    struct TestTexture
-    {
-        std::string path;
-        std::string embedded;
-    };
-
-    static std::string makeModel(const std::vector<TestTexture>& textures, const std::vector<std::string>& materials = {})
-    {
-        constexpr int k_firstMaterial = 300;
-        constexpr int k_firstTexture = 1000;
-        constexpr int k_firstVideo = 2000;
-
-        std::string objects;
-        std::string connections;
-
-        for(size_t i = 0; i < materials.size(); ++i)
-        {
-            objects += std::format("Material: {}, \"Material::{}\", \"\" {{\n Version: 102\n ShadingModel: \"phong\"\n}}\n", k_firstMaterial + i, materials[i]);
-            connections += std::format("C: \"OO\",{},200\nC: \"OP\",{},{},\"DiffuseColor\"\n", k_firstMaterial + i, k_firstTexture + i, k_firstMaterial + i);
-        }
-
-        for(size_t i = 0; i < textures.size(); ++i)
-        {
-            const TestTexture& texture = textures[i];
-            const size_t textureId = k_firstTexture + i;
-            const size_t videoId = k_firstVideo + i;
-            const std::string files = std::format("FileName: \"{0}\"\n RelativeFilename: \"{0}\"\n", texture.path);
-
-            objects += std::format("Texture: {}, \"Texture::Test\", \"\" {{\n Type: \"TextureVideoClip\"\n {}}}\n", textureId, files);
-
-            if(texture.embedded.empty())
-                continue;
-
-            const auto* bytes = reinterpret_cast<const uint8_t*>(texture.embedded.data());
-            const std::string content = editor::tools::encodeBase64({bytes, texture.embedded.size()});
-
-            objects += std::format("Video: {}, \"Video::Test\", \"Clip\" {{\n Type: \"Clip\"\n {} Content: ,\n \"{}\"\n}}\n", videoId, files, content);
-            connections += std::format("C: \"OO\",{},{}\n", videoId, textureId);
-        }
-
-        return std::format(R"(; FBX 7.4.0 project file
-FBXHeaderExtension:  {{
- FBXVersion: 7400
-}}
-Objects:  {{
-Geometry: 100, "Geometry::Quad", "Mesh" {{
- Vertices: *12 {{
-  a: 0,0,0,1,0,0,1,1,0,0,1,0
- }}
- PolygonVertexIndex: *4 {{
-  a: 0,1,2,-4
- }}
-}}
-Model: 200, "Model::Quad", "Mesh" {{
- Version: 232
-}}
-{}}}
-Connections:  {{
-C: "OO",200,0
-C: "OO",100,200
-{}}}
-)", objects, connections);
-    }
 
     static std::string read(const std::filesystem::path& path)
     {
@@ -161,6 +94,26 @@ C: "OO",100,200
 
         const std::filesystem::path copy = folder.write("project/textures/wood.png", "copy");
         CHECK(std::filesystem::equivalent(readTexturePaths(model).at(0), copy));
+    }
+
+    TEST_CASE("Import: glass is see-through, a sign made of glass is solid")
+    {
+        const TestFolder folder;
+        const std::vector<std::string> materials{"Window_GLASS", "MenuSign_02_Glass", "Glass_Signs", "Wood"};
+        const std::filesystem::path model = folder.write("shop.fbx", makeModel({{"a.png"}, {"b.png"}, {"c.png"}, {"d.png"}}, materials));
+
+        engine::assets::ModelData data;
+        REQUIRE(engine::assets::loadModel(model, data));
+
+        std::vector<std::string> seeThrough;
+
+        for(const engine::assets::MaterialData& material : data.materialsData)
+        {
+            if(material.getSurface() == engine::assets::AlphaMode::Translucent)
+                seeThrough.push_back(material.name);
+        }
+
+        CHECK(seeThrough == std::vector<std::string>{"Window_GLASS", "MenuSign_02_Glass"});
     }
 
     TEST_CASE("Import: textures with the same file name stay apart")

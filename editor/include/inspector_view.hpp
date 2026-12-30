@@ -1,6 +1,7 @@
 #ifndef VLX_EDITOR_INSPECTOR_VIEW_HPP
 #define VLX_EDITOR_INSPECTOR_VIEW_HPP
 
+#include "asset_pictures.hpp"
 #include "collider_fit.hpp"
 #include "history/history.hpp"
 #include "light_probe_fill.hpp"
@@ -42,19 +43,23 @@ namespace vlx::editor
     class InspectorView : public ui::Widget
     {
     public:
-        InspectorView(SceneSelection& selection, engine::AssetStore& assets, engine::ModelLoader& models, const engine::assets::AssetDatabase& database, const engine::script::ScriptRegistry& registry, history::History& history, LightProbeFill& probeFill);
+        InspectorView(SceneSelection& selection, engine::AssetStore& assets, engine::ModelLoader& models, const engine::assets::AssetDatabase& database, AssetPictures& pictures, const engine::script::ScriptRegistry& registry, history::History& history, LightProbeFill& probeFill);
 
         void setScriptsLocked(bool locked);
+        void setScriptsBuilding(bool building);
+        void addScript(const std::string& name);
 
         void update();
 
         std::function<void(engine::Entity)> onNameChanged;
         std::function<void(const std::filesystem::path&)> onMaterialOpened;
+        std::function<void()> onNewScriptRequested;
 
     private:
         void showEntity(engine::Entity entity, uint32_t found);
         void addHeader();
         void addTransform();
+        void addAlwaysLoaded(PropertyList& list);
         void addStaticMesh();
         void addMaterials();
         void addCamera();
@@ -76,7 +81,6 @@ namespace vlx::editor
         void fillScriptMenu(ui::Menu& menu);
 
         const std::vector<std::string>& getScripts(engine::Entity entity) const;
-        void addScript(const std::string& name);
         void removeScript(size_t index);
 
         ui::Section& addSection(const std::string& title, ui::IconFunction icon);
@@ -106,6 +110,7 @@ namespace vlx::editor
         engine::AssetStore& m_assets;
         engine::ModelLoader& m_models;
         const engine::assets::AssetDatabase& m_database;
+        AssetPictures& m_pictures;
         const engine::script::ScriptRegistry& m_registry;
         history::History& m_history;
         LightProbeFill& m_probeFill;
@@ -114,6 +119,7 @@ namespace vlx::editor
         uint32_t m_components{0};
         std::vector<std::string> m_scripts;
         bool m_scriptsLocked{false};
+        bool m_scriptsBuilding{false};
         bool m_outdated{false};
 
         engine::Entity m_rotationEntity;

@@ -94,6 +94,17 @@ block()
     set(JPH_USE_WGPU OFF)
     set(JPH_USE_CPU_COMPUTE OFF)
     add_subdirectory(jolt/Build jolt EXCLUDE_FROM_ALL)
+
+    # glslang
+    set(ENABLE_HLSL OFF)
+    set(ENABLE_OPT OFF)
+    set(ENABLE_GLSLANG_BINARIES OFF)
+    set(ENABLE_RTTI ON)
+    set(ENABLE_EXCEPTIONS ON)
+    set(GLSLANG_TESTS OFF)
+    set(GLSLANG_ENABLE_INSTALL OFF)
+    set(BUILD_EXTERNAL OFF)
+    add_subdirectory(glslang EXCLUDE_FROM_ALL)
 endblock()
 
 target_include_directories(basisu_encoder INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/basis_universal)

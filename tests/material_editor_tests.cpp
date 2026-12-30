@@ -3,13 +3,17 @@
 #include "linear_color.hpp"
 #include "material_document.hpp"
 #include "material_graph.hpp"
+#include "surface_numbers.hpp"
 
 #include "engine/assets/material_file.hpp"
+#include "engine/assets/shader_graph.hpp"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace vlx::tests
@@ -20,6 +24,7 @@ namespace vlx::tests
     using engine::assets::AlphaMode;
     using engine::assets::AssetReference;
     using engine::assets::MaterialFile;
+    using engine::assets::SurfaceInput;
 
     static MaterialFile makeTextured()
     {
@@ -108,6 +113,11 @@ namespace vlx::tests
         CHECK_FALSE(findInput(plain, "Occlusion").enabled);
         CHECK_FALSE(findInput(plain, "Cut-out").enabled);
         CHECK_FALSE(findInput(plain, "Subsurface").enabled);
+        CHECK_FALSE(findInput(plain, "Opacity").enabled);
+
+        material.surface = AlphaMode::Translucent;
+        material.opacity = 0.4f;
+        CHECK(findInput(MaterialGraph::make(material, false), "Opacity").value == "0.40");
 
         material = makeTextured();
         material.metallic = 0.5f;
@@ -154,6 +164,116 @@ namespace vlx::tests
 
         document.getHistory().undo();
         CHECK(document.hasChanges());
+    }
+
+    TEST_CASE("Surface numbers: a number in the box is the one in the material")
+    {
+        struct Share
+        {
+            SurfaceInput input{SurfaceInput::BaseColor};
+            float MaterialFile::* value{nullptr};
+        };
+
+        constexpr std::array k_shares
+        {
+            Share{SurfaceInput::Roughness, &MaterialFile::roughness},
+            Share{SurfaceInput::Metallic, &MaterialFile::metallic},
+            Share{SurfaceInput::Occlusion, &MaterialFile::occlusion},
+            Share{SurfaceInput::Subsurface, &MaterialFile::subsurface},
+            Share{SurfaceInput::Opacity, &MaterialFile::opacity}
+        };
+
+        const TestFolder folder;
+        MaterialDocument document;
+        openMaterial(document, folder, MaterialFile{});
+
+        for(const Share& share : k_shares)
+        {
+            CAPTURE(static_cast<int>(share.input));
+            changeSurfaceNumber(document, share.input, 0.375f);
+            document.endFrame(false);
+
+            MaterialFile expected;
+            expected.*share.value = 0.375f;
+            CHECK(document.getMaterial() == expected);
+
+            const std::optional<ui::NodeNumber> number = findSurfaceNumber(document, share.input);
+            REQUIRE(number);
+            CHECK(number->value == 0.375f);
+            CHECK(number->min == 0.0f);
+            CHECK(number->max == 1.0f);
+
+            document.getHistory().undo();
+            CHECK(document.getMaterial() == MaterialFile{});
+        }
+
+        for(const SurfaceInput input : {SurfaceInput::BaseColor, SurfaceInput::Normal, SurfaceInput::CutOut})
+        {
+            changeSurfaceNumber(document, input, 0.375f);
+            CHECK(document.getMaterial() == MaterialFile{});
+            CHECK_FALSE(findSurfaceNumber(document, input));
+        }
+    }
+
+    TEST_CASE("Surface numbers: only glass uses the opacity")
+    {
+        MaterialFile material;
+
+        for(const AlphaMode surface : {AlphaMode::Opaque, AlphaMode::Mask, AlphaMode::Translucent})
+        {
+            material.surface = surface;
+            CHECK(editor::isSurfaceInputUsed(material, SurfaceInput::Opacity) == (surface == AlphaMode::Translucent));
+            CHECK(editor::isSurfaceInputUsed(material, SurfaceInput::Roughness));
+        }
+    }
+
+    TEST_CASE("Material document: a glow keeps its color when it is dragged to nothing and back")
+    {
+        const TestFolder folder;
+        MaterialFile material;
+        material.glow = {2.0f, 1.0f, 0.0f};
+
+        MaterialDocument document;
+        openMaterial(document, folder, material);
+        CHECK(document.getGlow().strength == 2.0f);
+        CHECK(document.getGlow().color == math::Vec3(1.0f, 0.5f, 0.0f));
+
+        for(const float strength : {1.0f, 0.0f, 0.0f, 4.0f})
+        {
+            changeSurfaceNumber(document, SurfaceInput::Glow, strength);
+            CHECK(findSurfaceNumber(document, SurfaceInput::Glow)->value == strength);
+            CHECK(document.getMaterial().glow == math::Vec3(1.0f, 0.5f, 0.0f) * strength);
+            document.endFrame(true);
+        }
+
+        document.endFrame(false);
+        document.getHistory().undo();
+        CHECK(document.getMaterial() == material);
+        CHECK(document.getGlow().strength == 2.0f);
+        CHECK_FALSE(document.getHistory().canUndo());
+
+        changeSurfaceNumber(document, SurfaceInput::Glow, 200.0f);
+        CHECK(findSurfaceNumber(document, SurfaceInput::Glow)->speed == doctest::Approx(2.0f));
+
+        openMaterial(document, folder, MaterialFile{});
+        changeSurfaceNumber(document, SurfaceInput::Glow, 3.0f);
+        CHECK(document.getMaterial().glow == math::Vec3(3.0f));
+    }
+
+    TEST_CASE("Material document: a glow color can be chosen before the glow has a strength")
+    {
+        const TestFolder folder;
+        MaterialDocument document;
+        openMaterial(document, folder, MaterialFile{});
+
+        const math::Vec3 darkRed(0.5f, 0.0f, 0.0f);
+        document.setGlow({darkRed, 0.0f});
+        CHECK(document.getMaterial().glow == math::Vec3(0.0f));
+
+        changeSurfaceNumber(document, SurfaceInput::Glow, 4.0f);
+        CHECK(document.getMaterial().glow == darkRed * 4.0f);
+        CHECK(document.getGlow().color == darkRed);
+        CHECK(findSurfaceNumber(document, SurfaceInput::Glow)->value == 4.0f);
     }
 
     TEST_CASE("Material document: the color node comes and goes without touching anything else")

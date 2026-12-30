@@ -1,9 +1,10 @@
 find_package(Threads REQUIRED)
 
-add_library(vellumix_core STATIC
+vlx_add_engine_library(vellumix_core
     log.cpp
     profiler.cpp
     thread_pool.cpp
+    work_queue.cpp
 )
 add_library(vellumix::core ALIAS vellumix_core)
 

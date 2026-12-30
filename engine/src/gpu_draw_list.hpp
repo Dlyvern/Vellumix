@@ -3,6 +3,7 @@
 
 #include "detail_limit.hpp"
 #include "draw_list.hpp"
+#include "program_pipelines.hpp"
 #include "receiver_map.hpp"
 #include "render_scene.hpp"
 
@@ -23,8 +24,7 @@ namespace vlx::engine
 {
     enum class DrawFilter : uint32_t
     {
-        Everything,
-        LightBlockers,
+        SolidObjects,
         MovedObjects
     };
 
@@ -32,6 +32,7 @@ namespace vlx::engine
     {
     public:
         static std::unique_ptr<GpuDrawList> create(gpu::Device& device, uint64_t memoryBudget = 0);
+        void preparePipelines(gpu::Device& device) const;
 
         GpuDrawList(const GpuDrawList&) = delete;
         GpuDrawList& operator=(const GpuDrawList&) = delete;
@@ -44,7 +45,7 @@ namespace vlx::engine
         void setReceivers(uint32_t view, const ReceiverMap& receivers);
 
         bool cull(gpu::CommandList& commands, const RenderScene& scene, bool usesWind = true);
-        bool record(gpu::CommandList& commands, const RenderScene& scene, uint32_t view, const math::Mat4& viewProjection, const MeshPipelines& pipelines, uint64_t sceneData = 0) const;
+        bool record(gpu::CommandList& commands, const RenderScene& scene, uint32_t view, const math::Mat4& viewProjection, const MeshPipelines& pipelines, uint64_t sceneData = 0, const ProgramPipelines* programs = nullptr) const;
 
     private:
         static constexpr uint32_t k_minViews = 6;
@@ -86,7 +87,7 @@ namespace vlx::engine
             std::array<math::Vec4, 12> planes{};
             uint64_t counter{0};
             uint32_t planeCount{0};
-            DrawFilter filter{DrawFilter::Everything};
+            DrawFilter filter{DrawFilter::SolidObjects};
             DetailLimit detail;
             std::array<float, 3> padding{};
             math::Vec4 eye{0.0f};

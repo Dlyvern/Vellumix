@@ -34,7 +34,7 @@ namespace vlx::editor
     std::unique_ptr<EntityPicker> EntityPicker::create(gpu::Device& device, const engine::AssetStore& assets, const engine::SceneRenderer& renderer)
     {
         gpu::GraphicsPipelineDesc pipeline;
-        pipeline.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/entity_id.frag.spv");
+        pipeline.fragmentShader = gpu::loadShader("entity_id.frag");
         pipeline.colorFormat = gpu::Format::R32Uint;
         pipeline.depthFormat = graph::RenderGraph::k_depthFormat;
 
@@ -43,6 +43,8 @@ namespace vlx::editor
 
         if(!drawer || !readback)
             return nullptr;
+
+        drawer->preparePipelines(device);
 
         auto picker = std::unique_ptr<EntityPicker>(new EntityPicker());
         picker->m_drawer = std::move(drawer);

@@ -559,9 +559,9 @@ namespace vlx::gpu
         if(m_impl->boundPipeline == Impl::BoundPipeline::None)
             return;
 
-        if(size > vk::PipelinePool::k_pushConstantSize)
+        if(size > vk::PipelineBuilder::k_pushConstantSize)
         {
-            VLX_ERROR("Push constants too big: {} bytes, max is {}", size, vk::PipelinePool::k_pushConstantSize);
+            VLX_ERROR("Push constants too big: {} bytes, max is {}", size, vk::PipelineBuilder::k_pushConstantSize);
             return;
         }
 

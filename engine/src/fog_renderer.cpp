@@ -13,11 +13,11 @@ namespace vlx::engine
     std::unique_ptr<FogRenderer> FogRenderer::create(gpu::Format colorFormat)
     {
         auto renderer = std::unique_ptr<FogRenderer>(new FogRenderer());
-        renderer->m_probePipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/fog_probes.comp.spv");
-        renderer->m_sunCells.pipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/fog_sun.comp.spv");
-        renderer->m_softCells.pipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/fog_soft.comp.spv");
-        renderer->m_lampCells.pipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/fog_lamps.comp.spv");
-        renderer->m_averagePipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/fog_share.comp.spv");
+        renderer->m_probePipeline.shader = gpu::loadShader("fog_probes.comp");
+        renderer->m_sunCells.pipeline.shader = gpu::loadShader("fog_sun.comp");
+        renderer->m_softCells.pipeline.shader = gpu::loadShader("fog_soft.comp");
+        renderer->m_lampCells.pipeline.shader = gpu::loadShader("fog_lamps.comp");
+        renderer->m_averagePipeline.shader = gpu::loadShader("fog_share.comp");
 
         for(const gpu::ComputePipelineDesc* pipeline : {&renderer->m_probePipeline, &renderer->m_sunCells.pipeline, &renderer->m_softCells.pipeline, &renderer->m_lampCells.pipeline, &renderer->m_averagePipeline})
         {
@@ -26,8 +26,8 @@ namespace vlx::engine
         }
 
         gpu::GraphicsPipelineDesc& apply = renderer->m_applyPipeline;
-        apply.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
-        apply.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/fog_apply.frag.spv");
+        apply.vertexShader = gpu::loadShader("fullscreen.vert");
+        apply.fragmentShader = gpu::loadShader("fog_apply.frag");
         apply.colorFormat = colorFormat;
         apply.blendMode = gpu::BlendMode::Premultiplied;
         apply.depthTest = false;
@@ -38,6 +38,14 @@ namespace vlx::engine
 
         renderer->chooseCellCounts();
         return renderer;
+    }
+
+    void FogRenderer::preparePipelines(gpu::Device& device) const
+    {
+        for(const gpu::ComputePipelineDesc* pipeline : {&m_probePipeline, &m_sunCells.pipeline, &m_softCells.pipeline, &m_lampCells.pipeline, &m_averagePipeline})
+            device.preparePipeline(*pipeline);
+
+        device.preparePipeline(m_applyPipeline);
     }
 
     void FogRenderer::setSettings(const FogSettings& settings)

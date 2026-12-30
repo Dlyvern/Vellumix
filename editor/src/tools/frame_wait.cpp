@@ -14,10 +14,11 @@
 
 namespace vlx::editor::tools
 {
-    FrameWait::FrameWait(const Desc& desc, const Editor& editor, const ViewportCapture& capture, const engine::SceneRenderer& sceneRenderer, const platform::Window& window) :
+    FrameWait::FrameWait(const Desc& desc, Editor& editor, const ViewportCapture& capture, const engine::SceneRenderer& sceneRenderer, const platform::Window& window) :
     m_desc(desc), m_editor(editor), m_capture(capture), m_sceneRenderer(sceneRenderer), m_window(window), m_start(Clock::now()), m_firstFrame(capture.getDrawnFrames()), m_exposureTime(m_start), m_exposure(editor.getSettings().exposure)
     {
-
+        if(desc.untilReady)
+            editor.sharpenTextures();
     }
 
     std::optional<ToolResult> FrameWait::update()
@@ -82,9 +83,20 @@ namespace vlx::editor::tools
         if(m_sceneRenderer.getProbeFillStatus().isFilling())
             unfinished["probe_fill"] = toJson(m_sceneRenderer.getProbeFillStatus());
 
+        if(m_editor.isLoadingCells())
+            unfinished["cells"] = "still loading";
+
+        if(m_editor.isSharpeningTextures())
+            unfinished["textures"] = "still loading";
+
+        if(m_editor.isCompilingShaders() || !m_editor.arePipelinesReady())
+            unfinished["shaders"] = "still compiling";
+
         const EditorSettings& settings = m_editor.getSettings();
 
-        if(settings.autoExposure.enabled && settings.debugView == engine::DebugView::Lit && !m_exposureSteady)
+        const bool measures = settings.debugView == engine::DebugView::Lit || settings.debugView == engine::DebugView::LocalExposure;
+
+        if(settings.autoExposure.enabled && measures && !m_exposureSteady)
             unfinished["auto_exposure"] = "still adapting";
 
         return unfinished;

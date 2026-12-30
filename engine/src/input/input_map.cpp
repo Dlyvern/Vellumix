@@ -53,7 +53,7 @@ namespace vlx::engine
         }
 
         template<typename Data>
-        Data* addByName(std::deque<Data>& actions, std::string name)
+        Data* addByName(std::deque<Data>& actions, std::string name, const void* owner)
         {
             if(Data* existing = findByName(actions, name))
             {
@@ -61,7 +61,16 @@ namespace vlx::engine
                 return existing;
             }
 
-            return &actions.emplace_back(Data{std::move(name), actions.size(), {}});
+            return &actions.emplace_back(Data{std::move(name), actions.size(), {}, owner});
+        }
+
+        template<typename Data>
+        void removeByOwner(std::deque<Data>& actions, const void* owner)
+        {
+            std::erase_if(actions, [owner](const Data& action) { return action.owner == owner; });
+
+            for(size_t i = 0; i < actions.size(); ++i)
+                actions[i].index = i;
         }
     } //namespace
 
@@ -298,17 +307,17 @@ namespace vlx::engine
 
     ButtonAction InputMap::addButton(std::string name)
     {
-        return ButtonAction(addByName(m_buttons, std::move(name)));
+        return ButtonAction(addByName(m_buttons, std::move(name), m_owner));
     }
 
     AxisAction InputMap::addAxis(std::string name)
     {
-        return AxisAction(addByName(m_axes, std::move(name)));
+        return AxisAction(addByName(m_axes, std::move(name), m_owner));
     }
 
     Axis2DAction InputMap::addAxis2D(std::string name)
     {
-        return Axis2DAction(addByName(m_axes2D, std::move(name)));
+        return Axis2DAction(addByName(m_axes2D, std::move(name), m_owner));
     }
 
     ButtonAction InputMap::findButton(std::string_view name)
@@ -324,5 +333,17 @@ namespace vlx::engine
     Axis2DAction InputMap::findAxis2D(std::string_view name)
     {
         return Axis2DAction(findByName(m_axes2D, name));
+    }
+
+    void InputMap::setOwner(const void* owner)
+    {
+        m_owner = owner;
+    }
+
+    void InputMap::removeOwner(const void* owner)
+    {
+        removeByOwner(m_buttons, owner);
+        removeByOwner(m_axes, owner);
+        removeByOwner(m_axes2D, owner);
     }
 } //namespace vlx::engine

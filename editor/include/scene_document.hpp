@@ -1,17 +1,25 @@
 #ifndef VLX_EDITOR_SCENE_DOCUMENT_HPP
 #define VLX_EDITOR_SCENE_DOCUMENT_HPP
 
+#include "remembered_areas.hpp"
+
 #include "engine/asset_store.hpp"
 #include "engine/assets/asset_database.hpp"
 #include "engine/assets/asset_id.hpp"
+#include "engine/camera.hpp"
+#include "engine/cell_place.hpp"
 #include "engine/model_loader.hpp"
 #include "engine/scene.hpp"
+#include "engine/streaming/file_streamer.hpp"
+#include "engine/world_cells.hpp"
 
+#include "vellumix/math/math.hpp"
 #include "vellumix/project/project.hpp"
 
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -44,13 +52,29 @@ namespace vlx::editor
             engine::assets::AssetId id;
         };
 
-        SceneDocument(engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& database);
+        static constexpr float k_startRadius = 256.0f;
+
+        SceneDocument(const engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& database, engine::FileStreamer& streamer, std::filesystem::path areasFile);
         SceneDocument(const SceneDocument&) = delete;
         SceneDocument& operator=(const SceneDocument&) = delete;
 
         void setProject(project::Project* project);
         void setScene(engine::Scene* scene);
+        void setCamera(const engine::Camera* camera);
         void setLocked(bool locked);
+
+        engine::Scene* getScene() const;
+        const engine::WorldCells& getCells() const;
+        std::vector<engine::CellPlace> findCells() const;
+        std::vector<engine::CellPlace> findCells(const math::Vec3& center, float radius) const;
+        float findGround(math::Vec2 world) const;
+        void loadCells(std::span<const engine::CellPlace> places, const math::Vec3& viewer);
+        void loadAllCells();
+        void unloadCells(std::span<const engine::CellPlace> places);
+        void updateCells();
+        void finishCells();
+        bool takeUnloaded();
+        std::optional<WorldView> takeStartView();
 
         void openDefaultScene();
         void openNewScene();
@@ -102,6 +126,7 @@ namespace vlx::editor
         void runPendingAction();
         void newScene();
         void openScene(const std::filesystem::path& path);
+        void quit(bool restarts);
         bool save(const std::filesystem::path& path);
         void saveAndContinue(const std::filesystem::path& path);
         void askName();
@@ -110,18 +135,26 @@ namespace vlx::editor
         std::vector<File> findFiles(const std::function<bool(const std::filesystem::path&)>& accepts);
         std::filesystem::path getScenePath(const std::string& name) const;
         void setPath(const std::filesystem::path& path);
-        void rememberSaved();
         bool hasChanges() const;
 
-        engine::AssetStore& m_assets;
+        static bool isBig(std::span<const engine::CellStatus> cells);
+        static WorldView findView(const engine::WorldStart& world);
+        static const engine::CellStatus& findClosest(std::span<const engine::CellStatus> cells, const math::Vec3& position);
+        static std::vector<engine::CellPlace> findAround(std::span<const engine::CellStatus> cells, const math::Vec3& center, float radius);
+        std::vector<engine::CellPlace> chooseCells(const engine::WorldStart& world, const std::filesystem::path& path, std::optional<WorldView>& view) const;
+        void rememberArea() const;
+
         engine::ModelLoader& m_models;
         engine::assets::AssetDatabase& m_database;
+        engine::WorldCells m_cells;
+        RememberedAreas m_areas;
 
         project::Project* m_project{nullptr};
         engine::Scene* m_scene{nullptr};
+        const engine::Camera* m_camera{nullptr};
 
         std::filesystem::path m_path;
-        std::optional<std::string> m_savedText;
+        std::optional<WorldView> m_startView;
 
         Action m_action{Action::None};
         std::filesystem::path m_actionPath;

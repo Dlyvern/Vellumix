@@ -96,6 +96,15 @@ namespace vlx::engine::assets
         return true;
     }
 
+    void AssetDatabase::add(AssetId id, const std::filesystem::path& path)
+    {
+        const std::filesystem::path normal = path.lexically_normal();
+
+        ++m_revision;
+        m_paths.insert_or_assign(id, normal);
+        m_ids.insert_or_assign(normal, id);
+    }
+
     std::string AssetDatabase::toKey(const std::filesystem::path& path)
     {
         return core::toLower(core::toUtf8(path.lexically_normal()));

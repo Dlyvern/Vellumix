@@ -1,16 +1,16 @@
 #include "vellumix/ui/number_field.hpp"
 
+#include "number_text.hpp"
+
 #include "vellumix/ui/canvas.hpp"
 #include "vellumix/ui/font.hpp"
 #include "vellumix/ui/key_event.hpp"
 #include "vellumix/ui/text_field.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <format>
 #include <optional>
-#include <system_error>
 #include <utility>
 
 namespace vlx::ui
@@ -22,46 +22,6 @@ namespace vlx::ui
         constexpr float k_dragThreshold = 3.0f;
         constexpr int k_maxDecimals = 6;
         constexpr std::u32string_view k_numberStart = U"0123456789+-.,";
-
-        float roundTo(float value, int decimals)
-        {
-            const double scale = std::pow(10.0, decimals);
-            return static_cast<float>(std::round(value * scale) / scale);
-        }
-
-        std::string_view trim(std::string_view text)
-        {
-            const size_t first = text.find_first_not_of(' ');
-
-            if(first == std::string_view::npos)
-                return {};
-
-            return text.substr(first, text.find_last_not_of(' ') - first + 1);
-        }
-
-        std::optional<float> parse(std::string_view typed, std::string_view suffix)
-        {
-            std::string_view text = trim(typed);
-            suffix = trim(suffix);
-
-            if(!suffix.empty() && text.ends_with(suffix))
-                text = trim(text.substr(0, text.size() - suffix.size()));
-
-            if(text.starts_with('+'))
-                text.remove_prefix(1);
-
-            std::string number(text);
-            std::ranges::replace(number, ',', '.');
-
-            float value = 0.0f;
-            const char* end = number.data() + number.size();
-            const auto [stop, error] = std::from_chars(number.data(), end, value);
-
-            if(error != std::errc{} || stop != end || !std::isfinite(value))
-                return std::nullopt;
-
-            return value;
-        }
     } //namespace
 
     class NumberField::Editor : public TextField
@@ -225,8 +185,7 @@ namespace vlx::ui
         if(!font)
             return;
 
-        const float rounded = roundTo(m_value, m_decimals);
-        const std::string text = std::format("{:.{}f}", rounded == 0.0f ? 0.0f : rounded, m_decimals);
+        const std::string text = writeNumber(m_value, m_decimals);
         const float textWidth = font->measure(text).x;
         const float free = size.x - textWidth - font->measure(m_suffix).x;
         const float padding = std::clamp(std::floor(free * 0.5f), k_minPadding, k_padding);
@@ -360,7 +319,7 @@ namespace vlx::ui
         if(!keep || !editor.wasEdited())
             return;
 
-        const std::optional<float> value = parse(editor.getText(), m_suffix);
+        const std::optional<float> value = readNumber(editor.getText(), m_suffix);
 
         if(value && change(std::clamp(*value, m_min, m_max)) && onFinished)
             onFinished(m_value);

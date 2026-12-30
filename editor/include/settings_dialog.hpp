@@ -54,7 +54,8 @@ namespace vlx::editor
             Debugging,
             GameLook,
             GameQuality,
-            GameLightProbes
+            GameLightProbes,
+            GameShaders
         };
 
         struct PageText
@@ -86,6 +87,7 @@ namespace vlx::editor
         void addQuality(Page page);
         void addSceneLook();
         void addLightProbes(Page page);
+        void addShaders();
         void addDebugging();
 
         void addGroup(Page page, std::string name);
@@ -116,7 +118,7 @@ namespace vlx::editor
         std::string describeProbes() const;
         std::string describeProbeCache() const;
 
-        static const std::array<PageText, 7> k_pages;
+        static const std::array<PageText, 8> k_pages;
 
         EditorSettings& m_settings;
         engine::SettingsLayers& m_layers;

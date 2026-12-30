@@ -38,13 +38,18 @@ namespace vlx::engine::assets
 
     bool loadTexturePicture(const std::filesystem::path& path, uint32_t side, TexturePicture& out)
     {
-        TextureData texture;
+        TextureData layout;
 
-        if(!loadTexture(path, texture))
+        if(!loadTextureLayout(path, layout))
             return false;
 
-        const uint32_t sourceWidth = texture.width;
-        const uint32_t sourceHeight = texture.height;
+        const MipLevel& smallest = layout.mipmaps.back();
+        const uint32_t largestSide = std::max({side * 2, smallest.width + 1, smallest.height + 1}) - 1;
+        TextureData texture;
+
+        if(!loadSmallTexture(path, largestSide, texture) && !loadTexture(path, texture))
+            return false;
+
         size_t level = 0;
 
         while(level + 1 < texture.mipmaps.size() && std::max(texture.mipmaps[level + 1].width, texture.mipmaps[level + 1].height) >= side)
@@ -54,8 +59,8 @@ namespace vlx::engine::assets
         const std::span<const Pixel> pixels(reinterpret_cast<const Pixel*>(decoded.bytes.data()), size_t{decoded.width} * decoded.height);
 
         out = makePicture({decoded.width, decoded.height, pixels}, side);
-        out.sourceWidth = sourceWidth;
-        out.sourceHeight = sourceHeight;
+        out.sourceWidth = layout.width;
+        out.sourceHeight = layout.height;
         return true;
     }
 

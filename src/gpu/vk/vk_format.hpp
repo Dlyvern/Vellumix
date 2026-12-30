@@ -33,6 +33,7 @@ namespace vlx::gpu::vk
         {
             case CullMode::None: return VK_CULL_MODE_NONE;
             case CullMode::Back: return VK_CULL_MODE_BACK_BIT;
+            case CullMode::Front: return VK_CULL_MODE_FRONT_BIT;
         }
 
         return VK_CULL_MODE_NONE;
@@ -81,6 +82,23 @@ namespace vlx::gpu::vk
                 blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
                 blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
                 blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                break;
+
+            case BlendMode::Tinted:
+                blend.blendEnable = VK_TRUE;
+                blend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+                blend.dstColorBlendFactor = VK_BLEND_FACTOR_SRC1_COLOR;
+                blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+                blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                break;
+
+            case BlendMode::AdditiveHighestAlpha:
+                blend.blendEnable = VK_TRUE;
+                blend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+                blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+                blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                blend.alphaBlendOp = VK_BLEND_OP_MAX;
                 break;
         }
 

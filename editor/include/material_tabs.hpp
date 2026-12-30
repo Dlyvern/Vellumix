@@ -1,14 +1,17 @@
 #ifndef VLX_EDITOR_MATERIAL_TABS_HPP
 #define VLX_EDITOR_MATERIAL_TABS_HPP
 
+#include "asset_pictures.hpp"
 #include "material_document.hpp"
 #include "material_view.hpp"
 #include "preview_view.hpp"
+#include "shader/material_compiler.hpp"
+#include "shader/scene_shaders.hpp"
 
 #include "engine/material_preview_renderer.hpp"
-#include "engine/model_loader.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/ui/button.hpp"
 #include "vellumix/ui/dialog.hpp"
 #include "vellumix/ui/dock_area.hpp"
 #include "vellumix/ui/root.hpp"
@@ -24,7 +27,9 @@ namespace vlx::editor
     struct MaterialTabsDesc
     {
         PreviewDesc preview;
-        engine::ModelLoader& models;
+        AssetPictures& pictures;
+        MaterialCompiler& compiler;
+        SceneShaders& sceneShaders;
         ui::Root& root;
         ui::DockArea& dock;
         ui::DockPanel& viewport;
@@ -51,6 +56,8 @@ namespace vlx::editor
         bool isVisible() const;
         bool isAsking() const;
 
+        std::function<void()> onSaved;
+
     private:
         struct Tab
         {
@@ -66,6 +73,7 @@ namespace vlx::editor
         void ask(std::vector<MaterialView*> views, std::function<void()> onAnswered);
         void saveAsked();
         void answer();
+        void askToTurnNormal(MaterialView& view);
         bool save(MaterialView& view);
 
         void updateCurrent();
@@ -81,6 +89,8 @@ namespace vlx::editor
 
         ui::Dialog* m_changes{nullptr};
         ui::Dialog* m_message{nullptr};
+        ui::Dialog* m_turnNormal{nullptr};
+        ui::Button* m_turnNormalButton{nullptr};
         std::vector<MaterialView*> m_asked;
         std::function<void()> m_onAnswered;
     };

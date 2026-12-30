@@ -52,6 +52,7 @@ namespace vlx::editor
         m_open = engine::assets::loadMaterial(path, material);
         m_path = path;
         m_saved = material;
+        m_glow = {};
         m_history.clear();
         apply({material, MaterialGraph::needsColorNode(material)});
         return m_open;
@@ -82,6 +83,15 @@ namespace vlx::editor
     {
         if(material != m_state.material)
             setState({material, m_state.colorNode || MaterialGraph::needsColorNode(material)}, label);
+    }
+
+    void MaterialDocument::setGlow(const Glow& glow)
+    {
+        m_glow = glow;
+
+        MaterialFile material = m_state.material;
+        material.glow = glow.color * glow.strength;
+        change("Change Glow", material);
     }
 
     void MaterialDocument::addColorNode()
@@ -153,6 +163,11 @@ namespace vlx::editor
     const MaterialFile& MaterialDocument::getSaved() const
     {
         return m_saved;
+    }
+
+    const MaterialDocument::Glow& MaterialDocument::getGlow() const
+    {
+        return m_glow;
     }
 
     MaterialGraph MaterialDocument::getGraph() const
@@ -242,5 +257,15 @@ namespace vlx::editor
     {
         m_state = state;
         ++m_revision;
+
+        const MaterialFile& material = m_state.material;
+
+        if(material.glow == m_glow.color * m_glow.strength)
+            return;
+
+        m_glow.strength = MaterialGraph::getGlowStrength(material);
+
+        if(m_glow.strength > 0.0f)
+            m_glow.color = material.glow / m_glow.strength;
     }
 } //namespace vlx::editor

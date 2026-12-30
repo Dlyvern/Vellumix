@@ -3,14 +3,17 @@
 
 #include "probe_block.hpp"
 #include "probe_cache.hpp"
+#include "probe_fill_result.hpp"
 #include "probe_index.hpp"
 #include "probe_light.hpp"
 
 #include "engine/assets/asset_id.hpp"
+#include "engine/streaming/stream_queue.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -19,15 +22,21 @@
 
 namespace vlx::engine
 {
+    class PackFile;
+
     class ProbeFile
     {
     public:
         using Places = std::vector<ProbeCache::Pictures>;
 
         ProbeFile(const std::filesystem::path& cacheDirectory, assets::AssetId scene);
+        ProbeFile(std::shared_ptr<const PackFile> pack, assets::AssetId scene);
 
         bool writeIndex(const ProbeIndex& index) const;
         std::optional<ProbeIndex> readIndex() const;
+
+        bool writeFill(const ProbeFillResult& fill) const;
+        std::optional<ProbeFillResult> readFill() const;
 
         std::optional<uint64_t> writePhotos(const ProbeKind& kind, const ProbeBlock& block, std::span<const ProbeCache::Pictures> places) const;
         std::optional<uint64_t> writeLights(const ProbeKind& kind, const ProbeBlock& block, const ProbeLighting& lighting, std::span<const ProbeCache::Pictures> places) const;
@@ -46,12 +55,16 @@ namespace vlx::engine
         std::filesystem::path getIndexPath() const;
         std::filesystem::path getPhotoPath(const ProbeKind& kind, const ProbeBlock& block) const;
         std::filesystem::path getLightPath(const ProbeKind& kind, const ProbeBlock& block) const;
+        FilePlace getPhotoPlace(const ProbeKind& kind, const ProbeBlock& block) const;
+        FilePlace getLightPlace(const ProbeKind& kind, const ProbeBlock& block) const;
 
         bool operator==(const ProbeFile&) const = default;
 
     private:
         std::filesystem::path getBlockPath(const ProbeKind& kind, const ProbeBlock& block, std::string_view extension) const;
+        FilePlace getPlace(const std::filesystem::path& file) const;
 
+        std::shared_ptr<const PackFile> m_pack;
         std::filesystem::path m_folder;
     };
 } //namespace vlx::engine

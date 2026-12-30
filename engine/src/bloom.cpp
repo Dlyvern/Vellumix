@@ -39,14 +39,14 @@ namespace vlx::engine
     std::unique_ptr<Bloom> Bloom::create(gpu::Format colorFormat)
     {
         gpu::GraphicsPipelineDesc downsample;
-        downsample.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
-        downsample.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/bloom_downsample.frag.spv");
+        downsample.vertexShader = gpu::loadShader("fullscreen.vert");
+        downsample.fragmentShader = gpu::loadShader("bloom_downsample.frag");
         downsample.colorFormat = colorFormat;
         downsample.depthTest = false;
         downsample.depthWrite = false;
 
         gpu::GraphicsPipelineDesc upsample = downsample;
-        upsample.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/bloom_upsample.frag.spv");
+        upsample.fragmentShader = gpu::loadShader("bloom_upsample.frag");
         upsample.blendMode = gpu::BlendMode::Premultiplied;
 
         if(downsample.vertexShader.empty() || downsample.fragmentShader.empty() || upsample.fragmentShader.empty())
@@ -56,6 +56,12 @@ namespace vlx::engine
         bloom->m_downsamplePipeline = std::move(downsample);
         bloom->m_upsamplePipeline = std::move(upsample);
         return bloom;
+    }
+
+    void Bloom::preparePipelines(gpu::Device& device) const
+    {
+        device.preparePipeline(m_downsamplePipeline);
+        device.preparePipeline(m_upsamplePipeline);
     }
 
     void Bloom::addPasses(graph::RenderGraph& graph, graph::TargetHandle color)

@@ -71,7 +71,7 @@ namespace vlx::engine
         pipelines.opaque.depthBiasSlope = 1.5f;
 
         pipelines.masked = pipelines.opaque;
-        pipelines.masked.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/shadow_masked.frag.spv");
+        pipelines.masked.fragmentShader = gpu::loadShader("shadow_masked.frag");
 
         if(pipelines.opaque.vertexShader.empty() || pipelines.masked.fragmentShader.empty())
             return nullptr;
@@ -89,6 +89,17 @@ namespace vlx::engine
         renderer->m_sunPipelines = std::move(pipelines);
         renderer->m_sunPipelines.addSwaying();
         return renderer;
+    }
+
+    void ShadowRenderer::preparePipelines(gpu::Device& device) const
+    {
+        m_receivers->preparePipelines(device);
+    }
+
+    void ShadowRenderer::addPipelines(LookPipelines& looks) const
+    {
+        looks.addSolid(m_sunPipelines);
+        looks.addSolid(m_localPipelines);
     }
 
     void ShadowRenderer::createTargets(graph::RenderGraph& graph)
@@ -441,7 +452,7 @@ namespace vlx::engine
             {
                 const std::array<math::Frustum, 2> frustums{makeSunFrustum(m_cascadeMatrices[cascade]), m_cascadeCasterFrustums[cascade]};
                 const DetailLimit detail{.error = m_cascadeTexelSizes[cascade]};
-                m_cascadeViews[cascade] = drawList.addView(frustums, detail.at(m_settings.detail), DrawFilter::LightBlockers, counters.getAddress(DrawGroup::SunShadows), eye);
+                m_cascadeViews[cascade] = drawList.addView(frustums, detail.at(m_settings.detail), DrawFilter::SolidObjects, counters.getAddress(DrawGroup::SunShadows), eye);
 
                 if(m_receiversFound)
                     drawList.setReceivers(m_cascadeViews[cascade], m_receivers->getMap(cascade, m_cascadeMatrices[cascade], m_cascadeWidestRadii[cascade]));
@@ -505,7 +516,7 @@ namespace vlx::engine
         {
             const math::Vec4 eye(tile.position, 1.0f);
             const DetailLimit detail{.viewer = tile.position, .errorPerMetre = tile.texelPerMetre};
-            drawList.addView(math::makeFrustum(tile.matrix), detail.at(m_settings.detail), DrawFilter::LightBlockers, counter, eye);
+            drawList.addView(math::makeFrustum(tile.matrix), detail.at(m_settings.detail), DrawFilter::SolidObjects, counter, eye);
         }
 
         if(!drawList.cull(commands, scene))

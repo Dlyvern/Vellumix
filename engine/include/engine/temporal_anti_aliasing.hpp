@@ -2,6 +2,7 @@
 #define VLX_ENGINE_TEMPORAL_ANTI_ALIASING_HPP
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/format.hpp"
 #include "vellumix/gpu/pipeline.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
@@ -19,16 +20,18 @@ namespace vlx::graph
 namespace vlx::engine
 {
     class Camera;
+    class ScreenMotion;
 
     class TemporalAntiAliasing
     {
     public:
         static std::unique_ptr<TemporalAntiAliasing> create(gpu::Format colorFormat);
+        void preparePipelines(gpu::Device& device) const;
 
         TemporalAntiAliasing(const TemporalAntiAliasing&) = delete;
         TemporalAntiAliasing& operator=(const TemporalAntiAliasing&) = delete;
 
-        void addPasses(graph::RenderGraph& graph, graph::TargetHandle color, graph::TargetHandle depth, graph::TargetHandle motion);
+        void addPasses(graph::RenderGraph& graph, graph::TargetHandle color, const ScreenMotion& screenMotion);
 
         void setCamera(const Camera* camera);
         void resetHistory();
@@ -57,8 +60,7 @@ namespace vlx::engine
         gpu::GraphicsPipelineDesc m_blendPipeline;
         gpu::GraphicsPipelineDesc m_sharpenPipeline;
         graph::TargetHandle m_color;
-        graph::TargetHandle m_depth;
-        graph::TargetHandle m_motion;
+        const ScreenMotion* m_screenMotion{nullptr};
         std::array<graph::TargetHandle, 2> m_history;
         uint32_t m_target{0};
         uint32_t m_frame{0};

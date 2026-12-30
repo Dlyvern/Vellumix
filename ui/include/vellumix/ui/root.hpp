@@ -13,6 +13,7 @@
 
 namespace vlx::ui
 {
+    class Dialog;
     class Popup;
     class Tooltip;
 
@@ -25,6 +26,7 @@ namespace vlx::ui
         void handleInput(const platform::Input& input, float scale = 1.0f);
         void draw(Canvas& canvas);
         void closePopups();
+        Dialog* findOpenDialog();
 
         void requestRedraw() override;
         void requestLayout() override;
@@ -70,6 +72,8 @@ namespace vlx::ui
         void focusAt(Widget* target);
         void press(Widget& target);
         void rightClick(Widget& target);
+        void pressMiddle(const platform::Input& input);
+        bool isHolding() const;
         void moveFocus(bool backwards);
         void reveal(Widget& widget) override;
         const Widget* getFocused() const override;
@@ -98,6 +102,7 @@ namespace vlx::ui
         Widget* m_hovered{nullptr};
         Widget* m_pressed{nullptr};
         Widget* m_rightPressed{nullptr};
+        Widget* m_middlePressed{nullptr};
         Widget* m_focused{nullptr};
         Widget* m_lastClicked{nullptr};
         Widget* m_dragSource{nullptr};

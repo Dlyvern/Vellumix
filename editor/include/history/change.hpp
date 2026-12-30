@@ -33,6 +33,8 @@ namespace vlx::editor::history
         /// @param newer A change recorded later in the same open step.
         /// @return true if @p newer was merged and can be discarded, false if it must be stored separately.
         virtual bool absorb(const Change& newer) = 0;
+
+        virtual bool hasTarget() const { return true; }
     };
 } //vlx::editor::history
 

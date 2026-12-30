@@ -33,6 +33,7 @@ namespace vlx::engine::assets
     {
     public:
         explicit BinaryWriter(const std::filesystem::path& path);
+        explicit BinaryWriter(std::vector<std::byte>& bytes);
         ~BinaryWriter();
         BinaryWriter(const BinaryWriter&) = delete;
         BinaryWriter& operator=(const BinaryWriter&) = delete;
@@ -62,6 +63,7 @@ namespace vlx::engine::assets
         void writeText(std::string_view text);
         void writeChecksum();
 
+        bool isGood() const;
         bool finish();
 
     private:
@@ -70,6 +72,7 @@ namespace vlx::engine::assets
         std::filesystem::path m_path;
         std::filesystem::path m_temporary;
         std::ofstream m_stream;
+        std::vector<std::byte>* m_bytes{nullptr};
         uint64_t m_checksum{0};
         bool m_finished{false};
     };
@@ -113,6 +116,7 @@ namespace vlx::engine::assets
 
         bool isGood() const;
         float getReadShare() const;
+        uint64_t getPosition() const;
         bool finish();
 
     private:

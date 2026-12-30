@@ -88,6 +88,7 @@ namespace vlx::ui
         const Theme& theme = getTheme();
         const bool enabled = isEnabled();
         const bool accent = enabled && m_style == ButtonStyle::Accent;
+        const bool danger = enabled && m_style == ButtonStyle::Danger;
         Color background = accent ? theme.accent : theme.frame;
 
         if(m_pressed)
@@ -98,12 +99,14 @@ namespace vlx::ui
         canvas.drawRect({}, getSize(), background, theme.radius);
 
         if(!accent)
-            canvas.drawBorder({}, getSize(), theme.border, 1.0f, theme.radius);
+            canvas.drawBorder({}, getSize(), danger ? theme.danger : theme.border, 1.0f, theme.radius);
 
         Color color = enabled ? theme.text : theme.textDim;
 
         if(accent)
             color = theme.accentText;
+        else if(danger)
+            color = theme.danger;
 
         if(m_icon && m_text.empty())
         {

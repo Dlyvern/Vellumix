@@ -31,6 +31,14 @@ namespace vlx::core
         return static_cast<uint32_t>(m_threads.size());
     }
 
+    uint32_t ThreadPool::chooseThreadCount()
+    {
+        constexpr uint32_t k_maxThreads = 8;
+
+        const uint32_t cores = std::thread::hardware_concurrency();
+        return std::clamp(cores, 2u, k_maxThreads + 1) - 1;
+    }
+
     void ThreadPool::enqueue(std::function<void()> task)
     {
         {

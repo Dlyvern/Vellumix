@@ -193,7 +193,7 @@ namespace vlx::engine
             const std::array<math::Frustum, 2> frustums{makeStripFrustum(run.firstStrip, run.stripCount), m_airCasters};
             const std::span<const math::Frustum> used(frustums.data(), run.onlyVisibleAir ? 2 : 1);
 
-            run.view = drawList.addView(used, limit.at(detail), DrawFilter::LightBlockers, counters.getAddress(DrawGroup::WideSunShadows), eye);
+            run.view = drawList.addView(used, limit.at(detail), DrawFilter::SolidObjects, counters.getAddress(DrawGroup::WideSunShadows), eye);
         }
     }
 

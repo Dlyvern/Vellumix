@@ -1,0 +1,58 @@
+cmake_minimum_required(VERSION 3.29)
+
+set(configuration @configuration@)
+set(sdk ${CMAKE_CURRENT_LIST_DIR})
+file(REAL_PATH "${PROJECT}" PROJECT)
+
+set(build ${PROJECT}/.vlxcache/scripts/build/${configuration})
+set(place "${PROJECT}\n${sdk}")
+set(configured "")
+
+if(CMAKE_HOST_WIN32)
+    string(MD5 name "${build}")
+    set(ENV{_MSPDBSRV_ENDPOINT_} ${name})
+    set(ENV{MSBUILDDISABLENODEREUSE} 1)
+    set(ENV{VSLANG} 1033)
+    execute_process(COMMAND cmd /c chcp 65001 OUTPUT_QUIET)
+endif()
+
+file(MAKE_DIRECTORY ${build})
+file(LOCK ${build} DIRECTORY GUARD PROCESS)
+
+set(flags ${PROJECT}/compile_flags.txt)
+set(headers "-I${sdk}/include")
+set(old_flags "")
+
+if(EXISTS ${flags})
+    file(READ ${flags} old_flags)
+    string(REGEX REPLACE "-I[^\n]*/sdk/include" "${headers}" new_flags "${old_flags}")
+else()
+    set(definitions @definitions@)
+    list(TRANSFORM definitions PREPEND -D)
+    list(JOIN definitions "\n" definitions)
+    set(new_flags "-std=c++20\n${definitions}\n${headers}\n")
+endif()
+
+if(NOT new_flags STREQUAL old_flags)
+    file(WRITE ${flags} "${new_flags}")
+endif()
+
+if(EXISTS ${build}/configured.txt)
+    file(READ ${build}/configured.txt configured)
+endif()
+
+if(NOT configured STREQUAL place)
+    execute_process(COMMAND ${CMAKE_COMMAND} --fresh -S ${PROJECT} -B ${build} -DVellumix_DIR=${sdk} RESULT_VARIABLE result)
+
+    if(NOT result EQUAL 0)
+        cmake_language(EXIT 1)
+    endif()
+
+    file(WRITE ${build}/configured.txt "${place}")
+endif()
+
+execute_process(COMMAND ${CMAKE_COMMAND} --build ${build} --config ${configuration} RESULT_VARIABLE result)
+
+if(NOT result EQUAL 0)
+    cmake_language(EXIT 1)
+endif()

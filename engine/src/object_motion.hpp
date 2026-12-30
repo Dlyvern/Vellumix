@@ -3,6 +3,7 @@
 
 #include "draw_list.hpp"
 #include "gpu_draw_list.hpp"
+#include "look_pipelines.hpp"
 #include "render_scene.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
@@ -22,7 +23,9 @@ namespace vlx::engine
         ObjectMotion(const ObjectMotion&) = delete;
         ObjectMotion& operator=(const ObjectMotion&) = delete;
 
+        void addPipelines(LookPipelines& looks) const;
         void setViewProjection(const math::Mat4& viewProjection);
+        uint64_t writeData(gpu::CommandList& commands, const RenderScene& scene) const;
         void draw(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList, uint32_t view, const math::Mat4& jitteredViewProjection) const;
 
     private:

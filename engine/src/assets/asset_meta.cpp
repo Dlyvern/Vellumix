@@ -22,6 +22,7 @@ namespace vlx::engine::assets
 
         constexpr JsonOptions<DetailLevel, 4> k_details{{{"full", DetailLevel::Full}, {"high", DetailLevel::High}, {"normal", DetailLevel::Normal}, {"low", DetailLevel::Low}}};
         constexpr JsonOptions<SpecularPacking, 2> k_packings{{{"occlusionRoughnessMetal", SpecularPacking::OcclusionRoughnessMetal}, {"ordinary", SpecularPacking::Ordinary}}};
+        constexpr JsonOptions<gpu::TextureTiling, 4> k_tilings{{{"repeat", gpu::TextureTiling::Repeat}, {"onlySideways", gpu::TextureTiling::OnlySideways}, {"onlyUpDown", gpu::TextureTiling::OnlyUpDown}, {"off", gpu::TextureTiling::Off}}};
 
         ImportSettings readImportSettings(const nlohmann::json& json)
         {
@@ -156,6 +157,8 @@ namespace vlx::engine::assets
             out.textureSettings.compressed = compressed != json.end() ? std::optional(compressed->get<bool>()) : std::nullopt;
             out.textureSettings.flipGreen = json.value("flipGreen", false);
             out.textureSettings.maximumSize = std::max(json.value("maximumSize", k_fullSize), 1u);
+            out.textureSettings.tiling = readOption(json, "tiling", k_tilings).value_or(gpu::TextureTiling::Repeat);
+            out.textureSettings.alwaysFullSize = json.value("alwaysFullSize", false);
             return true;
         }
         catch(const std::exception& error)
@@ -184,6 +187,12 @@ namespace vlx::engine::assets
 
         if(meta.textureSettings.maximumSize != k_fullSize)
             json["maximumSize"] = meta.textureSettings.maximumSize;
+
+        if(meta.textureSettings.tiling != gpu::TextureTiling::Repeat)
+            json["tiling"] = getOptionText(meta.textureSettings.tiling, k_tilings);
+
+        if(meta.textureSettings.alwaysFullSize)
+            json["alwaysFullSize"] = true;
 
         if(saveJson(path, json))
             return true;

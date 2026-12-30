@@ -45,6 +45,7 @@ namespace vlx::engine
         Entity getParent() const;
         size_t getSiblingIndex() const;
         size_t getChildCount() const;
+        Entity getChild(size_t index) const;
         bool isInside(Entity ancestor) const;
 
         template<typename Fn> void eachChild(Fn&& fn) const;
@@ -88,6 +89,8 @@ namespace vlx::engine
         void eachEntity(Fn&& fn);
 
         template<typename Fn> void eachRoot(Fn&& fn);
+        size_t getRootCount() const;
+        Entity getRoot(size_t index);
 
         void setActiveCamera(Entity camera);
         Entity getActiveCamera();

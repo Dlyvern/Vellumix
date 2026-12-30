@@ -1,8 +1,10 @@
 #include "engine/assets/material_file.hpp"
 
+#include "engine/assets/file_name.hpp"
+
 #include "assets/asset_json.hpp"
-#include "assets/file_name.hpp"
 #include "assets/parallel_files.hpp"
+#include "assets/shader_json.hpp"
 #include "json_number.hpp"
 
 #include "vellumix/core/log.hpp"
@@ -38,6 +40,28 @@ namespace vlx::engine::assets
         }};
     } //namespace
 
+    std::vector<AssetReference> MaterialFile::getTextures() const
+    {
+        std::vector<AssetReference> textures;
+
+        for(const auto& [name, texture] : k_textures)
+        {
+            if(const std::optional<AssetReference>& reference = this->*texture)
+                textures.push_back(*reference);
+        }
+
+        if(!shader)
+            return textures;
+
+        for(const ShaderNode& node : shader->getNodes())
+        {
+            if(node.texture)
+                textures.push_back(*node.texture);
+        }
+
+        return textures;
+    }
+
     bool loadMaterial(const std::filesystem::path& path, MaterialFile& out)
     {
         std::ifstream stream(path);
@@ -65,7 +89,13 @@ namespace vlx::engine::assets
             material.surface = readOption(json, "surface", k_surfaceOptions).value_or(material.surface);
             material.alphaCutoff = readShare("alphaCutoff", material.alphaCutoff);
             material.doubleSided = json.value("doubleSided", material.doubleSided);
-            material.transparent = json.value("transparent", material.transparent);
+            material.opacity = readShare("opacity", material.opacity);
+            material.tint = readColor(json, "tint", material.tint);
+            material.refraction = std::clamp(json.value("refraction", material.refraction), k_weakestRefraction, k_strongestRefraction);
+            material.thickness = std::clamp(json.value("thickness", material.thickness), 0.0f, k_largestThickness);
+
+            if(json.value("transparent", false))
+                material.surface = AlphaMode::Translucent;
 
             const auto color = json.value("color", std::array{1.0f, 1.0f, 1.0f, 1.0f});
             material.color = {color[0], color[1], color[2], color[3]};
@@ -78,6 +108,9 @@ namespace vlx::engine::assets
             material.subsurfaceColor = readColor(json, "subsurfaceColor", material.subsurfaceColor);
             material.flutter = readShare("flutter", material.flutter);
 
+            const auto repeat = json.value("repeat", std::array{1.0f, 1.0f});
+            material.repeat = {std::clamp(repeat[0], k_smallestRepeat, k_largestRepeat), std::clamp(repeat[1], k_smallestRepeat, k_largestRepeat)};
+
             const nlohmann::json textures = json.value("textures", nlohmann::json::object());
 
             for(const auto& [name, texture] : k_textures)
@@ -86,6 +119,7 @@ namespace vlx::engine::assets
                     material.*texture = readReference(*found);
             }
 
+            material.shader = readShader(json);
             out = std::move(material);
             return true;
         }
@@ -104,7 +138,10 @@ namespace vlx::engine::assets
         json["surface"] = getOptionText(material.surface, k_surfaceOptions);
         json["alphaCutoff"] = toNumber(material.alphaCutoff);
         json["doubleSided"] = material.doubleSided;
-        json["transparent"] = material.transparent;
+        json["opacity"] = toNumber(material.opacity);
+        json["tint"] = toJson(material.tint);
+        json["refraction"] = toNumber(material.refraction);
+        json["thickness"] = toNumber(material.thickness);
 
         json["color"] = {toNumber(material.color.r), toNumber(material.color.g), toNumber(material.color.b), toNumber(material.color.a)};
         json["roughness"] = toNumber(material.roughness);
@@ -115,12 +152,16 @@ namespace vlx::engine::assets
         json["subsurface"] = toNumber(material.subsurface);
         json["subsurfaceColor"] = toJson(material.subsurfaceColor);
         json["flutter"] = toNumber(material.flutter);
+        json["repeat"] = {toNumber(material.repeat.x), toNumber(material.repeat.y)};
 
         for(const auto& [name, texture] : k_textures)
         {
             if(const std::optional<AssetReference>& reference = material.*texture)
                 writeReference(*reference, json["textures"][name]);
         }
+
+        if(material.shader)
+            writeShader(*material.shader, json);
 
         if(saveJson(path, json))
             return true;

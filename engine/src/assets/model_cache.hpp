@@ -7,6 +7,7 @@
 #include "engine/assets/model_data.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -31,11 +32,8 @@ namespace vlx::engine::assets
 
         bool load(const ModelCacheKey& key, const std::filesystem::path& source, ModelData& out, const std::function<void(float)>& onProgress = {}) const;
         bool save(const ModelCacheKey& key, const std::filesystem::path& source, const ModelData& model) const;
+        uint64_t findFileSize(AssetId id) const;
         size_t removeOutdated(const std::unordered_set<AssetId>& existing) const;
-
-    private:
-        static void writeKey(BinaryWriter& writer, const ModelCacheKey& key);
-        static ModelCacheKey readKey(BinaryReader& reader);
 
         static void writeMesh(BinaryWriter& writer, const PackedMesh& mesh);
         static PackedMesh readMesh(BinaryReader& reader);
@@ -45,6 +43,10 @@ namespace vlx::engine::assets
 
         static void writeMaterial(BinaryWriter& writer, const MaterialData& material);
         static MaterialData readMaterial(BinaryReader& reader);
+
+    private:
+        static void writeKey(BinaryWriter& writer, const ModelCacheKey& key);
+        static ModelCacheKey readKey(BinaryReader& reader);
 
         static bool isComplete(const ModelData& model);
         static bool hasAllTextures(const ModelData& model);

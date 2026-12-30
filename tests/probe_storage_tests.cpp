@@ -7,6 +7,7 @@
 #include "probe_cache.hpp"
 #include "probe_faces.hpp"
 #include "probe_file.hpp"
+#include "probe_fill_result.hpp"
 #include "probe_index.hpp"
 #include "probe_light.hpp"
 #include "probe_storage.hpp"
@@ -18,6 +19,7 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -498,6 +500,36 @@ namespace vlx::tests
         scene.load({k_first, k_coarse});
         CHECK(scene.findWord(k_first) == 10);
         CHECK(scene.findWord(k_coarse) == 20);
+    }
+
+    TEST_CASE("Light probe storage: the list of a finished fill is saved after its photos, and Save As takes it along")
+    {
+        SavedScene scene;
+        scene.photograph(k_first, 10);
+        scene.photograph(k_coarse, 20);
+        scene.startSaving();
+
+        engine::ProbeFillResult fill{.kind = scene.kind, .scene = scene.look};
+        fill.add(std::array{k_first, k_coarse});
+        scene.storage->saveFill(fill);
+        CHECK(scene.storage->isWriting());
+        scene.finishSaving();
+
+        const std::optional<engine::ProbeFillResult> saved = scene.file.readFill();
+        REQUIRE(saved);
+        CHECK(saved->kind == scene.kind);
+        CHECK(saved->scene == scene.look);
+        CHECK(saved->getPlaceCount() == 2);
+        CHECK(saved->countMissing(scene.getIndex()) == 0);
+
+        scene.forget(getAreaAround(k_first));
+        CHECK(saved->countMissing(scene.getIndex()) == 1);
+
+        const ProbeFile copy(scene.folder.getPath(), k_otherScene);
+        scene.storage->moveTo(copy);
+        scene.save();
+        REQUIRE(copy.readFill());
+        CHECK(copy.readFill()->getPlaceCount() == 2);
     }
 
     TEST_CASE("Light probe storage: closing a scene finishes what is still being saved")

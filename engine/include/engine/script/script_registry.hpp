@@ -12,6 +12,11 @@
 #include <utility>
 #include <vector>
 
+namespace vlx::engine
+{
+    class GameLibraries;
+} //namespace vlx::engine
+
 namespace vlx::engine::script
 {
     class ScriptRegistry
@@ -30,11 +35,22 @@ namespace vlx::engine::script
         std::vector<std::string> getNames() const;
 
     private:
+        friend class engine::GameLibraries;
+
         using Factory = std::function<std::unique_ptr<Script>()>;
 
-        void addFactory(std::string name, Factory factory);
+        struct Entry
+        {
+            Factory create;
+            const void* owner{nullptr};
+        };
 
-        std::map<std::string, Factory, std::less<>> m_factories;
+        void addFactory(std::string name, Factory factory);
+        void setOwner(const void* owner);
+        void removeOwner(const void* owner);
+
+        std::map<std::string, Entry, std::less<>> m_entries;
+        const void* m_owner{nullptr};
     };
 
 } //namespace vlx::engine::script

@@ -58,6 +58,7 @@ namespace vlx::engine::assets
         uint32_t indexOffset{0};
         uint32_t indexCount{0};
         uint32_t materialIndex{k_noMaterial};
+        float textureDensity{0.0f};
         GroupRange groups;
         std::vector<MeshLevel> levels;
     };

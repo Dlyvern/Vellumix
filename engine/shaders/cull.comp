@@ -75,12 +75,10 @@ void main()
 
     if(item.levelCount > 0u && isVisible(view, bounds) && isShadowSeen(view, bounds) && (drawFilter != k_onlyMovedObjects || sways(item) || hasMoved(object)))
     {
-        bool skipped = drawFilter == k_onlyLightBlockers && (item.flags & k_transparent) != 0u;
-
         if((item.flags & k_startsObject) != 0u)
             atomicAdd(s_objects, 1u);
 
-        if(!skipped)
+        if((item.flags & k_translucent) == 0u)
         {
             uint level = chooseLevel(view, item, object);
 

@@ -61,6 +61,7 @@ namespace vlx::editor
         void showLook(const ui::TextureLook& look);
         void showToolbar();
         std::string getSizeText() const;
+        std::string getLoadedText() const;
         std::string getUseText() const;
         std::string getFormatText() const;
 
@@ -70,9 +71,11 @@ namespace vlx::editor
         TextureDocument m_document;
         std::unique_ptr<gpu::Texture> m_texture;
         bool m_modelsWereLoading{false};
+        engine::TextureId m_loadedTexture;
 
         ui::Label* m_path{nullptr};
         std::array<ui::Button*, 5> m_channels{};
+        ui::Button* m_copies{nullptr};
         ui::Widget* m_levels{nullptr};
         ui::Slider* m_level{nullptr};
         ui::Label* m_levelText{nullptr};

@@ -361,6 +361,15 @@ namespace vlx::ui
         showColor();
     }
 
+    void ColorPicker::open()
+    {
+        if(!m_popup)
+            createPopup();
+
+        showColor();
+        m_popup->openBelow();
+    }
+
     Color ColorPicker::getColor() const
     {
         return m_color;
@@ -452,15 +461,6 @@ namespace vlx::ui
             open();
 
         return true;
-    }
-
-    void ColorPicker::open()
-    {
-        if(!m_popup)
-            createPopup();
-
-        showColor();
-        m_popup->openBelow();
     }
 
     void ColorPicker::createPopup()

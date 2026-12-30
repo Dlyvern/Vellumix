@@ -33,7 +33,7 @@ namespace vlx::editor::tools
     class TestMode;
     class ToolRegistry;
 
-    void addFrameTools(ToolRegistry& tools, TestMode& testMode, const Editor& editor, EditorCamera& camera, const ViewportCapture& capture, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const core::CpuProfiler& profiler, const platform::Window& window);
+    void addFrameTools(ToolRegistry& tools, TestMode& testMode, Editor& editor, EditorCamera& camera, const ViewportCapture& capture, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const core::CpuProfiler& profiler, const platform::Window& window);
 } //namespace vlx::editor::tools
 
 #endif //VLX_EDITOR_TOOLS_FRAME_TOOLS_HPP

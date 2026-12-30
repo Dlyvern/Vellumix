@@ -1,6 +1,7 @@
 #ifndef VLX_EDITOR_MATERIAL_NODES_HPP
 #define VLX_EDITOR_MATERIAL_NODES_HPP
 
+#include "asset_pictures.hpp"
 #include "material_document.hpp"
 #include "material_graph.hpp"
 #include "texture_picker.hpp"
@@ -27,10 +28,11 @@ namespace vlx::editor
     class MaterialNodes : public ui::Widget
     {
     public:
-        MaterialNodes(MaterialDocument& document, engine::assets::AssetDatabase& database, const TexturePictures& pictures);
+        MaterialNodes(MaterialDocument& document, engine::assets::AssetDatabase& database, const TexturePictures& pictures, AssetPictures& assetPictures);
 
         void reset();
         void update();
+        void updatePicker();
         void showAll();
         void focus();
 
@@ -67,7 +69,8 @@ namespace vlx::editor
         void showNew(MaterialNode node);
         void reportSelection();
         void removeMissing(const MaterialGraph& graph);
-        void showNode(const MaterialGraph::Node& node);
+        void showNode(const MaterialGraph& graph, const MaterialGraph::Node& node);
+        void showInput(ui::NodePin& shown, const MaterialGraph::Pin& pin, bool isJoined);
         void showPicture(MaterialNode node);
         void showWires(const MaterialGraph& graph);
 

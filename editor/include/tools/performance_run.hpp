@@ -48,7 +48,7 @@ namespace vlx::editor::tools
             float minZoneMs{0.05f};
         };
 
-        PerformanceRun(Desc desc, std::unique_ptr<TestMode::Session> session, const Editor& editor, EditorCamera& camera, const ViewportCapture& capture, const graph::RenderGraph& renderGraph, const core::CpuProfiler& profiler, const platform::Window& window);
+        PerformanceRun(Desc desc, std::unique_ptr<TestMode::Session> session, Editor& editor, EditorCamera& camera, const ViewportCapture& capture, const graph::RenderGraph& renderGraph, const core::CpuProfiler& profiler, const platform::Window& window);
 
         std::optional<ToolResult> update();
 
@@ -89,7 +89,7 @@ namespace vlx::editor::tools
 
         Desc m_desc;
         std::unique_ptr<TestMode::Session> m_session;
-        const Editor& m_editor;
+        Editor& m_editor;
         EditorCamera& m_camera;
         const ViewportCapture& m_capture;
         const graph::RenderGraph& m_renderGraph;
@@ -97,6 +97,7 @@ namespace vlx::editor::tools
         const platform::Window& m_window;
 
         bool m_started{false};
+        bool m_waitsForTextures{false};
         size_t m_view{0};
         uint64_t m_firstFrame{0};
         uint64_t m_lastFrame{0};

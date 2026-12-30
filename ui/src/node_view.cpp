@@ -1,9 +1,13 @@
 #include "vellumix/ui/node_view.hpp"
 
 #include "icons.hpp"
+#include "number_text.hpp"
+#include "rename_field.hpp"
 #include "shorten.hpp"
 
+#include "vellumix/platform/input.hpp"
 #include "vellumix/ui/canvas.hpp"
+#include "vellumix/ui/color_picker.hpp"
 #include "vellumix/ui/font.hpp"
 
 #include <algorithm>
@@ -32,6 +36,8 @@ namespace vlx::ui
         constexpr float k_pinRadius = 5.0f;
         constexpr float k_pinRing = 2.0f;
         constexpr float k_openPinWidth = 1.5f;
+        constexpr float k_pinReach = 12.0f;
+        constexpr float k_minPinReach = 7.0f;
         constexpr float k_wireWidth = 2.0f;
         constexpr float k_minWireBend = 24.0f;
         constexpr float k_maxWireBend = 120.0f;
@@ -42,10 +48,16 @@ namespace vlx::ui
         constexpr uint8_t k_disabledAlpha = 110;
 
         constexpr float k_minZoom = 0.3f;
+        constexpr float k_failedBorder = 2.0f;
 
-        float measureText(const Font& font, const std::string& text)
+        constexpr float k_numberPadding = 6.0f;
+        constexpr float k_numberHeight = 18.0f;
+        constexpr float k_minFieldWidth = 64.0f;
+        constexpr float k_fieldMargin = 3.0f;
+
+        float measureText(const Font* font, const std::string& text)
         {
-            return text.empty() ? 0.0f : std::ceil(font.measure(text).x);
+            return !font || text.empty() ? 0.0f : std::ceil(font->measure(text).x);
         }
 
         bool isInside(math::Vec2 point, math::Vec2 corner, math::Vec2 size)
@@ -55,6 +67,33 @@ namespace vlx::ui
         }
     } //namespace
 
+    class NodeView::Swatch : public ColorPicker
+    {
+    public:
+        Swatch()
+        {
+            setIgnoresMouse(true);
+        }
+
+    protected:
+        void onDraw(Canvas& canvas) override {}
+
+        bool acceptsTabFocus() const override
+        {
+            return false;
+        }
+
+        void onFocusGained() override
+        {
+            getParent()->requestFocus();
+        }
+    };
+
+    std::string NodeNumber::getText() const
+    {
+        return prefix + writeNumber(value, decimals);
+    }
+
     NodePin::NodePin(const NodeBox& box, std::string name, size_t row, bool output) : m_box(box), m_name(std::move(name)), m_row(row), m_output(output)
     {
 
@@ -62,10 +101,21 @@ namespace vlx::ui
 
     void NodePin::setValue(std::string value)
     {
-        if(value == m_value)
+        if(!m_number && value == m_value)
             return;
 
         m_value = std::move(value);
+        m_number.reset();
+        m_box.m_view.requestRedraw();
+    }
+
+    void NodePin::setNumber(const NodeNumber& number)
+    {
+        if(m_number == number)
+            return;
+
+        m_value = number.getText();
+        m_number = number;
         m_box.m_view.requestRedraw();
     }
 
@@ -78,6 +128,15 @@ namespace vlx::ui
         m_box.m_view.requestRedraw();
     }
 
+    void NodePin::setColor(std::optional<Color> color)
+    {
+        if(color == m_color)
+            return;
+
+        m_color = color;
+        m_box.m_view.requestRedraw();
+    }
+
     const std::string& NodePin::getName() const
     {
         return m_name;
@@ -86,6 +145,11 @@ namespace vlx::ui
     const std::string& NodePin::getValue() const
     {
         return m_value;
+    }
+
+    const std::optional<NodeNumber>& NodePin::getNumber() const
+    {
+        return m_number;
     }
 
     bool NodePin::isEnabled() const
@@ -169,6 +233,15 @@ namespace vlx::ui
         m_view.requestRedraw();
     }
 
+    void NodeBox::setFailed(bool failed)
+    {
+        if(failed == m_failed)
+            return;
+
+        m_failed = failed;
+        m_view.requestRedraw();
+    }
+
     const std::string& NodeBox::getTitle() const
     {
         return m_title;
@@ -194,6 +267,16 @@ namespace vlx::ui
         return m_picture && m_pictureShown;
     }
 
+    bool NodeBox::isFailed() const
+    {
+        return m_failed;
+    }
+
+    float NodeView::getBoxHeight(size_t rows)
+    {
+        return k_titleHeight + k_rowHeight * static_cast<float>(rows) + k_bottomPadding;
+    }
+
     NodeBox& NodeView::addBox(std::string title)
     {
         m_boxes.push_back(std::make_unique<NodeBox>(*this, std::move(title)));
@@ -211,9 +294,28 @@ namespace vlx::ui
         if(m_draggedBox == &box)
         {
             m_draggedBox = nullptr;
-            m_grab.reset();
-            m_pictureClick.reset();
+            m_click.reset();
         }
+
+        if(m_coloredBox == &box)
+        {
+            m_coloredBox = nullptr;
+            m_swatch->setVisible(false);
+        }
+
+        const auto isOnBox = [&box](const NodePin* pin) { return pin && &pin->m_box == &box; };
+
+        if(m_pull && (isOnBox(m_pull->from) || isOnBox(m_pull->oldInput) || isOnBox(m_pull->target)))
+            m_pull.reset();
+
+        if(m_numberDrag && isOnBox(m_numberDrag->pin))
+            m_numberDrag.reset();
+
+        if(isOnBox(m_hoveredNumber))
+            clearHover();
+
+        if(isOnBox(m_typedPin))
+            finishTyping(false);
 
         std::erase_if(m_boxes, [&box](const auto& other) { return other.get() == &box; });
         requestRedraw();
@@ -221,13 +323,26 @@ namespace vlx::ui
 
     void NodeView::connect(const NodePin& output, const NodePin& input)
     {
+        disconnect(input);
         m_wires.push_back({&output, &input});
+    }
+
+    void NodeView::disconnect(const NodePin& input)
+    {
+        std::erase_if(m_wires, [&input](const Wire& wire) { return wire.input == &input; });
         requestRedraw();
     }
 
     void NodeView::clearWires()
     {
         m_wires.clear();
+        requestRedraw();
+    }
+
+    void NodeView::setWiresEditable(bool editable)
+    {
+        m_wiresEditable = editable;
+        m_pull.reset();
         requestRedraw();
     }
 
@@ -258,9 +373,8 @@ namespace vlx::ui
 
         const math::Vec2 space = (getSize() - k_margin * 2.0f) / (max - min);
         m_zoom = std::clamp(std::min(space.x, space.y), k_minZoom, 1.0f);
-        m_scroll = -glm::round((min + max) * 0.5f * m_zoom);
+        setScroll((min + max) * -0.5f * m_zoom);
         m_fittedSize = getSize();
-        requestRedraw();
     }
 
     void NodeView::scrollTo(const NodeBox& box)
@@ -273,14 +387,17 @@ namespace vlx::ui
         math::Vec2 move = glm::min(getSize() - max, math::Vec2(0.0f));
         move += glm::max(-(min + move), math::Vec2(0.0f));
 
-        m_scroll += glm::round(move);
-        m_fittedSize.reset();
-        requestRedraw();
+        setScroll(m_scroll + move);
     }
 
     const NodeBox* NodeView::getSelected() const
     {
         return m_selected;
+    }
+
+    const NodeBox* NodeView::getDragged() const
+    {
+        return m_draggedBox;
     }
 
     float NodeView::getZoom() const
@@ -299,7 +416,7 @@ namespace vlx::ui
         if(!font || box.m_width > 0.0f)
             return size;
 
-        size.x = std::max(size.x, measureText(*font, box.m_title) + k_sidePadding * 2.0f + (box.m_picture ? k_arrowWidth : 0.0f));
+        size.x = std::max(size.x, measureText(font, box.m_title) + k_sidePadding * 2.0f + (box.m_picture ? k_arrowWidth : 0.0f));
 
         for(size_t row = 0; row < rows; ++row)
         {
@@ -310,8 +427,10 @@ namespace vlx::ui
                 if(row >= pins->size())
                     continue;
 
-                for(const std::string* text : {&(*pins)[row]->m_name, &(*pins)[row]->m_value})
-                    width += text->empty() ? 0.0f : measureText(*font, *text) + k_textGap;
+                const NodePin& pin = *(*pins)[row];
+
+                for(const std::string& text : {pin.m_name, getShownValue(pin)})
+                    width += text.empty() ? 0.0f : measureText(font, text) + k_textGap;
             }
 
             if(row == 0 && box.m_color)
@@ -339,6 +458,8 @@ namespace vlx::ui
 
         if(m_fittedSize && *m_fittedSize != getSize())
             showAll();
+
+        placeFields();
     }
 
     void NodeView::onDraw(Canvas& canvas)
@@ -348,10 +469,19 @@ namespace vlx::ui
         drawGrid(canvas);
 
         for(const Wire& wire : m_wires)
-            drawWire(canvas, wire);
+        {
+            if(!m_pull || wire.input != m_pull->oldInput)
+                drawWire(canvas, getPinCenter(*wire.output), getPinCenter(*wire.input), wire.output->m_color.value_or(getTheme().textDim));
+        }
 
         for(const auto& box : m_boxes)
             drawBox(canvas, *box);
+
+        if(m_pull)
+            drawPulledWire(canvas);
+
+        if(m_pull && !m_pull->problem.empty())
+            drawProblem(canvas);
 
         if(m_dropPosition)
             drawDropTarget(canvas, findBox(*m_dropPosition));
@@ -365,66 +495,116 @@ namespace vlx::ui
         constexpr float k_step = 1.15f;
         constexpr float k_almostFull = 0.99f;
 
-        if(m_grab)
+        if(m_draggedBox || m_numberDrag || m_pull || m_pan)
             return true;
 
         const math::Vec2 place = toPlace(position);
         const float zoom = std::max(m_zoom * std::pow(k_step, delta), k_minZoom);
 
         m_zoom = zoom > k_almostFull ? 1.0f : zoom;
-        m_scroll += glm::round(position - toView(place));
-        m_fittedSize.reset();
-        requestRedraw();
+        setScroll(m_scroll + position - toView(place));
         return true;
     }
 
     void NodeView::onMousePress(math::Vec2 position)
     {
+        if(const NodePin* pin = m_wiresEditable ? findPin(position) : nullptr)
+        {
+            startPull(*pin, position);
+            return;
+        }
+
         NodeBox* box = findBox(position);
 
         if(box && isOnArrow(*box, position))
         {
             box->setPictureShown(!box->m_pictureShown);
-            updateTooltip(position);
+            updateHover(position);
             return;
         }
 
-        m_draggedBox = box;
-        m_grab = box ? toPlace(position) - box->m_position : position - m_scroll;
+        if(NodePin* pin = findNumber(position))
+        {
+            m_numberDrag = NumberDrag{pin, *pin->m_number, position.x, pin->m_number->value};
+        }
+        else if(box)
+        {
+            m_draggedBox = box;
+            m_dragStart = box->m_position;
+            m_grab = toPlace(position) - box->m_position;
 
-        if(box && isOnPicture(*box, position))
-            m_pictureClick = position;
+            if(isOnPicture(*box, position) || isOnColor(*box, position))
+                m_click = position;
+        }
 
         select(box);
     }
 
     void NodeView::onMouseMove(math::Vec2 position)
     {
-        updateTooltip(position);
+        updateHover(position);
 
-        if(!m_grab || (m_pictureClick && glm::distance(position, *m_pictureClick) < k_dragDistance))
+        if(m_pull)
+        {
+            movePull(position);
+            return;
+        }
+
+        if(m_numberDrag)
+        {
+            dragNumber(position.x);
+            return;
+        }
+
+        if(!m_draggedBox || (m_click && glm::distance(position, *m_click) < k_dragDistance))
             return;
 
-        m_pictureClick.reset();
+        m_click.reset();
         m_fittedSize.reset();
-
-        if(m_draggedBox)
-            m_draggedBox->setPosition(glm::round(toPlace(position) - *m_grab));
-        else
-            m_scroll = glm::round(position - *m_grab);
-
-        requestRedraw();
+        m_draggedBox->setPosition(glm::round(toPlace(position) - m_grab));
     }
 
     void NodeView::onMouseRelease(bool inside)
     {
-        const NodeBox* clicked = m_pictureClick && inside ? m_draggedBox : nullptr;
-        m_draggedBox = nullptr;
-        m_grab.reset();
-        m_pictureClick.reset();
+        if(m_pull)
+        {
+            finishPull(inside);
+            return;
+        }
 
-        if(clicked && onPictureClicked)
-            onPictureClicked(*clicked, getPictureCorner(*clicked) + math::Vec2(0.0f, k_pictureSize + k_picturePadding) * m_zoom);
+        if(const std::optional<NumberDrag> drag = std::exchange(m_numberDrag, std::nullopt))
+        {
+            requestRedraw();
+
+            if(!inside)
+                clearHover();
+            else if(!drag->moving)
+                startTyping(*drag->pin);
+
+            return;
+        }
+
+        NodeBox* box = std::exchange(m_draggedBox, nullptr);
+        const std::optional<math::Vec2> click = std::exchange(m_click, std::nullopt);
+
+        if(!box)
+            return;
+
+        if(box->m_position != m_dragStart && onBoxMoved)
+            onBoxMoved(*box);
+        else if(click && inside && isOnColor(*box, *click))
+            openColor(*box);
+        else if(click && inside && onPictureClicked)
+            onPictureClicked(*box, getPictureCorner(*box) + math::Vec2(0.0f, k_pictureSize + k_picturePadding) * m_zoom);
+    }
+
+    void NodeView::onMouseLeave()
+    {
+        if(m_numberDrag)
+            return;
+
+        clearHover();
+        requestRedraw();
     }
 
     bool NodeView::onRightClick(math::Vec2 position)
@@ -438,6 +618,23 @@ namespace vlx::ui
 
         onMenuRequested(box, position);
         return true;
+    }
+
+    bool NodeView::onMiddlePress(math::Vec2 position)
+    {
+        m_pan = position - m_scroll;
+        return true;
+    }
+
+    void NodeView::onMiddleMove(math::Vec2 position)
+    {
+        if(m_pan)
+            setScroll(position - *m_pan);
+    }
+
+    void NodeView::onMiddleRelease()
+    {
+        m_pan.reset();
     }
 
     bool NodeView::onDragOver(const DragData& data, math::Vec2 position)
@@ -471,6 +668,205 @@ namespace vlx::ui
         return false;
     }
 
+    void NodeView::startPull(const NodePin& pin, math::Vec2 mouse)
+    {
+        const auto wire = std::ranges::find(m_wires, &pin, &Wire::input);
+        m_pull = wire == m_wires.end() ? Pull{&pin} : Pull{wire->output, &pin};
+        movePull(mouse);
+    }
+
+    void NodeView::movePull(math::Vec2 mouse)
+    {
+        const NodePin* from = m_pull->from;
+        const NodePin* target = findPullTarget(mouse);
+
+        m_pull->mouse = mouse;
+        requestRedraw();
+
+        if(target == m_pull->target)
+            return;
+
+        const bool isNew = target && target != m_pull->oldInput;
+        m_pull->target = target;
+        m_pull->problem = isNew && findProblem ? findProblem(from->m_output ? *from : *target, from->m_output ? *target : *from) : std::string();
+    }
+
+    void NodeView::finishPull(bool inside)
+    {
+        const Pull pull = *std::exchange(m_pull, std::nullopt);
+        const NodePin* target = inside ? pull.target : nullptr;
+        requestRedraw();
+
+        if(target == pull.oldInput || (target && !pull.problem.empty()))
+            return;
+
+        if(pull.oldInput)
+            disconnect(*pull.oldInput);
+
+        WireMove move{pull.from, pull.oldInput, target};
+
+        if(!pull.from->m_output)
+            move = {target, nullptr, pull.from};
+
+        if(target)
+            connect(*move.output, *move.newInput);
+
+        if(onWireMoved)
+            onWireMoved(move);
+    }
+
+    const NodePin* NodeView::findPin(math::Vec2 point) const
+    {
+        for(auto box = m_boxes.rbegin(); box != m_boxes.rend(); ++box)
+        {
+            const NodePin* nearest = nullptr;
+            float reach = std::max(k_pinReach * m_zoom, k_minPinReach);
+
+            for(const auto* pins : {&(*box)->m_inputs, &(*box)->m_outputs})
+            {
+                for(const auto& pin : *pins)
+                {
+                    const float distance = glm::distance(point, getPinCenter(*pin));
+
+                    if(!pin->m_enabled || distance >= reach)
+                        continue;
+
+                    nearest = pin.get();
+                    reach = distance;
+                }
+            }
+
+            if(nearest || isInside(point, getCorner(**box), getShownSize(**box)))
+                return nearest;
+        }
+
+        return nullptr;
+    }
+
+    const NodePin* NodeView::findPullTarget(math::Vec2 mouse) const
+    {
+        const NodePin& from = *m_pull->from;
+        const NodePin* pin = findPin(mouse);
+        return pin && pin->m_output != from.m_output && &pin->m_box != &from.m_box ? pin : nullptr;
+    }
+
+    void NodeView::dragNumber(float mouse)
+    {
+        NumberDrag& drag = *m_numberDrag;
+
+        if(!drag.moving)
+        {
+            if(std::abs(mouse - drag.mouse) < k_dragDistance)
+                return;
+
+            drag.moving = true;
+            drag.mouse = mouse;
+            return;
+        }
+
+        NodeNumber number = drag.pin->m_number.value_or(drag.number);
+        drag.value = std::clamp(drag.value + (mouse - drag.mouse) * number.speed, number.min, number.max);
+        drag.mouse = mouse;
+
+        const float value = roundTo(drag.value, number.decimals);
+
+        if(value == number.value)
+            return;
+
+        number.value = value;
+        drag.number = number;
+        changeNumber(*drag.pin, number);
+    }
+
+    void NodeView::changeNumber(NodePin& pin, const NodeNumber& number)
+    {
+        pin.setNumber(number);
+
+        if(onNumberChanged)
+            onNumberChanged(pin, number.value);
+    }
+
+    void NodeView::startTyping(NodePin& pin)
+    {
+        if(!pin.m_number)
+            return;
+
+        if(!m_numberField)
+        {
+            m_numberField = &add<RenameField>();
+            m_numberField->onFinished = [this](bool keep) { finishTyping(keep); };
+        }
+
+        m_typedPin = &pin;
+        m_numberField->start(std::format("{}", pin.m_number->value));
+        placeFields();
+    }
+
+    void NodeView::finishTyping(bool keep)
+    {
+        NodePin* pin = std::exchange(m_typedPin, nullptr);
+
+        if(!pin)
+            return;
+
+        const std::optional<std::string> text = m_numberField->finish();
+        const std::optional<float> value = keep && text ? readNumber(*text) : std::nullopt;
+
+        if(m_numberField->isFocused())
+            requestFocus();
+
+        if(!value || !pin->m_number)
+            return;
+
+        NodeNumber number = *pin->m_number;
+        number.value = std::clamp(*value, number.min, number.max);
+
+        if(number != pin->m_number)
+            changeNumber(*pin, number);
+    }
+
+    void NodeView::openColor(NodeBox& box)
+    {
+        if(!m_swatch)
+        {
+            m_swatch = &add<Swatch>();
+            m_swatch->onChanged = [this](Color color)
+            {
+                if(!m_coloredBox)
+                    return;
+
+                m_coloredBox->setColor(color);
+
+                if(onColorChanged)
+                    onColorChanged(*m_coloredBox, color);
+            };
+        }
+
+        m_coloredBox = &box;
+        m_swatch->setColor(*box.m_color);
+        m_swatch->setVisible(true);
+        placeFields();
+        m_swatch->open();
+    }
+
+    void NodeView::placeFields()
+    {
+        if(m_coloredBox && m_coloredBox->m_color)
+        {
+            const Area area = getColorArea(*m_coloredBox);
+            place(*m_swatch, area.corner, area.size);
+        }
+
+        if(!m_typedPin)
+            return;
+
+        const Font* font = getFont();
+        const Area area = getValueArea(*m_typedPin);
+        const math::Vec2 size(std::max(area.size.x, k_minFieldWidth), std::ceil(font ? font->getLineHeight() : 0.0f) + k_fieldMargin * 2.0f);
+        const math::Vec2 last = glm::max(getSize() - size, math::Vec2(0.0f));
+        place(*m_numberField, glm::round(glm::clamp(area.corner + (area.size - size) * 0.5f, math::Vec2(0.0f), last)), size);
+    }
+
     void NodeView::select(NodeBox* box)
     {
         const bool changed = box != m_selected;
@@ -487,16 +883,56 @@ namespace vlx::ui
             onSelected(box);
     }
 
-    void NodeView::updateTooltip(math::Vec2 mouse)
+    void NodeView::setScroll(math::Vec2 scroll)
     {
-        const NodeBox* box = m_draggedBox ? nullptr : findBox(mouse);
+        m_scroll = glm::round(scroll);
+        m_fittedSize.reset();
+        placeFields();
+        requestRedraw();
+    }
 
-        if(box && isOnArrow(*box, mouse))
+    void NodeView::updateHover(math::Vec2 mouse)
+    {
+        if(m_numberDrag)
+            return;
+
+        const NodeBox* box = m_draggedBox || m_pull ? nullptr : findBox(mouse);
+        const NodePin* number = box ? findNumber(mouse) : nullptr;
+
+        if(number != m_hoveredNumber)
+            requestRedraw();
+
+        clearHover();
+        m_hoveredNumber = number;
+
+        if(!box)
+            return;
+
+        if(number)
+        {
+            setTooltip("Drag sideways to change it, click to type");
+            setCursor(platform::CursorShape::ResizeHorizontal);
+        }
+        else if(isOnColor(*box, mouse))
+        {
+            setTooltip("Click to choose another color");
+            setCursor(platform::CursorShape::Hand);
+        }
+        else if(isOnArrow(*box, mouse))
+        {
             setTooltip(box->m_pictureShown ? "Hide the picture" : "Show the picture");
-        else if(box && isOnPicture(*box, mouse))
+        }
+        else if(isOnPicture(*box, mouse))
+        {
             setTooltip(box->m_picture->tooltip);
-        else
-            setTooltip({});
+        }
+    }
+
+    void NodeView::clearHover()
+    {
+        setTooltip({});
+        setCursor(platform::CursorShape::Arrow);
+        m_hoveredNumber = nullptr;
     }
 
     math::Vec2 NodeView::toView(math::Vec2 place) const
@@ -531,6 +967,30 @@ namespace vlx::ui
         return getCorner(box) + math::Vec2(k_sidePadding, k_titleHeight + k_picturePadding) * m_zoom;
     }
 
+    NodeView::Area NodeView::getColorArea(const NodeBox& box) const
+    {
+        const math::Vec2 corner(k_sidePadding, k_titleHeight + (k_rowHeight - k_colorSize.y) * 0.5f);
+        return {getCorner(box) + corner * m_zoom, k_colorSize * m_zoom};
+    }
+
+    NodeView::Area NodeView::getValueArea(const NodePin& pin) const
+    {
+        const Font* font = getFont();
+        const auto& others = pin.m_output ? pin.m_box.m_inputs : pin.m_box.m_outputs;
+        const float other = pin.m_row < others.size() ? measureText(font, others[pin.m_row]->m_name) + k_textGap : 0.0f;
+
+        const float width = measureText(font, getShownValue(pin));
+        const float distance = getBoxSize(pin.m_box).x - k_sidePadding - other;
+        const math::Vec2 corner((pin.m_output ? -distance : distance - width) - k_numberPadding, -k_numberHeight * 0.5f);
+
+        return {getPinCenter(pin) + corner * m_zoom, math::Vec2(width + k_numberPadding * 2.0f, k_numberHeight) * m_zoom};
+    }
+
+    std::string NodeView::getShownValue(const NodePin& pin) const
+    {
+        return m_numberDrag && m_numberDrag->pin == &pin ? m_numberDrag->number.getText() : pin.m_value;
+    }
+
     NodeBox* NodeView::findBox(math::Vec2 point) const
     {
         for(auto box = m_boxes.rbegin(); box != m_boxes.rend(); ++box)
@@ -540,6 +1000,33 @@ namespace vlx::ui
         }
 
         return nullptr;
+    }
+
+    NodePin* NodeView::findNumber(math::Vec2 point) const
+    {
+        const NodeBox* box = m_wiresEditable && findPin(point) ? nullptr : findBox(point);
+
+        if(!box)
+            return nullptr;
+
+        for(const auto* pins : {&box->m_inputs, &box->m_outputs})
+        {
+            for(const auto& pin : *pins)
+            {
+                const Area area = getValueArea(*pin);
+
+                if(pin->m_number && isInside(point, area.corner, area.size))
+                    return pin.get();
+            }
+        }
+
+        return nullptr;
+    }
+
+    bool NodeView::isOnColor(const NodeBox& box, math::Vec2 point) const
+    {
+        const Area area = getColorArea(box);
+        return onColorChanged && box.m_color && isInside(point, area.corner, area.size);
     }
 
     bool NodeView::isOnArrow(const NodeBox& box, math::Vec2 point) const
@@ -575,13 +1062,40 @@ namespace vlx::ui
             canvas.drawRect({0.0f, std::round(y)}, {size.x, 1.0f}, color);
     }
 
-    void NodeView::drawWire(Canvas& canvas, const Wire& wire) const
+    void NodeView::drawWire(Canvas& canvas, math::Vec2 from, math::Vec2 to, Color color) const
     {
-        const math::Vec2 from = getPinCenter(*wire.output);
-        const math::Vec2 to = getPinCenter(*wire.input);
         const math::Vec2 bend(std::clamp(glm::distance(from, to) * 0.5f, k_minWireBend * m_zoom, k_maxWireBend * m_zoom), 0.0f);
+        canvas.drawCurve(from, from + bend, to - bend, to, color, std::max(k_wireWidth * m_zoom, 1.0f));
+    }
 
-        canvas.drawCurve(from, from + bend, to - bend, to, getTheme().textDim, std::max(k_wireWidth * m_zoom, 1.0f));
+    void NodeView::drawPulledWire(Canvas& canvas) const
+    {
+        const math::Vec2 start = getPinCenter(*m_pull->from);
+        const math::Vec2 end = m_pull->target ? getPinCenter(*m_pull->target) : m_pull->mouse;
+        const bool forward = m_pull->from->m_output;
+        const Color color = m_pull->problem.empty() ? m_pull->from->m_color.value_or(getTheme().accent) : getTheme().danger;
+
+        drawWire(canvas, forward ? start : end, forward ? end : start, color);
+    }
+
+    void NodeView::drawProblem(Canvas& canvas) const
+    {
+        constexpr math::Vec2 k_padding(8.0f, 4.0f);
+        constexpr math::Vec2 k_besideMouse(16.0f, 18.0f);
+        constexpr float k_margin = 8.0f;
+
+        const Font* font = getFont();
+
+        if(!font)
+            return;
+
+        const Theme& theme = getTheme();
+        const math::Vec2 size = glm::ceil(font->measure(m_pull->problem)) + k_padding * 2.0f;
+        const math::Vec2 corner = glm::max(glm::min(m_pull->mouse + k_besideMouse, getSize() - size - k_margin), math::Vec2(k_margin));
+
+        canvas.drawRect(glm::round(corner), size, theme.popup, theme.fieldRadius);
+        canvas.drawBorder(glm::round(corner), size, theme.danger, 1.0f, theme.fieldRadius);
+        canvas.drawText(*font, glm::round(corner) + k_padding, m_pull->problem, theme.text);
     }
 
     void NodeView::drawBox(Canvas& canvas, const NodeBox& box) const
@@ -597,6 +1111,9 @@ namespace vlx::ui
         canvas.drawRect(position + math::Vec2(0.0f, titleHeight), {size.x, radius}, theme.popup);
         canvas.drawBorder(position, size, &box == m_selected ? theme.accent : theme.popupBorder, 1.0f, radius);
 
+        if(box.m_failed)
+            canvas.drawBorder(position - k_failedBorder, size + k_failedBorder * 2.0f, theme.danger, k_failedBorder, radius + k_failedBorder);
+
         if(const Font* font = getFont())
         {
             const float right = box.m_picture ? k_arrowWidth : k_sidePadding;
@@ -608,11 +1125,7 @@ namespace vlx::ui
             drawPicture(canvas, box);
 
         if(box.m_color)
-        {
-            const math::Vec2 corner = position + math::Vec2(k_sidePadding, k_titleHeight + (k_rowHeight - k_colorSize.y) * 0.5f) * m_zoom;
-            canvas.drawRect(corner, k_colorSize * m_zoom, *box.m_color, theme.fieldRadius * m_zoom);
-            canvas.drawBorder(corner, k_colorSize * m_zoom, theme.popupBorder, 1.0f, theme.fieldRadius * m_zoom);
-        }
+            drawColor(canvas, box);
 
         for(const auto& pin : box.m_inputs)
             drawPin(canvas, *pin);
@@ -645,6 +1158,16 @@ namespace vlx::ui
         canvas.drawBorder(corner, size, theme.popupBorder, 1.0f, radius);
     }
 
+    void NodeView::drawColor(Canvas& canvas, const NodeBox& box) const
+    {
+        const Theme& theme = getTheme();
+        const Area area = getColorArea(box);
+        const bool isOpen = &box == m_coloredBox && m_swatch->isOpen();
+
+        canvas.drawRect(area.corner, area.size, *box.m_color, theme.fieldRadius * m_zoom);
+        canvas.drawBorder(area.corner, area.size, isOpen ? theme.accent : theme.popupBorder, 1.0f, theme.fieldRadius * m_zoom);
+    }
+
     void NodeView::drawPin(Canvas& canvas, const NodePin& pin) const
     {
         const Theme& theme = getTheme();
@@ -653,13 +1176,17 @@ namespace vlx::ui
         const math::Vec2 ring((k_pinRadius + k_pinRing) * m_zoom);
         const math::Vec2 corner = center - radius;
         const math::Vec2 size(radius * 2.0f);
+        const bool isTarget = m_pull && m_pull->target == &pin && m_pull->problem.empty();
+        const bool isPulledOff = m_pull && m_pull->oldInput == &pin;
+        const bool isFilled = isTarget || (m_pull && m_pull->from == &pin) || (!isPulledOff && isJoined(pin));
+        const Color pinColor = pin.m_color.value_or(theme.accent);
 
         canvas.drawRect(center - ring, ring * 2.0f, theme.popup, ring.x);
 
-        if(isJoined(pin))
-            canvas.drawRect(corner, size, theme.accent, radius);
+        if(isFilled)
+            canvas.drawRect(corner, size, pinColor, radius);
         else
-            canvas.drawBorder(corner, size, pin.m_enabled ? theme.accent : theme.popupBorder, k_openPinWidth * m_zoom, radius);
+            canvas.drawBorder(corner, size, pin.m_enabled ? pinColor : theme.popupBorder, k_openPinWidth * m_zoom, radius);
 
         const Font* font = getFont();
 
@@ -671,24 +1198,34 @@ namespace vlx::ui
         if(!pin.m_enabled)
             color.a = k_disabledAlpha;
 
-        const float left = pin.m_output ? -k_sidePadding - measureText(*font, pin.m_name) : k_sidePadding;
+        const float left = pin.m_output ? -k_sidePadding - measureText(font, pin.m_name) : k_sidePadding;
         canvas.drawText(*font, center + math::Vec2(left, -font->getLineHeight() * 0.5f) * m_zoom, pin.m_name, color, m_zoom);
-
-        if(!pin.m_value.empty())
-            drawValue(canvas, pin);
+        drawValue(canvas, pin);
     }
 
     void NodeView::drawValue(Canvas& canvas, const NodePin& pin) const
     {
+        const std::string text = getShownValue(pin);
+
+        if(text.empty())
+            return;
+
+        const Theme& theme = getTheme();
         const Font& font = *getFont();
-        const auto& others = pin.m_output ? pin.m_box.m_inputs : pin.m_box.m_outputs;
-        const float other = pin.m_row < others.size() ? measureText(font, others[pin.m_row]->m_name) + k_textGap : 0.0f;
+        const Area area = getValueArea(pin);
+        const bool isDragged = m_numberDrag && m_numberDrag->pin == &pin;
+        const bool isHovered = isDragged || m_hoveredNumber == &pin;
+        const bool isChangeable = isDragged || pin.m_number;
 
-        const float width = getBoxSize(pin.m_box).x;
-        const float distance = width - k_sidePadding - other;
-        const float left = pin.m_output ? -distance : distance - measureText(font, pin.m_value);
+        if(isChangeable)
+        {
+            const Color border = isDragged ? theme.accent : isHovered ? theme.borderHovered : theme.border;
+            canvas.drawRect(area.corner, area.size, isHovered ? theme.frameHovered : theme.frame, theme.fieldRadius * m_zoom);
+            canvas.drawBorder(area.corner, area.size, border, 1.0f, theme.fieldRadius * m_zoom);
+        }
 
-        canvas.drawText(font, getPinCenter(pin) + math::Vec2(left, -font.getLineHeight() * 0.5f) * m_zoom, pin.m_value, getTheme().text, m_zoom);
+        const math::Vec2 position = area.corner + math::Vec2(k_numberPadding, (k_numberHeight - font.getLineHeight()) * 0.5f) * m_zoom;
+        canvas.drawText(font, position, text, isChangeable ? theme.text : theme.textDim, m_zoom);
     }
 
     void NodeView::drawDropTarget(Canvas& canvas, const NodeBox* box) const

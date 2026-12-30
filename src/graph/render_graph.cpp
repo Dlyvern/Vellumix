@@ -88,59 +88,22 @@ namespace vlx::graph
 
         gpu::CommandList& commands = *recording;
 
-        gpu::TextureHandle backbuffer;
         float acquireWaitMs{0.0f};
 
         {
             core::CpuZone zone(profiler, "Acquire");
             const auto acquireStart = Clock::now();
-            backbuffer = m_swapchain.acquireImage();
+            m_backbufferTexture = m_swapchain.acquireImage();
             acquireWaitMs = Milliseconds(Clock::now() - acquireStart).count();
         }
 
-        if(!backbuffer.valid())
+        if(!m_backbufferTexture.valid())
             return;
 
         updateBackbuffer();
 
-        uint32_t passCount{0};
-
-        for(const auto& [pass, groupHandle] : m_passes)
-        {
-            if(const PassGroup* group = m_groups.get(groupHandle); group && !group->enabled)
-                continue;
-
-            ++passCount;
-            core::CpuZone cpuZone(profiler, pass->name);
-            gpu::GpuZone gpuZone(commands, pass->name);
-
-            for(const TargetHandle read : pass->reads)
-            {
-                const gpu::TextureHandle texture = resolve(read, backbuffer);
-
-                if(texture.valid())
-                    commands.transition(texture, gpu::TextureState::Sampled);
-            }
-
-            if(!pass->color.valid() && !pass->depth.valid())
-            {
-                if(pass->execute)
-                    pass->execute(commands);
-
-                continue;
-            }
-
-            const Target* depthTarget = m_targets.get(pass->depth);
-            const gpu::DepthAttachment depth{resolve(pass->depth, backbuffer), depthTarget && (depthTarget->sampled || depthTarget->kept), pass->keepDepth};
-
-            if(!commands.beginRendering(resolve(pass->color, backbuffer), pass->clear, depth))
-                continue;
-
-            if (pass->execute)
-                pass->execute(commands);
-
-            commands.endRendering();
-        }
+        const uint32_t passCount = recordPasses(commands, profiler);
+        m_backbufferTexture = {};
 
         {
             core::CpuZone zone(profiler, "Submit");
@@ -158,6 +121,50 @@ namespace vlx::graph
         m_lastStats.passCount = passCount;
         m_lastStats.acquireWaitMs = acquireWaitMs;
         m_lastStats.presentWaitMs = Milliseconds(Clock::now() - presentStart).count();
+    }
+
+    uint32_t RenderGraph::recordPasses(gpu::CommandList& commands, core::CpuProfiler* profiler)
+    {
+        uint32_t passCount{0};
+
+        for(const auto& [pass, groupHandle] : m_passes)
+        {
+            if(const PassGroup* group = m_groups.get(groupHandle); group && !group->enabled)
+                continue;
+
+            ++passCount;
+            core::CpuZone cpuZone(profiler, pass->name);
+            gpu::GpuZone gpuZone(commands, pass->name);
+
+            for(const TargetHandle read : pass->reads)
+            {
+                const gpu::TextureHandle texture = resolve(read);
+
+                if(texture.valid())
+                    commands.transition(texture, gpu::TextureState::Sampled);
+            }
+
+            if(!pass->color.valid() && !pass->depth.valid())
+            {
+                if(pass->execute)
+                    pass->execute(commands);
+
+                continue;
+            }
+
+            const Target* depthTarget = m_targets.get(pass->depth);
+            const gpu::DepthAttachment depth{resolve(pass->depth), depthTarget && (depthTarget->sampled || depthTarget->kept), pass->keepDepth};
+
+            if(!commands.beginRendering(resolve(pass->color), pass->clear, depth))
+                continue;
+
+            if (pass->execute)
+                pass->execute(commands);
+
+            commands.endRendering();
+        }
+
+        return passCount;
     }
 
     const gpu::FrameStats& RenderGraph::getLastFrameStats() const
@@ -231,6 +238,12 @@ namespace vlx::graph
         return found ? found->extent : gpu::Extent2D{};
     }
 
+    gpu::Format RenderGraph::getFormat(TargetHandle target) const
+    {
+        const Target* found = m_targets.get(target);
+        return found ? found->desc.format : gpu::Format::Undefined;
+    }
+
     uint32_t RenderGraph::getTextureIndex(TargetHandle target) const
     {
         if(target == m_backbuffer)
@@ -245,13 +258,13 @@ namespace vlx::graph
 
     gpu::TextureHandle RenderGraph::getTexture(TargetHandle target) const
     {
-        if(target == m_backbuffer)
+        if(target == m_backbuffer && !m_backbufferTexture.valid())
         {
-            VLX_ERROR("The backbuffer texture changes every frame");
+            VLX_ERROR("The backbuffer texture changes every frame, only a pass can ask for it");
             return {};
         }
 
-        return resolve(target, {});
+        return resolve(target);
     }
 
     void RenderGraph::recreateTarget(Target& target, gpu::Extent2D extent)
@@ -302,13 +315,13 @@ namespace vlx::graph
         resizeFollowers(m_backbuffer, extent);
     }
 
-    gpu::TextureHandle RenderGraph::resolve(TargetHandle target, gpu::TextureHandle backbuffer) const
+    gpu::TextureHandle RenderGraph::resolve(TargetHandle target) const
     {
         if(!target.valid())
             return {};
 
         if(target == m_backbuffer)
-            return backbuffer;
+            return m_backbufferTexture;
 
         const Target* found = m_targets.get(target);
         return found && found->texture ? found->texture->getHandle() : gpu::TextureHandle{};

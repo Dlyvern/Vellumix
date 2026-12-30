@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <utility>
+#include <vector>
 
 namespace vlx::ui
 {
@@ -22,8 +23,8 @@ namespace vlx::ui
     std::unique_ptr<UiRenderer> UiRenderer::create(gpu::Device& device, gpu::Format colorFormat)
     {
         gpu::GraphicsPipelineDesc pipeline;
-        pipeline.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/ui.vert.spv");
-        pipeline.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/ui.frag.spv");
+        pipeline.vertexShader = gpu::loadShader("ui.vert");
+        pipeline.fragmentShader = gpu::loadShader("ui.frag");
 
         if(pipeline.vertexShader.empty() || pipeline.fragmentShader.empty())
             return nullptr;
@@ -32,6 +33,7 @@ namespace vlx::ui
         pipeline.blendMode = gpu::BlendMode::Alpha;
         pipeline.depthTest = false;
         pipeline.depthWrite = false;
+        device.preparePipeline(pipeline, gpu::PipelinePriority::High);
 
         return std::unique_ptr<UiRenderer>(new UiRenderer(device, std::move(pipeline)));
     }
@@ -103,9 +105,11 @@ namespace vlx::ui
     {
         constexpr uint32_t k_levelShift = 8;
         constexpr uint32_t k_channelShift = 16;
+        constexpr uint32_t k_samplerShift = 24;
 
         const TextureKind kind = look.isNormal ? TextureKind::InspectedNormal : TextureKind::Inspected;
-        return static_cast<uint32_t>(kind) | look.level << k_levelShift | static_cast<uint32_t>(look.channel) << k_channelShift;
+        const uint32_t sampler = gpu::getSamplerIndex(look.copies > 1 ? look.tiling : gpu::TextureTiling::Off);
+        return static_cast<uint32_t>(kind) | look.level << k_levelShift | static_cast<uint32_t>(look.channel) << k_channelShift | sampler << k_samplerShift;
     }
 
     const gpu::Texture* UiRenderer::findTexture(const Font& font)
@@ -125,7 +129,11 @@ namespace vlx::ui
         desc.format = gpu::Format::RGBA8Srgb;
         desc.extent = {bitmap.getWidth(), bitmap.getHeight()};
         desc.usage = gpu::TextureUsage::Sampled;
-        desc.data = bitmap.getPixels().data();
+        desc.mipLevels = bitmap.getMipLevels();
+
+        const bool isNew = !m_textures.contains(bitmap.getTextureId());
+        const std::vector<uint8_t> pixels = isNew ? bitmap.makeMipmaps() : std::vector<uint8_t>();
+        desc.data = pixels.data();
 
         return findTexture(bitmap.getTextureId(), desc);
     }

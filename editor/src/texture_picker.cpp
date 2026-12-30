@@ -4,9 +4,9 @@
 
 namespace vlx::editor
 {
-    static constexpr float k_width = 440.0f;
+    static constexpr float k_width = 464.0f;
 
-    TexturePicker::TexturePicker(const engine::assets::AssetDatabase& database) : FilePicker(database, {"Search textures...", "No textures in this project yet", icons::drawTexture, true, k_width})
+    TexturePicker::TexturePicker(const engine::assets::AssetDatabase& database, AssetPictures& pictures) : FilePicker(database, pictures, {"Search textures...", "No textures in this project yet", icons::drawTexture, true, k_width})
     {
 
     }

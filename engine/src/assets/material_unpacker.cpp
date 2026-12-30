@@ -1,8 +1,8 @@
 #include "assets/material_unpacker.hpp"
 
+#include "engine/assets/file_name.hpp"
 #include "engine/assets/texture_data.hpp"
 
-#include "assets/file_name.hpp"
 #include "assets/texture_finder.hpp"
 
 #include "vellumix/core/path.hpp"
@@ -88,8 +88,8 @@ namespace vlx::engine::assets
         MaterialFile file;
         file.surface = settings.alphaMode.value_or(surface);
         file.alphaCutoff = material.alphaCutoff;
-        file.doubleSided = settings.doubleSided.value_or(file.surface == AlphaMode::Mask);
-        file.transparent = material.transparent;
+        file.doubleSided = settings.doubleSided.value_or(file.surface != AlphaMode::Opaque);
+        file.opacity = material.getOpacity();
 
         file.color = material.baseColor;
         file.glow = material.emissive;

@@ -2,6 +2,7 @@
 #define VLX_ENGINE_SOFT_LIGHT_HPP
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/format.hpp"
 #include "vellumix/gpu/pipeline.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
@@ -33,6 +34,7 @@ namespace vlx::engine
         };
 
         static std::unique_ptr<SoftLight> create(gpu::Format colorFormat);
+        void preparePipelines(gpu::Device& device) const;
 
         void connect(graph::RenderGraph& graph, const SceneSurface& surface, graph::TargetHandle color);
         void render(gpu::CommandList& commands, const View& view) const;

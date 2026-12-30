@@ -83,6 +83,7 @@ namespace vlx::ui
         bool containsFocus() const;
         const Font* getFont() const;
         const Theme& getTheme() const;
+        const std::vector<std::unique_ptr<Action>>& getActions() const;
 
     protected:
         static void place(Widget& child, math::Vec2 position, math::Vec2 size);
@@ -107,6 +108,9 @@ namespace vlx::ui
         virtual void onMouseRelease(bool inside) {}
         virtual void onDoubleClick(math::Vec2 position) {}
         virtual bool onRightClick(math::Vec2 position) { return false; }
+        virtual bool onMiddlePress(math::Vec2 position) { return false; }
+        virtual void onMiddleMove(math::Vec2 position) {}
+        virtual void onMiddleRelease() {}
         virtual void onReveal(math::Vec2 position, math::Vec2 size) {}
 
         void stopDrag();

@@ -20,6 +20,8 @@ namespace vlx::ui
         uint32_t getWidth() const;
         uint32_t getHeight() const;
         const std::vector<uint8_t>& getPixels() const;
+        uint32_t getMipLevels() const;
+        std::vector<uint8_t> makeMipmaps() const;
         uint64_t getTextureId() const;
 
     private:

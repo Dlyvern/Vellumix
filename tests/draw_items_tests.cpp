@@ -1,4 +1,5 @@
 #include "draw_items.hpp"
+#include "translucent_draw.hpp"
 
 #include <doctest/doctest.h>
 
@@ -12,7 +13,7 @@
 namespace vlx::tests
 {
     constexpr uint64_t k_masked = uint64_t(1) << 63;
-    constexpr uint64_t k_transparent = uint64_t(1) << 57;
+    constexpr uint64_t k_translucent = uint64_t(1) << 57;
 
     const engine::GeometryBuffer* getAnyGeometry()
     {
@@ -71,6 +72,7 @@ namespace vlx::tests
             const engine::DrawBatch& batch = table.getBatches()[group.batch];
 
             CHECK(batch.masked == item->isMasked());
+            CHECK(batch.program == item->program);
             CHECK(group.firstGroup == batch.firstItem / engine::DrawItems::k_itemsPerGroup);
             CHECK(table.getLevels()[entry.firstLevel].firstIndex == item->firstIndex);
             CHECK(table.getLevels()[entry.firstLevel].groups == item->groups);
@@ -115,6 +117,46 @@ namespace vlx::tests
         CHECK(table.getChanges().firstNewLevel == table.getLevels().size());
     }
 
+    TEST_CASE("Draw items: every program gets its own group and an item can change its program")
+    {
+        const std::array<engine::ProgramId, 3> programs{engine::ProgramId{}, engine::ProgramId{0, 1}, engine::ProgramId{1, 1}};
+        std::vector<engine::DrawItem> items = makeItems(300);
+
+        for(uint32_t i = 0; i < items.size(); ++i)
+            items[i].program = programs[i % 4 % 3];
+
+        engine::DrawItems table;
+        table.rebuild(items);
+        checkTable(table, items);
+        CHECK(table.getBatches().size() == 2 * programs.size());
+
+        std::vector<uint32_t> changed;
+
+        for(uint32_t i = 0; i < items.size(); i += 5)
+        {
+            table.remove(items, i);
+            items[i].program = programs[i % 3];
+            changed.push_back(i);
+        }
+
+        table.add(items, changed);
+        checkTable(table, items);
+        CHECK(table.getBatches().size() == 2 * programs.size());
+
+        std::vector<engine::DrawItem> plain = makeItems(300);
+        engine::DrawItems before;
+        before.rebuild(plain);
+
+        plain.push_back(makeItem(300, 0));
+        plain.back().program = programs[1];
+        engine::DrawItems after;
+        after.rebuild(plain);
+        checkTable(after, plain);
+
+        for(uint32_t i = 0; i < 300; ++i)
+            CHECK(before.getSlot(i) == after.getSlot(i));
+    }
+
     TEST_CASE("Draw items: a removed item leaves an empty place and the next item takes it")
     {
         std::vector<engine::DrawItem> items = makeItems(100);
@@ -151,7 +193,7 @@ namespace vlx::tests
 
         for(uint32_t i = 64; i < 400; ++i)
         {
-            items.push_back(makeItem(i, i % 7, i % 2 == 0 ? k_transparent : k_masked | k_transparent));
+            items.push_back(makeItem(i, i % 7, i % 2 == 0 ? k_translucent : k_masked | k_translucent));
             added.push_back(i);
         }
 
@@ -159,6 +201,59 @@ namespace vlx::tests
         checkTable(table, items);
         CHECK(table.getChanges().everything);
         CHECK(table.getChanges().firstNewLevel < table.getLevels().size());
+    }
+
+    TEST_CASE("Draw items: an item is found at its slot")
+    {
+        std::vector<engine::DrawItem> items = makeItems(200);
+
+        engine::DrawItems table;
+        table.rebuild(items);
+        items.push_back(makeItem(200, 3, k_translucent));
+        table.add(items, std::array{200u});
+
+        for(uint32_t i = 0; i < items.size(); ++i)
+            CHECK(table.getInstances()[table.getSlot(i)].objectIndex == i);
+    }
+
+    TEST_CASE("Draw items: the simplest level that is still good enough")
+    {
+        const std::array<engine::SectionLevel, 2> levels{{{1000, 90, 0.1f}, {2000, 30, 0.5f}}};
+
+        engine::DrawItem item = makeItem(0, 1);
+        item.levels = levels.data();
+        item.levelCount = 2;
+
+        CHECK(item.chooseLevel(1.0f, 0.05f).indexCount == 300);
+        CHECK(item.chooseLevel(1.0f, 0.2f).firstIndex == 1000);
+        CHECK(item.chooseLevel(1.0f, 0.6f).firstIndex == 2000);
+        CHECK(item.chooseLevel(3.0f, 0.6f).firstIndex == 1000);
+        CHECK(item.chooseLevel(1.0f, -1.0f).firstIndex == 300);
+
+        item.errorScale = 0.5f;
+        CHECK(item.chooseLevel(1.0f, 0.06f).firstIndex == 1000);
+    }
+
+    TEST_CASE("Translucent draws: from far to near, and always in the same order")
+    {
+        const auto makeDraw = [](uint32_t instance, float distance, float centerDistance)
+        {
+            engine::TranslucentDraw draw;
+            draw.instance = instance;
+            draw.distance = distance;
+            draw.centerDistance = centerDistance;
+            return draw;
+        };
+
+        std::vector<engine::TranslucentDraw> draws{makeDraw(4, 0.0f, 2.0f), makeDraw(3, 5.0f, 12.0f), makeDraw(2, 0.0f, 2.0f), makeDraw(1, 9.0f, 9.0f), makeDraw(0, 0.0f, 3.0f)};
+        std::ranges::sort(draws, [](const engine::TranslucentDraw& a, const engine::TranslucentDraw& b) { return a.isBehind(b); });
+
+        std::vector<uint32_t> order;
+
+        for(const engine::TranslucentDraw& draw : draws)
+            order.push_back(draw.instance);
+
+        CHECK(order == std::vector<uint32_t>{1, 3, 0, 2, 4});
     }
 
     TEST_CASE("Draw items: a table with few items left is wasteful until it is built again")

@@ -1,5 +1,7 @@
 #include "vellumix/platform/process.hpp"
 
+#include "vellumix/core/path.hpp"
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -10,6 +12,9 @@
 
 #include <windows.h>
 #include <psapi.h>
+#include <shellapi.h>
+
+#include <memory>
 
 namespace vlx::platform
 {
@@ -28,4 +33,15 @@ namespace vlx::platform
         return memory;
     }
 
+    std::vector<std::string> getArguments(int, char**)
+    {
+        int count = 0;
+        const std::unique_ptr<wchar_t*[], decltype(&LocalFree)> commandLine(CommandLineToArgvW(GetCommandLineW(), &count), &LocalFree);
+        std::vector<std::string> arguments;
+
+        for(int i = 1; i < count; ++i)
+            arguments.push_back(core::toUtf8(commandLine[i]));
+
+        return arguments;
+    }
 } //namespace vlx::platform

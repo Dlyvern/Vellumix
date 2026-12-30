@@ -155,6 +155,26 @@ namespace vlx::engine::assets
         return true;
     }
 
+    std::optional<TextureFile> TextureCache::find(const TextureCacheKey& key) const
+    {
+        TextureFile file;
+        file.path = getFile(key);
+
+        BinaryReader reader(file.path);
+
+        if(!readHeader(reader, key, file.layout) || reader.readCount(sizeof(std::byte)) != file.getBytes(0))
+            return std::nullopt;
+
+        const std::optional<FileStamp> stamp = readFileStamp(file.path);
+
+        if(!stamp)
+            return std::nullopt;
+
+        file.stamp = *stamp;
+        file.offset = reader.getPosition();
+        return file;
+    }
+
     size_t TextureCache::removeOutdated() const
     {
         return removeOutdatedFiles(m_directory, [this](const std::filesystem::path& file)

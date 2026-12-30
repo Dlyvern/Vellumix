@@ -199,7 +199,7 @@ namespace vlx::engine
 
     std::unique_ptr<SkyRenderer> SkyRenderer::create(gpu::Format colorFormat)
     {
-        const std::vector<uint32_t> vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
+        const gpu::Shader vertexShader = gpu::loadShader("fullscreen.vert");
 
         if(vertexShader.empty())
             return nullptr;
@@ -210,7 +210,7 @@ namespace vlx::engine
         {
             gpu::GraphicsPipelineDesc pipeline;
             pipeline.vertexShader = vertexShader;
-            pipeline.fragmentShader = gpu::loadSpirv(fragmentShader);
+            pipeline.fragmentShader = gpu::loadShader(fragmentShader);
             pipeline.colorFormat = format;
             pipeline.depthTest = false;
             pipeline.depthWrite = false;
@@ -220,19 +220,19 @@ namespace vlx::engine
         };
 
         auto renderer = std::unique_ptr<SkyRenderer>(new SkyRenderer());
-        renderer->m_transmittancePipeline = makePipeline(VLX_SHADER_DIR "/sky_transmittance.frag.spv", gpu::Format::RGBA16Sfloat);
-        renderer->m_multiScatteringPipeline = makePipeline(VLX_SHADER_DIR "/sky_multiscatter.frag.spv", gpu::Format::RGBA16Sfloat);
-        renderer->m_skyViewPipeline = makePipeline(VLX_SHADER_DIR "/sky_view.frag.spv", gpu::Format::RGBA16Sfloat);
-        renderer->m_ambientPipeline = makePipeline(VLX_SHADER_DIR "/sky_ambient.frag.spv", gpu::Format::RGBA16Sfloat);
-        renderer->m_noisePipeline = makePipeline(VLX_SHADER_DIR "/sky_noise.frag.spv", gpu::Format::RGBA8Unorm);
-        renderer->m_environmentPipeline = makePipeline(VLX_SHADER_DIR "/sky_environment.frag.spv", gpu::Format::RGBA16Sfloat);
-        renderer->m_downsamplePipeline = makePipeline(VLX_SHADER_DIR "/sky_downsample.frag.spv", gpu::Format::RGBA16Sfloat);
-        renderer->m_iblPipeline = makePipeline(VLX_SHADER_DIR "/sky_ibl.frag.spv", gpu::Format::RGBA16Sfloat);
-        renderer->m_cloudPipeline = makePipeline(VLX_SHADER_DIR "/sky_clouds.frag.spv", gpu::Format::RGBA16Sfloat);
-        renderer->m_cloudShadowPipeline = makePipeline(VLX_SHADER_DIR "/sky_cloud_shadow.frag.spv", gpu::Format::R8Unorm);
-        renderer->m_compositePipeline = makePipeline(VLX_SHADER_DIR "/sky_composite.frag.spv", colorFormat);
+        renderer->m_transmittancePipeline = makePipeline("sky_transmittance.frag", gpu::Format::RGBA16Sfloat);
+        renderer->m_multiScatteringPipeline = makePipeline("sky_multiscatter.frag", gpu::Format::RGBA16Sfloat);
+        renderer->m_skyViewPipeline = makePipeline("sky_view.frag", gpu::Format::RGBA16Sfloat);
+        renderer->m_ambientPipeline = makePipeline("sky_ambient.frag", gpu::Format::RGBA16Sfloat);
+        renderer->m_noisePipeline = makePipeline("sky_noise.frag", gpu::Format::RGBA8Unorm);
+        renderer->m_environmentPipeline = makePipeline("sky_environment.frag", gpu::Format::RGBA16Sfloat);
+        renderer->m_downsamplePipeline = makePipeline("sky_downsample.frag", gpu::Format::RGBA16Sfloat);
+        renderer->m_iblPipeline = makePipeline("sky_ibl.frag", gpu::Format::RGBA16Sfloat);
+        renderer->m_cloudPipeline = makePipeline("sky_clouds.frag", gpu::Format::RGBA16Sfloat);
+        renderer->m_cloudShadowPipeline = makePipeline("sky_cloud_shadow.frag", gpu::Format::R8Unorm);
+        renderer->m_compositePipeline = makePipeline("sky_composite.frag", colorFormat);
         renderer->m_compositePipeline.blendMode = gpu::BlendMode::Premultiplied;
-        renderer->m_compositeHazePipeline = makePipeline(VLX_SHADER_DIR "/sky_composite_haze.frag.spv", colorFormat);
+        renderer->m_compositeHazePipeline = makePipeline("sky_composite_haze.frag", colorFormat);
         renderer->m_compositeHazePipeline.extraColorFormats = {gpu::Format::R16Sfloat};
         renderer->m_compositeHazePipeline.blendMode = gpu::BlendMode::Premultiplied;
 
@@ -240,6 +240,12 @@ namespace vlx::engine
             return nullptr;
 
         return renderer;
+    }
+
+    void SkyRenderer::preparePipelines(gpu::Device& device) const
+    {
+        for(const gpu::GraphicsPipelineDesc* pipeline : {&m_transmittancePipeline, &m_multiScatteringPipeline, &m_skyViewPipeline, &m_ambientPipeline, &m_noisePipeline, &m_environmentPipeline, &m_downsamplePipeline, &m_iblPipeline, &m_cloudPipeline, &m_cloudShadowPipeline, &m_compositePipeline, &m_compositeHazePipeline})
+            device.preparePipeline(*pipeline);
     }
 
     void SkyRenderer::addLightingPasses(graph::RenderGraph& graph)
@@ -366,6 +372,11 @@ namespace vlx::engine
     uint32_t SkyRenderer::getHazeTexture() const
     {
         return m_hazeSaved ? m_graph->getTextureIndex(m_hazeOpacity) : SkyLighting::k_noTexture;
+    }
+
+    uint64_t SkyRenderer::getHazeData() const
+    {
+        return m_hazeDrawn ? m_skyData : 0;
     }
 
     const components::Sky* SkyRenderer::findSky(Scene& scene)
@@ -638,7 +649,8 @@ namespace vlx::engine
         const gpu::Extent2D extent = m_graph->getExtent(m_color);
         const bool drawn = m_skyData != 0 && m_visible && (!m_cloudsActive || m_cloudsDrawn);
 
-        m_hazeSaved = drawn && m_savesHaze && m_settings.aerialPerspective;
+        m_hazeDrawn = drawn && m_settings.aerialPerspective;
+        m_hazeSaved = m_hazeDrawn && m_savesHaze;
         m_graph->resizeTarget(m_hazeOpacity, m_hazeSaved ? extent : gpu::Extent2D{1, 1});
 
         if(!drawn)

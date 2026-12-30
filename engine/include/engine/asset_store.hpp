@@ -6,16 +6,19 @@
 #include "engine/assets/material_data.hpp"
 #include "engine/detail_level.hpp"
 #include "engine/geometry_buffer.hpp"
+#include "engine/scene_programs.hpp"
 
 #include "vellumix/core/handle.hpp"
 #include "vellumix/core/pool.hpp"
 #include "vellumix/gpu/texture.hpp"
+#include "vellumix/gpu/texture_tiling.hpp"
 #include "vellumix/math/aabb.hpp"
 #include "vellumix/math/math.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -27,6 +30,12 @@ namespace vlx::engine
     using MaterialId = core::Handle<struct MaterialTag>;
     using TextureId = core::Handle<struct TextureTag>;
 
+    struct ShaderValue
+    {
+        math::Vec3 value{0.0f};
+        std::optional<TextureId> texture;
+    };
+
     struct Material
     {
         std::string name;
@@ -35,6 +44,7 @@ namespace vlx::engine
         TextureId normal;
         TextureId orm;
         TextureId emissive;
+        math::Vec2 repeat{1.0f};
         math::Vec4 baseColorFactor{1.0f};
         float metallic{0.0f};
         float roughness{0.5f};
@@ -47,7 +57,14 @@ namespace vlx::engine
         assets::AlphaMode alphaMode{assets::AlphaMode::Opaque};
         float alphaCutoff{0.5f};
         bool doubleSided{false};
-        bool transparent{false};
+        float opacity{assets::MaterialData::k_usualOpacity};
+        math::Vec3 tint{1.0f};
+        float refraction{assets::MaterialData::k_usualRefraction};
+        float thickness{0.0f};
+        std::string shader;
+        std::vector<ShaderValue> shaderValues;
+
+        bool usesProgram() const { return !shader.empty(); }
     };
 
     struct SectionLevel
@@ -64,6 +81,7 @@ namespace vlx::engine
         uint32_t indexCount{0};
         assets::GroupRange groups;
         MaterialId material;
+        float textureDensity{0.0f};
         std::vector<SectionLevel> levels;
     };
 
@@ -117,9 +135,9 @@ namespace vlx::engine
             return id;
         }
 
-        TextureId add(std::unique_ptr<gpu::Texture> texture, uint64_t look = 0)
+        TextureId add(std::unique_ptr<gpu::Texture> texture, uint64_t look = 0, gpu::TextureTiling tiling = gpu::TextureTiling::Repeat)
         {
-            return m_textures.add({std::move(texture), look});
+            return m_textures.add({std::move(texture), look, tiling});
         }
 
         void replace(MaterialId id, Material material)
@@ -143,6 +161,19 @@ namespace vlx::engine
             *existing = std::move(material);
         }
 
+        bool replace(TextureId id, std::unique_ptr<gpu::Texture> texture, uint32_t missingLevels, bool changesLook)
+        {
+            StoredTexture* stored = m_textures.get(id);
+
+            if(!stored)
+                return false;
+
+            stored->texture = std::move(texture);
+            stored->missingLevels = missingLevels;
+            ++(changesLook ? m_revision : m_swapRevision);
+            return true;
+        }
+
         void setSettings(MeshId id, const assets::MeshSettings& settings)
         {
             ++m_revision;
@@ -153,6 +184,23 @@ namespace vlx::engine
                 mesh->detail = settings.detail;
                 mesh->sway = settings.sway;
             }
+        }
+
+        void setTiling(TextureId id, gpu::TextureTiling tiling)
+        {
+            StoredTexture* stored = m_textures.get(id);
+
+            if(!stored || stored->tiling == tiling)
+                return;
+
+            ++m_revision;
+            stored->tiling = tiling;
+        }
+
+        void setMissingLevels(TextureId id, uint32_t levels)
+        {
+            if(StoredTexture* stored = m_textures.get(id))
+                stored->missingLevels = levels;
         }
 
         const Mesh* get(MeshId id) const { return m_meshes.get(id); }
@@ -170,11 +218,30 @@ namespace vlx::engine
             return stored ? stored->look : 0;
         }
 
+        gpu::TextureTiling getTiling(TextureId id) const
+        {
+            const StoredTexture* stored = m_textures.get(id);
+            return stored ? stored->tiling : gpu::TextureTiling::Repeat;
+        }
+
+        uint32_t getShaderIndex(TextureId id) const
+        {
+            const StoredTexture* stored = m_textures.get(id);
+
+            if(!stored || !stored->texture)
+                return assets::MaterialData::k_noTexture;
+
+            return gpu::addTiling(gpu::addMissingLevels(stored->texture->getIndex(), stored->missingLevels), stored->tiling);
+        }
+
         MaterialId findMaterial(assets::AssetId source) const
         {
             const auto found = m_materialsBySource.find(source);
             return found != m_materialsBySource.end() ? found->second : MaterialId{};
         }
+
+        ScenePrograms& getPrograms() { return m_programs; }
+        const ScenePrograms& getPrograms() const { return m_programs; }
 
         void remove(MeshId id)
         {
@@ -213,10 +280,17 @@ namespace vlx::engine
             m_meshes.forEachWithHandle([&fn](MeshId id, const Mesh& mesh) { fn(id, mesh); });
         }
 
+        template<typename Fn>
+        void eachMaterial(Fn&& fn)
+        {
+            m_materials.forEachWithHandle([&fn](MaterialId id, const Material& material) { fn(id, material); });
+        }
+
         uint32_t getMeshCount() const { return m_meshes.getCount(); }
         uint32_t getMaterialCount() const { return m_materials.getCount(); }
         uint32_t getTextureCount() const { return m_textures.getCount(); }
-        uint64_t getRevision() const { return m_revision; }
+        uint64_t getRevision() const { return m_revision + m_programs.getRevision(); }
+        uint64_t getSwapRevision() const { return m_swapRevision; }
         uint64_t getSourceRevision() const { return m_sourceRevision; }
         uint64_t getMeshRevision() const { return m_meshRevision; }
 
@@ -225,6 +299,8 @@ namespace vlx::engine
         {
             std::unique_ptr<gpu::Texture> texture;
             uint64_t look{0};
+            gpu::TextureTiling tiling{gpu::TextureTiling::Repeat};
+            uint32_t missingLevels{0};
         };
 
         void forgetSource(MaterialId id)
@@ -245,7 +321,9 @@ namespace vlx::engine
         core::Pool<Material, MaterialId> m_materials;
         std::unordered_multimap<assets::AssetId, MaterialId> m_materialsBySource;
         core::Pool<StoredTexture, TextureId> m_textures;
+        ScenePrograms m_programs;
         uint64_t m_revision{1};
+        uint64_t m_swapRevision{1};
         uint64_t m_sourceRevision{1};
         uint64_t m_meshRevision{1};
     };

@@ -152,7 +152,10 @@ namespace vlx::engine
 
             ModelImport::MaterialGuess& guess = m_import.materials.emplace_back();
             guess.name = material.name;
-            guess.alphaMode = isSeeThrough ? assets::AlphaMode::Mask : material.alphaMode;
+            guess.alphaMode = material.getSurface();
+
+            if(isSeeThrough && guess.alphaMode == assets::AlphaMode::Opaque)
+                guess.alphaMode = assets::AlphaMode::Mask;
 
             m_import.hasPackedSpecular |= material.hasPackedSpecular();
         }

@@ -1,6 +1,7 @@
 #ifndef VLX_UI_TREE_VIEW_HPP
 #define VLX_UI_TREE_VIEW_HPP
 
+#include "bitmap.hpp"
 #include "icon_function.hpp"
 #include "selection.hpp"
 #include "widget.hpp"
@@ -10,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vlx::ui
@@ -32,6 +34,7 @@ namespace vlx::ui
         void setIndex(size_t index);
         void setText(std::string text);
         void setIcon(IconFunction icon);
+        void setBitmap(std::shared_ptr<const Bitmap> bitmap);
         void setDim(bool dim);
         void setOpen(bool open);
         void setId(uint64_t id);
@@ -41,6 +44,7 @@ namespace vlx::ui
         TreeItem& getChild(size_t index) const;
         const std::string& getText() const;
         IconFunction getIcon() const;
+        const Bitmap* getBitmap() const;
         uint64_t getId() const;
         bool isDim() const;
         bool isOpen() const;
@@ -56,6 +60,7 @@ namespace vlx::ui
         std::vector<std::unique_ptr<TreeItem>> m_children;
         std::string m_text;
         IconFunction m_icon{nullptr};
+        std::shared_ptr<const Bitmap> m_bitmap;
         uint64_t m_id{0};
         bool m_dim{false};
         bool m_open{false};
@@ -80,6 +85,7 @@ namespace vlx::ui
         void setMultiSelect(bool multiSelect);
         void setMovable(bool movable);
         void setCountsVisible(bool visible);
+        void setRowHeight(float height);
 
         TreeItem* getSelected() const;
         std::vector<TreeItem*> getSelection() const;
@@ -88,6 +94,8 @@ namespace vlx::ui
         size_t getItemCount() const;
         TreeItem& getItem(size_t index) const;
         size_t getMatchCount();
+        std::vector<TreeItem*> getVisibleItems();
+        float getRowHeight() const;
         bool isFiltered() const;
         bool isMultiSelect() const;
         bool isMovable() const;
@@ -130,6 +138,7 @@ namespace vlx::ui
         void updateRows();
         bool addRow(TreeItem& item, int depth);
         size_t findRow(const TreeItem* item) const;
+        std::pair<size_t, size_t> findVisible() const;
         std::vector<TreeItem*> getMatches(const TreeItem* extra = nullptr) const;
         void collectSelection(const TreeItem& parent, bool topOnly, std::vector<TreeItem*>& result) const;
         void openParents(const TreeItem& item);
@@ -139,6 +148,8 @@ namespace vlx::ui
         void finishRename(bool accept);
         void applyRename(TreeItem& item, const std::string& text);
         void revealItem();
+
+        static constexpr float k_defaultRowHeight = 24.0f;
 
         std::unique_ptr<TreeItem> m_root;
         std::vector<Row> m_rows;
@@ -150,6 +161,7 @@ namespace vlx::ui
         TreeItem* m_renamed{nullptr};
         TreeItem* m_reveal{nullptr};
         size_t m_matchCount{0};
+        float m_rowHeight{k_defaultRowHeight};
         bool m_rowsChanged{true};
         bool m_multiSelect{false};
         bool m_movable{false};

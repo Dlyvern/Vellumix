@@ -1,6 +1,7 @@
 #include "probe_file.hpp"
 
 #include "assets/binary_file.hpp"
+#include "pack/pack_file.hpp"
 #include "probe_faces.hpp"
 #include "scene_look.hpp"
 
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <format>
 #include <memory>
+#include <string>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -22,9 +24,11 @@ namespace vlx::engine
         constexpr uint32_t k_indexMagic = 0x49584C56;
         constexpr uint32_t k_photoMagic = 0x50584C56;
         constexpr uint32_t k_lightMagic = 0x4C584C56;
+        constexpr uint32_t k_fillMagic = 0x46584C56;
         constexpr uint32_t k_formatVersion = 1;
         constexpr std::string_view k_folder = "probes";
         constexpr std::string_view k_indexName = "index.vlxprobes";
+        constexpr std::string_view k_fillName = "fill.vlxprobes";
         constexpr std::string_view k_photoExtension = ".vlxphotos";
         constexpr std::string_view k_lightExtension = ".vlxlight";
 
@@ -32,6 +36,12 @@ namespace vlx::engine
         {
             ProbeBlock block;
             ProbeIndex::Block content;
+        };
+
+        struct FillEntry
+        {
+            ProbeBlock block;
+            ProbePlaces places;
         };
 
         struct PhotoEntry
@@ -47,7 +57,7 @@ namespace vlx::engine
             math::Vec3 position{0.0f};
         };
 
-        static_assert(sizeof(IndexEntry) == 160 && sizeof(PhotoEntry) == 20 && sizeof(LightEntry) == 16 && sizeof(SceneLook::Object) == 32 && sizeof(ProbeLighting) == 88, "The files changed, raise k_formatVersion");
+        static_assert(sizeof(IndexEntry) == 160 && sizeof(FillEntry) == 80 && sizeof(PhotoEntry) == 20 && sizeof(LightEntry) == 16 && sizeof(SceneLook::Object) == 32 && sizeof(ProbeLighting) == 88, "The files changed, raise k_formatVersion");
 
         void writeKind(assets::BinaryWriter& writer, uint32_t magic, const ProbeKind& kind)
         {
@@ -123,6 +133,11 @@ namespace vlx::engine
             return reader.finish() ? std::optional(std::move(places)) : std::nullopt;
         }
 
+        std::string getPackName(const std::filesystem::path& file)
+        {
+            return core::toUtf8(file.generic_u8string());
+        }
+
         template<typename Write>
         std::optional<uint64_t> writeFile(const std::filesystem::path& path, Write&& write)
         {
@@ -154,6 +169,11 @@ namespace vlx::engine
 
     }
 
+    ProbeFile::ProbeFile(std::shared_ptr<const PackFile> pack, assets::AssetId scene) : m_pack(std::move(pack)), m_folder(std::filesystem::path(k_folder) / scene.toString())
+    {
+
+    }
+
     bool ProbeFile::writeIndex(const ProbeIndex& index) const
     {
         std::vector<IndexEntry> entries;
@@ -173,11 +193,12 @@ namespace vlx::engine
     std::optional<ProbeIndex> ProbeFile::readIndex() const
     {
         std::error_code error;
+        const std::vector<std::byte> packed = m_pack ? m_pack->read(getPackName(getIndexPath())) : std::vector<std::byte>();
 
-        if(!std::filesystem::exists(getIndexPath(), error))
+        if(m_pack ? packed.empty() : !std::filesystem::exists(getIndexPath(), error))
             return std::nullopt;
 
-        assets::BinaryReader reader(getIndexPath());
+        assets::BinaryReader reader = m_pack ? assets::BinaryReader(packed) : assets::BinaryReader(getIndexPath());
         const std::optional<ProbeKind> kind = readKind(reader, k_indexMagic);
 
         if(kind)
@@ -193,6 +214,44 @@ namespace vlx::engine
 
         VLX_WARN("The saved light probes can not be used, they look again: {}", core::toUtf8(getIndexPath()));
         return std::nullopt;
+    }
+
+    bool ProbeFile::writeFill(const ProbeFillResult& fill) const
+    {
+        std::vector<FillEntry> entries;
+        entries.reserve(fill.places.size());
+
+        for(const auto& [block, places] : fill.places)
+            entries.push_back({block, places});
+
+        return writeFile(m_folder / k_fillName, [&](assets::BinaryWriter& writer)
+        {
+            writeKind(writer, k_fillMagic, fill.kind);
+            writer.writeArray(fill.scene.getObjects());
+            writer.writeArray(std::span<const FillEntry>(entries));
+        }).has_value();
+    }
+
+    std::optional<ProbeFillResult> ProbeFile::readFill() const
+    {
+        const std::filesystem::path path = m_folder / k_fillName;
+        std::error_code error;
+
+        if(!std::filesystem::exists(path, error))
+            return std::nullopt;
+
+        assets::BinaryReader reader(path);
+        const std::optional<ProbeKind> kind = readKind(reader, k_fillMagic);
+
+        if(!kind)
+            return std::nullopt;
+
+        ProbeFillResult fill{.kind = *kind, .scene = SceneLook(reader.readArray<SceneLook::Object>())};
+
+        for(const FillEntry& entry : reader.readArray<FillEntry>())
+            fill.places.emplace(entry.block, entry.places);
+
+        return reader.finish() ? std::optional(std::move(fill)) : std::nullopt;
     }
 
     std::optional<uint64_t> ProbeFile::writePhotos(const ProbeKind& kind, const ProbeBlock& block, std::span<const ProbeCache::Pictures> places) const
@@ -236,12 +295,14 @@ namespace vlx::engine
 
     ProbeFile::Places ProbeFile::readPhotos(const ProbeKind& kind, const ProbeBlock& block) const
     {
-        return engine::readPhotos(assets::BinaryReader(getPhotoPath(kind, block)), kind, block).value_or(Places());
+        const std::filesystem::path path = getPhotoPath(kind, block);
+        return (m_pack ? unpackPhotos(kind, block, m_pack->read(getPackName(path))) : engine::readPhotos(assets::BinaryReader(path), kind, block)).value_or(Places());
     }
 
     ProbeFile::Places ProbeFile::readLights(const ProbeKind& kind, const ProbeBlock& block) const
     {
-        return engine::readLights(assets::BinaryReader(getLightPath(kind, block)), kind, block).value_or(Places());
+        const std::filesystem::path path = getLightPath(kind, block);
+        return (m_pack ? unpackLights(kind, block, m_pack->read(getPackName(path))) : engine::readLights(assets::BinaryReader(path), kind, block)).value_or(Places());
     }
 
     std::optional<ProbeFile::Places> ProbeFile::unpackPhotos(const ProbeKind& kind, const ProbeBlock& block, std::span<const std::byte> bytes)
@@ -353,6 +414,22 @@ namespace vlx::engine
     std::filesystem::path ProbeFile::getLightPath(const ProbeKind& kind, const ProbeBlock& block) const
     {
         return getBlockPath(kind, block, k_lightExtension);
+    }
+
+    FilePlace ProbeFile::getPhotoPlace(const ProbeKind& kind, const ProbeBlock& block) const
+    {
+        return getPlace(getPhotoPath(kind, block));
+    }
+
+    FilePlace ProbeFile::getLightPlace(const ProbeKind& kind, const ProbeBlock& block) const
+    {
+        return getPlace(getLightPath(kind, block));
+    }
+
+    FilePlace ProbeFile::getPlace(const std::filesystem::path& file) const
+    {
+        const std::optional<FilePlace> packed = m_pack ? m_pack->find(getPackName(file)) : std::nullopt;
+        return packed.value_or(FilePlace{file});
     }
 
     std::filesystem::path ProbeFile::getBlockPath(const ProbeKind& kind, const ProbeBlock& block, std::string_view extension) const

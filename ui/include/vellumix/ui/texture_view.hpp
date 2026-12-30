@@ -35,6 +35,7 @@ namespace vlx::ui
     private:
         float getScale() const;
         float getFittingZoom() const;
+        math::Vec2 getMargin() const;
         void lookAt(math::Vec2 pixel, math::Vec2 point);
 
         std::optional<uint32_t> m_texture;

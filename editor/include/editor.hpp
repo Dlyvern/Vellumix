@@ -6,24 +6,29 @@
 #include "history/history.hpp"
 #include "light_probe_fill.hpp"
 #include "play_session.hpp"
+#include "project_scripts.hpp"
 #include "scene_document.hpp"
 #include "scene_selection.hpp"
+#include "shader/scene_shaders.hpp"
 #include "stats_data.hpp"
 
 #include "engine/asset_store.hpp"
 #include "engine/assets/asset_database.hpp"
 #include "engine/camera.hpp"
 #include "engine/model_loader.hpp"
+#include "engine/pipelines.hpp"
 #include "engine/scene.hpp"
 #include "engine/scene_renderer.hpp"
 #include "engine/script/script_registry.hpp"
 #include "engine/settings/settings_layers.hpp"
+#include "engine/streaming/file_streamer.hpp"
 #include "vellumix/core/profiler.hpp"
 #include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/command_list.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/swapchain.hpp"
 #include "vellumix/graph/render_graph.hpp"
+#include "vellumix/math/math.hpp"
 #include "vellumix/platform/window.hpp"
 #include "vellumix/project/project.hpp"
 
@@ -39,7 +44,7 @@ namespace vlx::editor
     class Editor
     {
     public:
-        static std::unique_ptr<Editor> create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, core::ThreadPool& threadPool, const engine::script::ScriptRegistry& scripts, engine::SettingsLayers& settingsLayers, std::filesystem::path layoutFile);
+        static std::unique_ptr<Editor> create(gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, platform::Window& window, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, engine::FileStreamer& streamer, core::ThreadPool& threadPool, const engine::script::ScriptRegistry& scripts, engine::SettingsLayers& settingsLayers, std::filesystem::path layoutFile, std::filesystem::path areasFile);
         ~Editor();
         Editor(const Editor&) = delete;
         Editor& operator=(const Editor&) = delete;
@@ -51,7 +56,9 @@ namespace vlx::editor
         gpu::Extent2D getViewportSize() const;
         void setCamera(const engine::Camera* camera);
         void setSceneRenderer(engine::SceneRenderer* sceneRenderer);
+        void setPipelines(engine::Pipelines* pipelines);
         void setPlaySession(PlaySession* session);
+        void setScripts(ProjectScripts* scripts);
 
         void update();
         void renderPreviews(gpu::CommandList& commands);
@@ -68,19 +75,37 @@ namespace vlx::editor
             uint32_t y{0};
         };
 
+        struct Visit
+        {
+            math::Vec3 center{0.0f};
+            float radius{0.0f};
+        };
+
         std::optional<PickRequest> takePickRequest();
         bool takeFocusRequest();
+        std::optional<Visit> takeVisit();
+        std::optional<WorldView> takeStartView();
 
         const EditorSettings& getSettings() const;
         void setSettings(const EditorSettings& settings);
         void setExposure(float ev100);
 
         engine::Scene* getScene() const;
+        SceneDocument& getDocument();
+        const SceneDocument& getDocument() const;
         history::History& getHistory();
         LightProbeFill& getLightProbeFill();
+        EditorUi& getUi();
 
         bool importModel(const std::filesystem::path& path);
         void finishLoading();
+        void sharpenTextures();
+        bool isSharpeningTextures() const;
+        bool isCompilingShaders() const;
+        bool isBuildingScripts() const;
+        bool isLoadingCells() const;
+        bool arePipelinesReady() const;
+        const engine::TextureStreamingStats& getTextureStreamingStats() const;
 
         void openDefaultScene();
         void openScene(const std::filesystem::path& path);
@@ -99,21 +124,27 @@ namespace vlx::editor
         void switchScene(engine::Scene* scene);
 
     private:
-        Editor(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, engine::SettingsLayers& settingsLayers);
+        Editor(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, engine::FileStreamer& streamer, core::ThreadPool& threadPool, engine::SettingsLayers& settingsLayers, std::filesystem::path areasFile);
 
         bool importModel(const std::filesystem::path& path, engine::ModelLoader::AddedCallback onAdded);
 
         void connectUi();
         void addChosenModel(const std::filesystem::path& path);
         void updatePlay();
+        void requestPlay();
         void togglePlay();
         void updateMouseLock();
         void applySceneReplaced();
+        void openLightProbes();
+        void updateCells();
+        void visit(math::Vec2 world);
+        void updateShaders();
         void saveLightProbes();
         void updateTitle();
         void applyDisplaySettings();
 
         platform::Window& m_window;
+        engine::AssetStore& m_assets;
         engine::ModelLoader& m_models;
         const engine::assets::AssetDatabase& m_assetDatabase;
         gpu::Swapchain& m_swapchain;
@@ -129,19 +160,26 @@ namespace vlx::editor
         StatsData m_statsData;
         SceneDocument m_document;
         LightProbeFill m_probeFill;
+        SceneShaders m_sceneShaders;
+        uint64_t m_shaderRevision{0};
         std::unique_ptr<EditorUi> m_ui;
         std::string m_title;
 
         engine::SceneRenderer* m_sceneRenderer{nullptr};
+        engine::Pipelines* m_pipelines{nullptr};
         PlaySession* m_playSession{nullptr};
+        ProjectScripts* m_scripts{nullptr};
         bool m_playToggled{false};
+        bool m_playWanted{false};
         bool m_mouseLocked{false};
 
         graph::TargetHandle m_viewport;
         std::optional<PickRequest> m_pickRequest;
         bool m_focusRequested{false};
         bool m_focusAfterPick{false};
+        std::optional<Visit> m_visit;
         bool m_wasFocused{false};
+        bool m_wasComplete{true};
     };
 } //namespace vlx::editor
 

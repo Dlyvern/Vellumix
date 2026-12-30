@@ -1,0 +1,162 @@
+#ifndef VLX_ENGINE_ASSETS_SHADER_GRAPH_HPP
+#define VLX_ENGINE_ASSETS_SHADER_GRAPH_HPP
+
+#include "engine/assets/asset_reference.hpp"
+
+#include "vellumix/math/math.hpp"
+
+#include <compare>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace vlx::engine::assets
+{
+    enum class ShaderNodeType
+    {
+        Surface,
+        Texture,
+        Color,
+        Number,
+        Multiply,
+        Add,
+        Mix
+    };
+
+    enum class SurfaceInput : uint32_t
+    {
+        BaseColor,
+        Normal,
+        Roughness,
+        Metallic,
+        Occlusion,
+        Glow,
+        Subsurface,
+        CutOut,
+        Opacity
+    };
+
+    enum class ShaderValueType
+    {
+        Number,
+        Color
+    };
+
+    enum class TextureContent
+    {
+        Color,
+        Normal,
+        Numbers
+    };
+
+    enum class LineProblem
+    {
+        None,
+        Unknown,
+        Circle,
+        ColorIntoNumber,
+        NotReady
+    };
+
+    struct ShaderPin
+    {
+        std::string_view key;
+        std::string_view name;
+        std::optional<ShaderValueType> type;
+        float normalValue{0.0f};
+        bool ready{true};
+        bool isShare{false};
+    };
+
+    struct NumberRange
+    {
+        float min{0.0f};
+        float max{1.0f};
+
+        bool operator==(const NumberRange&) const = default;
+    };
+
+    struct ShaderNodeKind
+    {
+        ShaderNodeType type{ShaderNodeType::Surface};
+        std::string_view key;
+        std::string_view name;
+        std::span<const ShaderPin> inputs;
+        std::span<const ShaderPin> outputs;
+        bool hasValue{false};
+        bool canSwapInputs{false};
+
+        static const ShaderNodeKind& get(ShaderNodeType type);
+        static const ShaderNodeKind* find(std::string_view key);
+    };
+
+    struct ShaderNode
+    {
+        uint32_t id{0};
+        ShaderNodeType type{ShaderNodeType::Surface};
+        math::Vec2 place{0.0f};
+        math::Vec3 color{1.0f};
+        float number{1.0f};
+        std::optional<AssetReference> texture;
+        TextureContent content{TextureContent::Color};
+
+        bool operator==(const ShaderNode&) const = default;
+    };
+
+    struct ShaderEnd
+    {
+        uint32_t node{0};
+        uint32_t pin{0};
+
+        auto operator<=>(const ShaderEnd&) const = default;
+    };
+
+    struct ShaderLine
+    {
+        ShaderEnd from;
+        ShaderEnd to;
+
+        bool operator==(const ShaderLine&) const = default;
+    };
+
+    class ShaderGraph
+    {
+    public:
+        static constexpr uint32_t k_surface = 0;
+        static constexpr float k_largestNumber = 100000.0f;
+
+        ShaderGraph();
+
+        uint32_t add(ShaderNode node);
+        void remove(uint32_t id);
+        void join(const ShaderLine& line);
+        void cut(const ShaderEnd& input);
+
+        ShaderNode* find(uint32_t id);
+        const ShaderNode* find(uint32_t id) const;
+        const std::vector<ShaderNode>& getNodes() const;
+        const std::vector<ShaderLine>& getLines() const;
+
+        std::optional<ShaderEnd> findSource(const ShaderEnd& input) const;
+        bool isJoined(SurfaceInput input) const;
+        NumberRange findRange(const ShaderEnd& output) const;
+        LineProblem check(const ShaderLine& line) const;
+
+        std::vector<uint32_t> sortUpTo(uint32_t id) const;
+        std::unordered_map<uint32_t, ShaderValueType> findResults() const;
+        ShaderValueType getType(const ShaderEnd& output) const;
+
+        bool operator==(const ShaderGraph&) const = default;
+
+    private:
+        static ShaderValueType findType(const ShaderNode& node, uint32_t pin, const std::unordered_map<uint32_t, ShaderValueType>& results);
+
+        std::vector<ShaderNode> m_nodes;
+        std::vector<ShaderLine> m_lines;
+    };
+} //namespace vlx::engine::assets
+
+#endif //VLX_ENGINE_ASSETS_SHADER_GRAPH_HPP

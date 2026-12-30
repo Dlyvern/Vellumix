@@ -148,8 +148,14 @@ namespace vlx::editor
         ui::NumberField& field = addField(row.getContent(), style);
         field.onChanged = std::move(set);
 
-        row.onUpdate = [&field, get = std::move(get), growing = style.growing, speed = style.speed]
+        row.onUpdate = [&field, get = std::move(get), growing = style.growing, speed = style.speed, findLimits = std::move(style.findLimits)]
         {
+            if(findLimits)
+            {
+                const NumberLimits limits = findLimits();
+                field.setRange(limits.min, limits.max);
+            }
+
             field.setValue(get());
 
             if(growing)
@@ -164,40 +170,50 @@ namespace vlx::editor
         return addNumber(std::move(name), std::move(style), [value] { return value(); }, [value](float number) { value() = number; });
     }
 
-    PropertyRow& PropertyList::addVector(std::string name, NumberStyle style, std::function<math::Vec3()> get, std::function<void(math::Vec3)> set, std::function<void()> reset)
+    template<typename V>
+    PropertyRow& PropertyList::addAxes(std::string name, const NumberStyle& style, std::function<V()> get, std::function<void(V)> set)
     {
-        const std::string tooltip = "Reset " + core::toLower(name);
-
         PropertyRow& row = addRow(std::move(name));
-        ui::Widget& content = row.getContent();
-        std::array<ui::NumberField*, 3> fields{};
+        std::array<ui::NumberField*, V::length()> fields{};
 
-        for(int axis = 0; axis < 3; ++axis)
+        for(int axis = 0; axis < V::length(); ++axis)
         {
-            fields[axis] = &addField(content, style);
+            fields[axis] = &addField(row.getContent(), style);
             fields[axis]->onChanged = [axis, get, set](float number)
             {
-                math::Vec3 value = get();
+                V value = get();
                 value[axis] = number;
                 set(value);
             };
         }
 
-        auto& button = content.add<ui::Button>("");
-        button.setIcon(icons::drawReset);
-        button.setSize({k_rowHeight, 0.0f});
-        button.setTooltip(tooltip);
-        button.onClicked = std::move(reset);
-
         row.onUpdate = [fields, get = std::move(get)]
         {
-            const math::Vec3 value = get();
+            const V value = get();
 
-            for(int axis = 0; axis < 3; ++axis)
+            for(int axis = 0; axis < V::length(); ++axis)
                 fields[axis]->setValue(value[axis]);
         };
 
         return row;
+    }
+
+    PropertyRow& PropertyList::addVector(std::string name, NumberStyle style, std::function<math::Vec3()> get, std::function<void(math::Vec3)> set, std::function<void()> reset)
+    {
+        const std::string tooltip = "Reset " + core::toLower(name);
+        PropertyRow& row = addAxes(std::move(name), style, std::move(get), std::move(set));
+
+        auto& button = row.getContent().add<ui::Button>("");
+        button.setIcon(icons::drawReset);
+        button.setSize({k_rowHeight, 0.0f});
+        button.setTooltip(tooltip);
+        button.onClicked = std::move(reset);
+        return row;
+    }
+
+    PropertyRow& PropertyList::addVector(std::string name, NumberStyle style, std::function<math::Vec2()> get, std::function<void(math::Vec2)> set)
+    {
+        return addAxes(std::move(name), style, std::move(get), std::move(set));
     }
 
     PropertyRow& PropertyList::addCheckbox(std::string name, Property<bool> value)

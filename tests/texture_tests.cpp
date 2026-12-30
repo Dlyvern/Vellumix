@@ -12,8 +12,11 @@
 #include "assets/texture_compressor.hpp"
 #include "assets/texture_source.hpp"
 
+#include "vellumix/gpu/texture_tiling.hpp"
+
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -395,6 +398,88 @@ namespace vlx::tests
         REQUIRE(database.setTextureSettings(rough, {}));
         REQUIRE(database.setTextureSettings(metal, {.maximumSize = 8}));
         CHECK(find({k_none, rough, metal}) == 64);
+    }
+
+    TEST_CASE("Textures: a combined texture stops only at the edges where all of its files stop")
+    {
+        using gpu::TextureTiling;
+
+        const TestFolder folder;
+        const std::filesystem::path assets = folder.getPath() / "assets";
+        const std::filesystem::path rough = writeTga(assets / "rough.tga", 4, std::vector<Pixel>(16, {50, 50, 50, 255}));
+        const std::filesystem::path metal = writeTga(assets / "metal.tga", 4, std::vector<Pixel>(16, {50, 50, 50, 255}));
+
+        AssetDatabase database;
+        REQUIRE(database.scan(assets));
+
+        const auto find = [&](TextureTiling roughTiling, TextureTiling metalTiling)
+        {
+            REQUIRE(database.setTextureSettings(rough, {.tiling = roughTiling}));
+            REQUIRE(database.setTextureSettings(metal, {.tiling = metalTiling}));
+            return TextureSource{{}, Channels{k_none, rough, metal}}.findTiling(database);
+        };
+
+        CHECK(find(TextureTiling::Repeat, TextureTiling::Repeat) == TextureTiling::Repeat);
+        CHECK(find(TextureTiling::Off, TextureTiling::Repeat) == TextureTiling::Repeat);
+        CHECK(find(TextureTiling::OnlySideways, TextureTiling::OnlyUpDown) == TextureTiling::Repeat);
+        CHECK(find(TextureTiling::OnlySideways, TextureTiling::Off) == TextureTiling::OnlySideways);
+        CHECK(find(TextureTiling::Off, TextureTiling::OnlyUpDown) == TextureTiling::OnlyUpDown);
+        CHECK(find(TextureTiling::OnlyUpDown, TextureTiling::Off) == TextureTiling::OnlyUpDown);
+        CHECK(find(TextureTiling::Off, TextureTiling::Off) == TextureTiling::Off);
+
+        REQUIRE(database.setTextureSettings(rough, {.tiling = TextureTiling::OnlyUpDown}));
+        CHECK(TextureSource{rough, {}}.findTiling(database) == TextureTiling::OnlyUpDown);
+        CHECK(TextureSource{assets / "lost.tga", {}}.findTiling(database) == TextureTiling::Repeat);
+    }
+
+    TEST_CASE("Textures: a combined texture always has its full size when one of its files says so")
+    {
+        const TestFolder folder;
+        const std::filesystem::path assets = folder.getPath() / "assets";
+        const std::filesystem::path rough = writeTga(assets / "rough.tga", 4, std::vector<Pixel>(16, {50, 50, 50, 255}));
+        const std::filesystem::path metal = writeTga(assets / "metal.tga", 4, std::vector<Pixel>(16, {50, 50, 50, 255}));
+
+        AssetDatabase database;
+        REQUIRE(database.scan(assets));
+
+        const TextureSource both{{}, Channels{k_none, rough, metal}};
+        CHECK_FALSE(both.isAlwaysFullSize(database));
+
+        REQUIRE(database.setTextureSettings(metal, {.alwaysFullSize = true}));
+        CHECK(both.isAlwaysFullSize(database));
+        CHECK(TextureSource{metal, {}}.isAlwaysFullSize(database));
+        CHECK_FALSE(TextureSource{rough, {}}.isAlwaysFullSize(database));
+        CHECK_FALSE(TextureSource{assets / "lost.tga", {}}.isAlwaysFullSize(database));
+    }
+
+    TEST_CASE("Textures: the shader number says which texture and how it repeats")
+    {
+        using gpu::TextureTiling;
+
+        constexpr uint32_t k_texture = 1234;
+        CHECK(gpu::addTiling(k_texture, TextureTiling::Repeat) == k_texture);
+
+        std::vector<uint32_t> numbers;
+
+        for(const TextureTiling tiling : {TextureTiling::Repeat, TextureTiling::OnlySideways, TextureTiling::OnlyUpDown, TextureTiling::Off})
+        {
+            CAPTURE(static_cast<int>(tiling));
+            const uint32_t number = gpu::addTiling(gpu::addMissingLevels(k_texture, 3), tiling);
+            CHECK((number & 0x00FFFFFFu) == k_texture);
+            CHECK(((number >> 24) & 15u) == 3);
+            CHECK((number >> 28) == gpu::getSamplerIndex(tiling));
+            CHECK(std::ranges::find(numbers, number) == numbers.end());
+            CHECK(gpu::makeTiling(gpu::repeatsSideways(tiling), gpu::repeatsUpDown(tiling)) == tiling);
+            numbers.push_back(number);
+        }
+
+        CHECK(gpu::addMissingLevels(k_texture, 0) == k_texture);
+        CHECK((gpu::addMissingLevels(k_texture, 99) & 0x00FFFFFFu) == k_texture);
+
+        CHECK(gpu::repeatsSideways(TextureTiling::OnlySideways));
+        CHECK_FALSE(gpu::repeatsUpDown(TextureTiling::OnlySideways));
+        CHECK(gpu::repeatsUpDown(TextureTiling::OnlyUpDown));
+        CHECK_FALSE(gpu::repeatsSideways(TextureTiling::OnlyUpDown));
     }
 
     TEST_CASE("Textures: a normal texture is recognised by its pixels")

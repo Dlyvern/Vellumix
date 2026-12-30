@@ -2,6 +2,7 @@
 #include "vk_errors.hpp"
 
 #include "vellumix/core/log.hpp"
+#include "vellumix/gpu/texture_tiling.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -242,6 +243,19 @@ namespace vlx::gpu::vk
         linearClamp.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         linearClamp.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         makeSampler(SamplerSlot::LinearClamp, linearClamp);
+
+        VkSamplerCreateInfo repeatSideways = linearRepeat;
+        repeatSideways.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        makeSampler(SamplerSlot::LinearRepeatSideways, repeatSideways);
+
+        VkSamplerCreateInfo repeatUpDown = linearRepeat;
+        repeatUpDown.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        makeSampler(SamplerSlot::LinearRepeatUpDown, repeatUpDown);
+
+        static_assert(getSamplerIndex(TextureTiling::Repeat) == static_cast<uint32_t>(SamplerSlot::LinearRepeat));
+        static_assert(getSamplerIndex(TextureTiling::OnlySideways) == static_cast<uint32_t>(SamplerSlot::LinearRepeatSideways));
+        static_assert(getSamplerIndex(TextureTiling::OnlyUpDown) == static_cast<uint32_t>(SamplerSlot::LinearRepeatUpDown));
+        static_assert(getSamplerIndex(TextureTiling::Off) == static_cast<uint32_t>(SamplerSlot::LinearClamp));
 
         VkSamplerCreateInfo nearestClamp{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         nearestClamp.magFilter = VK_FILTER_NEAREST;

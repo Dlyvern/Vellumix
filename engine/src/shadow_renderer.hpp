@@ -5,6 +5,7 @@
 #include "draw_list.hpp"
 #include "gpu_draw_list.hpp"
 #include "kept_shadow.hpp"
+#include "look_pipelines.hpp"
 #include "render_scene.hpp"
 #include "shadow_receivers.hpp"
 #include "wide_sun_shadow.hpp"
@@ -62,6 +63,8 @@ namespace vlx::engine
         };
 
         static std::unique_ptr<ShadowRenderer> create(gpu::Device& device);
+        void preparePipelines(gpu::Device& device) const;
+        void addPipelines(LookPipelines& looks) const;
 
         void createTargets(graph::RenderGraph& graph);
         graph::TargetHandle getSunAtlas() const;

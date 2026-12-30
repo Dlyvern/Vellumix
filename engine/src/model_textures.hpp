@@ -4,7 +4,6 @@
 #include "engine/asset_store.hpp"
 #include "engine/assets/asset_database.hpp"
 #include "engine/assets/asset_meta.hpp"
-#include "engine/assets/asset_reference.hpp"
 #include "engine/assets/material_data.hpp"
 #include "engine/assets/material_file.hpp"
 #include "engine/assets/model_data.hpp"
@@ -13,44 +12,38 @@
 
 #include "assets/imported_texture.hpp"
 #include "assets/texture_cache.hpp"
+#include "assets/texture_file.hpp"
 #include "assets/texture_source.hpp"
 #include "load_budget.hpp"
+#include "material_textures.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/texture.hpp"
+#include "vellumix/gpu/texture_tiling.hpp"
 
-#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
-#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
-#include <unordered_map>
 #include <vector>
 
 namespace vlx::engine
 {
+    class StreamedTextures;
     struct Model;
 
     class ModelTextures
     {
     public:
-        struct UsedMaterial
-        {
-            assets::MaterialData data;
-            assets::MaterialSettings settings;
-            assets::AssetId source;
-            uint32_t orm{assets::MaterialData::k_noTexture};
-            float occlusion{1.0f};
-            bool hasFile{false};
-        };
+        using BoxValue = MaterialTextures::BoxValue;
+        using UsedMaterial = MaterialTextures::UsedMaterial;
 
-        ModelTextures(gpu::Device& device, AssetStore& assets, core::ThreadPool& threadPool, const assets::AssetDatabase& database, const assets::ModelData& source, const assets::ImportSettings& settings, const assets::MaterialFiles& files, bool savesCombined = true);
+        ModelTextures(gpu::Device& device, AssetStore& assets, core::ThreadPool& threadPool, const assets::AssetDatabase& database, MaterialTextures materialTextures, StreamedTextures* streamedTextures);
         ModelTextures(const ModelTextures&) = delete;
         ModelTextures& operator=(const ModelTextures&) = delete;
 
@@ -73,6 +66,7 @@ namespace vlx::engine
 
         bool uses(const std::filesystem::path& texture) const;
         std::optional<assets::TextureImport> findImport(const std::filesystem::path& texture) const;
+        TextureId findTexture(const std::filesystem::path& texture, const Model& model) const;
         const std::vector<UsedMaterial>& getMaterials() const;
         const std::vector<assets::TextureRef>& getSources() const;
         assets::AlphaMode guessAlphaMode(const assets::MaterialData& material) const;
@@ -84,6 +78,7 @@ namespace vlx::engine
         {
             assets::TextureData data;
             std::unique_ptr<gpu::TextureMemory> memory;
+            std::optional<assets::TextureFile> file;
             uint64_t sourceBytes{0};
         };
 
@@ -91,6 +86,7 @@ namespace vlx::engine
         {
             std::optional<assets::ImportedTexture> imported;
             std::unique_ptr<gpu::TextureMemory> memory;
+            std::optional<assets::TextureFile> file;
         };
 
         struct ReadingTexture
@@ -110,26 +106,24 @@ namespace vlx::engine
         {
             size_t index{0};
             std::unique_ptr<gpu::Texture> texture;
+            std::optional<assets::TextureFile> file;
             uint64_t look{0};
         };
 
-        using Channels = std::array<uint32_t, 3>;
-
         static SmallVersion readSmallVersion(const assets::TextureCache& cache, const assets::TextureSource& source, const assets::TextureImport& settings);
+        static std::optional<assets::TextureFile> findFile(const assets::TextureCache& cache, const assets::TextureSource& source, const assets::TextureImport& settings);
+
+        bool startsSmall(size_t index) const;
+        void stream(size_t index, TextureId texture, assets::TextureFile file);
 
         bool uploadParts(TakenTexture& taken, const assets::TextureData& data, LoadBudget& budget);
         void restartCounting();
         bool changesWith(size_t index, uint32_t maximumSize) const;
 
-        assets::TextureSource getSource(size_t index) const;
-        uint32_t findOrm(const assets::MaterialData& material);
-        uint32_t combine(const Channels& channels);
-
-        using TextureSearch = std::function<uint32_t(const std::optional<assets::AssetReference>&, bool srgb)>;
-
-        static void applyFile(const assets::MaterialFile& file, const TextureSearch& findTexture, UsedMaterial& material);
-        assets::AssetId findSource(const std::optional<assets::AssetReference>& file) const;
-        std::vector<std::optional<assets::TextureImport>> findImports() const;
+        void resizeLists();
+        std::optional<size_t> findIndex(const std::filesystem::path& texture) const;
+        static bool usesTexture(const UsedMaterial& material, const std::vector<bool>& textures);
+        std::vector<gpu::TextureTiling> findTilings() const;
         bool isAllRead() const;
         bool isMissing(uint32_t texture, const Model& model) const;
         Material makeMaterial(const UsedMaterial& used, const Model& model) const;
@@ -140,14 +134,11 @@ namespace vlx::engine
         const assets::AssetDatabase& m_database;
         assets::TextureCache m_cache;
 
-        const bool m_savesCombined{true};
+        StreamedTextures* m_streamedTextures{nullptr};
 
-        std::vector<assets::TextureRef> m_sources;
-        std::unordered_map<size_t, Channels> m_combined;
-        const std::vector<assets::MaterialData> m_originalMaterials;
-        std::vector<UsedMaterial> m_materials;
-        assets::SpecularPacking m_specularPacking{assets::SpecularPacking::OcclusionRoughnessMetal};
+        MaterialTextures m_materialTextures;
         std::vector<std::optional<assets::TextureImport>> m_imports;
+        std::vector<gpu::TextureTiling> m_tilings;
         uint32_t m_maximumSize{assets::k_fullSize};
 
         std::vector<std::future<SmallVersion>> m_smallVersions;
@@ -158,6 +149,7 @@ namespace vlx::engine
         std::optional<TakenTexture> m_taken;
         std::vector<ArrivedTexture> m_arrived;
         std::vector<bool> m_finished;
+        std::vector<bool> m_streamed;
         std::vector<bool> m_hasAlpha;
         std::vector<uint32_t> m_longerSides;
 

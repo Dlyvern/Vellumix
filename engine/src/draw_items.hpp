@@ -5,6 +5,7 @@
 
 #include "engine/asset_store.hpp"
 #include "engine/geometry_buffer.hpp"
+#include "engine/scene_programs.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
 
@@ -32,15 +33,18 @@ namespace vlx::engine
         MeshId mesh;
         uint32_t section{0};
         float errorScale{1.0f};
+        float textureDensity{0.0f};
+        ProgramId program;
 
         std::span<const SectionLevel> getLevels() const { return {levels, levelCount}; }
+        SectionLevel chooseLevel(float scale, float allowedError) const;
         bool isMasked() const { return (sortKey >> 63) != 0; }
         bool isMirrored() const { return ((sortKey >> 62) & 1) != 0; }
         bool isDoubleSided() const { return ((sortKey >> 61) & 1) != 0; }
         gpu::IndexType getIndexType() const { return ((sortKey >> 60) & 1) != 0 ? gpu::IndexType::Uint16 : gpu::IndexType::Uint32; }
         bool hasSubsurface() const { return ((sortKey >> 59) & 1) != 0; }
         bool sways() const { return ((sortKey >> 58) & 1) != 0; }
-        bool isTransparent() const { return ((sortKey >> 57) & 1) != 0; }
+        bool isTranslucent() const { return ((sortKey >> 57) & 1) != 0; }
 
         bool operator==(const DrawItem&) const = default;
     };
@@ -54,13 +58,14 @@ namespace vlx::engine
         gpu::IndexType indexType{gpu::IndexType::Uint32};
         bool subsurface{false};
         bool sways{false};
+        ProgramId program;
         uint32_t firstItem{0};
         uint32_t itemCount{0};
         uint64_t triangleGroupCount{0};
 
         bool drawsLike(const DrawBatch& other) const
         {
-            return geometry == other.geometry && masked == other.masked && mirrored == other.mirrored && doubleSided == other.doubleSided && indexType == other.indexType && subsurface == other.subsurface && sways == other.sways;
+            return geometry == other.geometry && masked == other.masked && mirrored == other.mirrored && doubleSided == other.doubleSided && indexType == other.indexType && subsurface == other.subsurface && sways == other.sways && program == other.program;
         }
     };
 
@@ -103,6 +108,7 @@ namespace vlx::engine
         void add(std::span<const DrawItem> items, std::span<const uint32_t> added);
         void remove(std::span<const DrawItem> items, uint32_t removed);
         bool isWasteful() const;
+        uint32_t getSlot(uint32_t item) const;
 
         std::span<const DrawBatch> getBatches() const;
         std::span<const Item> getItems() const;

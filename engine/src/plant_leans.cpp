@@ -9,12 +9,17 @@ namespace vlx::engine
     std::unique_ptr<PlantLeans> PlantLeans::create(gpu::Device& device)
     {
         auto leans = std::unique_ptr<PlantLeans>(new PlantLeans(device));
-        leans->m_pipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/plant_leans.comp.spv");
+        leans->m_pipeline.shader = gpu::loadShader("plant_leans.comp");
 
         if(leans->m_pipeline.shader.empty())
             return nullptr;
 
         return leans;
+    }
+
+    void PlantLeans::preparePipelines(gpu::Device& device) const
+    {
+        device.preparePipeline(m_pipeline);
     }
 
     PlantLeans::PlantLeans(gpu::Device& device) : m_device(device)

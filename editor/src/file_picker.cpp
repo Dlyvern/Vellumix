@@ -12,14 +12,26 @@
 
 namespace vlx::editor
 {
-    FilePicker::FilePicker(const engine::assets::AssetDatabase& database, Look look) : ListPicker(look.searchText, look.width), m_database(database), m_look(std::move(look))
+    FilePicker::FilePicker(const engine::assets::AssetDatabase& database, AssetPictures& pictures, Look look) : ListPicker(look.searchText, look.width), m_database(database), m_pictures(pictures), m_look(std::move(look))
     {
+        constexpr float k_rowHeight = 42.0f;
+        constexpr float k_shownRows = 9.0f;
 
+        getList().setRowHeight(k_rowHeight);
+        getList().setSize({0.0f, k_rowHeight * k_shownRows});
     }
 
     void FilePicker::setFile(std::optional<std::filesystem::path> file)
     {
         m_file = std::move(file);
+    }
+
+    void FilePicker::update()
+    {
+        if(isOpen())
+            m_shown.update(getList(), m_pictures, [this](size_t index) { return index < m_files.size() ? &m_files[index] : nullptr; });
+        else
+            m_shown.clear(getList());
     }
 
     void FilePicker::fill()
@@ -45,6 +57,7 @@ namespace vlx::editor
 
         std::ranges::sort(entries, [](const Entry& a, const Entry& b) { return std::tie(a.key, a.path) < std::tie(b.key, b.path); });
         m_files.clear();
+        m_shown.forget();
 
         for(Entry& entry : entries)
         {

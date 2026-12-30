@@ -3,11 +3,11 @@
 #include "engine/assets/asset_database.hpp"
 #include "engine/assets/asset_meta.hpp"
 #include "engine/assets/created_files.hpp"
+#include "engine/assets/file_name.hpp"
 #include "engine/assets/material_file.hpp"
 #include "engine/assets/model_data.hpp"
 #include "engine/components/own_materials.hpp"
 
-#include "assets/file_name.hpp"
 #include "assets/material_unpacker.hpp"
 #include "model_reader.hpp"
 
@@ -16,10 +16,13 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -43,7 +46,10 @@ namespace vlx::tests
         saved.surface = AlphaMode::Mask;
         saved.alphaCutoff = 0.3f;
         saved.doubleSided = true;
-        saved.transparent = true;
+        saved.opacity = 0.35f;
+        saved.tint = {0.2f, 0.7f, 0.4f};
+        saved.refraction = 1.33f;
+        saved.thickness = 0.8f;
         saved.color = {0.1f, 0.2f, 0.3f, 0.4f};
         saved.roughness = 0.7f;
         saved.metallic = 0.6f;
@@ -52,6 +58,7 @@ namespace vlx::tests
         saved.subsurface = 0.8f;
         saved.subsurfaceColor = {0.2f, 0.9f, 0.1f};
         saved.flutter = 0.35f;
+        saved.repeat = {4.0f, 0.5f};
         saved.baseColorTexture = AssetReference{AssetId{1}, "leaf/color.png"};
         saved.normalTexture = AssetReference{AssetId{2}, "leaf/normal.png"};
         saved.occlusionRoughnessMetalTexture = AssetReference{AssetId{3}, "leaf/orm.png"};
@@ -67,6 +74,30 @@ namespace vlx::tests
         CHECK(readMaterial(path) == MaterialFile{});
     }
 
+    TEST_CASE("Materials: a material is saved although something still reads its file")
+    {
+        const TestFolder folder;
+        const std::filesystem::path path = folder.getPath() / "Paint.vlxmaterial";
+        REQUIRE(saveMaterial(path, MaterialFile{}));
+
+        MaterialFile paint;
+        paint.roughness = 0.7f;
+
+        std::ifstream reader(path);
+        REQUIRE(reader.is_open());
+
+        std::thread end([&reader]
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            reader.close();
+        });
+
+        const bool isSaved = saveMaterial(path, paint);
+        end.join();
+        CHECK(isSaved);
+        CHECK(readMaterial(path) == paint);
+    }
+
     TEST_CASE("Materials: a broken material file changes nothing")
     {
         const TestFolder folder;
@@ -74,7 +105,7 @@ namespace vlx::tests
         material.roughness = 0.2f;
         const MaterialFile before = material;
 
-        for(const char* text : {"", "no json", "{}", R"({"formatVersion": 2})", R"({"formatVersion": 1, "roughness": "rough"})", R"({"formatVersion": 1, "color": [1, 1]})", R"({"formatVersion": 1, "roughness": 0.9, "textures": {"normal": 5}})"})
+        for(const char* text : {"", "no json", "{}", R"({"formatVersion": 2})", R"({"formatVersion": 1, "roughness": "rough"})", R"({"formatVersion": 1, "color": [1, 1]})", R"({"formatVersion": 1, "roughness": 0.9, "repeat": [2]})", R"({"formatVersion": 1, "roughness": 0.9,"textures": {"normal": 5}})"})
         {
             CAPTURE(text);
             CHECK_FALSE(loadMaterial(folder.write("Broken.vlxmaterial", text), material));
@@ -84,6 +115,43 @@ namespace vlx::tests
         CHECK_FALSE(loadMaterial(folder.getPath() / "Missing.vlxmaterial", material));
         CHECK(loadMaterial(folder.write("Short.vlxmaterial", R"({"formatVersion": 1, "roughness": 5})"), material));
         CHECK(material.roughness == 1.0f);
+        CHECK(material.repeat == math::Vec2(1.0f));
+
+        CHECK(loadMaterial(folder.write("Tiny.vlxmaterial", R"({"formatVersion": 1, "repeat": [-3, 5000]})"), material));
+        CHECK(material.repeat == math::Vec2(k_smallestRepeat, k_largestRepeat));
+
+        CHECK(loadMaterial(folder.write("Weak.vlxmaterial", R"({"formatVersion": 1, "refraction": 0.2, "thickness": -1})"), material));
+        CHECK(material.refraction == k_weakestRefraction);
+        CHECK(material.thickness == 0.0f);
+
+        CHECK(loadMaterial(folder.write("Strong.vlxmaterial", R"({"formatVersion": 1, "refraction": 9, "thickness": 5000})"), material));
+        CHECK(material.refraction == k_strongestRefraction);
+        CHECK(material.thickness == k_largestThickness);
+    }
+
+    TEST_CASE("Materials: an old file with a see-through surface becomes translucent, and only then")
+    {
+        const TestFolder folder;
+
+        for(const char* text : {R"({"formatVersion": 1, "surface": "solid", "transparent": true})", R"({"formatVersion": 1, "surface": "cutout", "transparent": true})"})
+        {
+            CAPTURE(text);
+            const MaterialFile material = readMaterial(folder.write("Old.vlxmaterial", text));
+            CHECK(material.surface == AlphaMode::Translucent);
+            CHECK(material.opacity == MaterialData::k_usualOpacity);
+            CHECK(material.tint == math::Vec3(1.0f));
+            CHECK(material.refraction == MaterialData::k_usualRefraction);
+            CHECK(material.thickness == 0.0f);
+        }
+
+        CHECK(readMaterial(folder.write("Old.vlxmaterial", R"({"formatVersion": 1, "surface": "cutout", "transparent": false})")).surface == AlphaMode::Mask);
+
+        MaterialFile material = readMaterial(folder.write("Old.vlxmaterial", R"({"formatVersion": 1, "surface": "solid", "transparent": true, "opacity": 4})"));
+        CHECK(material.opacity == 1.0f);
+
+        material.surface = AlphaMode::Opaque;
+        REQUIRE(saveMaterial(folder.getPath() / "Old.vlxmaterial", material));
+        CHECK(readMaterial(folder.getPath() / "Old.vlxmaterial").surface == AlphaMode::Opaque);
     }
 
     TEST_CASE("Materials: many files read at once keep their own values and IDs")
@@ -230,7 +298,7 @@ namespace vlx::tests
             const MaterialFile file = unpack(AlphaMode::Mask);
             CHECK(file.surface == AlphaMode::Mask);
             CHECK(file.doubleSided);
-            CHECK(file.transparent);
+            CHECK(file.opacity == 0.8f);
             CHECK(file.alphaCutoff == 0.4f);
             CHECK(file.color == leaf.baseColor);
             CHECK(file.glow == leaf.emissive);
@@ -256,6 +324,17 @@ namespace vlx::tests
             CHECK(std::filesystem::equivalent(core::fromUtf8(file.normalTexture->lastPath), outside));
             CHECK_FALSE(std::filesystem::exists(getMetaPath(outside)));
             CHECK(file.glowTexture == AssetReference{AssetId{}, "tree/textures/lost.png"});
+        }
+
+        SUBCASE("a surface to look through shows both of its sides")
+        {
+            leaf.baseColor.a = 1.0f;
+
+            const MaterialFile file = unpack(leaf.getSurface());
+            CHECK(file.surface == AlphaMode::Translucent);
+            CHECK(file.doubleSided);
+            CHECK(file.opacity == MaterialData::k_usualOpacity);
+            CHECK(file.tint == math::Vec3(1.0f));
         }
 
         SUBCASE("the settings win over what the model says")

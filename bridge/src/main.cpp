@@ -10,31 +10,53 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace
 {
     constexpr std::chrono::milliseconds k_idleWait{100};
     constexpr std::chrono::milliseconds k_busyWait{5};
 
-    std::optional<uint16_t> parsePort(int argc, char** argv)
+    struct Arguments
     {
-        if(argc == 1)
-            return vlx::remote::k_defaultPort;
+        uint16_t port{vlx::remote::k_defaultPort};
+        std::filesystem::path editorsFolder;
+    };
 
-        if(argc != 3 || std::string_view(argv[1]) != "--port")
-            return std::nullopt;
-
-        const std::string_view text = argv[2];
+    uint16_t parsePort(std::string_view text)
+    {
         uint16_t port = 0;
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), port);
 
-        if(error != std::errc{} || end != text.data() + text.size() || port == 0)
-            return std::nullopt;
+        return error == std::errc{} && end == text.data() + text.size() ? port : 0;
+    }
 
-        return port;
+    std::optional<Arguments> parseArguments(int argc, char** argv)
+    {
+        Arguments arguments;
+
+        for(int i = 1; i < argc; i += 2)
+        {
+            const std::string_view name = argv[i];
+            const char* value = i + 1 < argc ? argv[i + 1] : "";
+            std::error_code error;
+
+            if(name == "--port")
+                arguments.port = parsePort(value);
+            else if(name == "--editors")
+                arguments.editorsFolder = std::filesystem::absolute(value, error);
+            else
+                return std::nullopt;
+
+            if(std::string_view(value).empty() || arguments.port == 0 || error)
+                return std::nullopt;
+        }
+
+        return arguments;
     }
 
     void writeLine(const std::string& line)
@@ -47,16 +69,16 @@ namespace
 
 int main(int argc, char** argv)
 {
-    const std::optional<uint16_t> port = parsePort(argc, argv);
+    const std::optional<Arguments> arguments = parseArguments(argc, argv);
 
-    if(!port)
+    if(!arguments)
     {
-        VLX_ERROR("Usage: vellumix_mcp [--port <number>]");
+        VLX_ERROR("Usage: vellumix_mcp [--port <number>] [--editors <folder>]");
         return 1;
     }
 
-    vlx::bridge::EditorLink link(*port);
-    vlx::bridge::BridgeTools tools(link);
+    vlx::bridge::EditorLink link(arguments->port);
+    vlx::bridge::BridgeTools tools(link, arguments->editorsFolder);
     vlx::bridge::McpServer server(link, tools, writeLine);
     vlx::bridge::StdinReader input;
 

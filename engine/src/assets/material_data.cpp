@@ -2,6 +2,16 @@
 
 namespace vlx::engine::assets
 {
+    AlphaMode MaterialData::getSurface() const
+    {
+        return transparent ? AlphaMode::Translucent : alphaMode;
+    }
+
+    float MaterialData::getOpacity() const
+    {
+        return baseColor.a < 1.0f ? baseColor.a : k_usualOpacity;
+    }
+
     bool MaterialData::hasPackedSpecular() const
     {
         return specularTexture != k_noTexture && metallicTexture == k_noTexture && roughnessTexture == k_noTexture;

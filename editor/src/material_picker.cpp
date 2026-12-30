@@ -6,7 +6,9 @@
 
 namespace vlx::editor
 {
-    MaterialPicker::MaterialPicker(const engine::assets::AssetDatabase& database) : FilePicker(database, {"Search materials...", "No material files yet", icons::drawMaterial})
+    static constexpr float k_width = 340.0f;
+
+    MaterialPicker::MaterialPicker(const engine::assets::AssetDatabase& database, AssetPictures& pictures) : FilePicker(database, pictures, {"Search materials...", "No material files yet", icons::drawMaterial, false, k_width})
     {
 
     }

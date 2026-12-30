@@ -1,5 +1,7 @@
 #include "system_info.hpp"
 
+#include "vellumix/platform/process.hpp"
+
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>

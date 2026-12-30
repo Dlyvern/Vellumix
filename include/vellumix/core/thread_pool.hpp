@@ -18,7 +18,7 @@ namespace vlx::core
     class ThreadPool
     {
     public:
-        explicit ThreadPool(uint32_t threadCount);
+        explicit ThreadPool(uint32_t threadCount = chooseThreadCount());
         ~ThreadPool();
         ThreadPool(const ThreadPool&) = delete;
         ThreadPool& operator=(const ThreadPool&) = delete;
@@ -36,6 +36,8 @@ namespace vlx::core
         }
 
         uint32_t getThreadCount() const;
+
+        static uint32_t chooseThreadCount();
 
     private:
         void enqueue(std::function<void()> task);

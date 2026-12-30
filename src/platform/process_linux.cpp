@@ -27,4 +27,8 @@ namespace vlx::platform
         return memory;
     }
 
+    std::vector<std::string> getArguments(int argc, char** argv)
+    {
+        return std::vector<std::string>(argv + 1, argv + argc);
+    }
 } //namespace vlx::platform

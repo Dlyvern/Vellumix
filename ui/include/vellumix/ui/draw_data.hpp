@@ -3,6 +3,7 @@
 
 #include "color.hpp"
 
+#include "vellumix/gpu/texture_tiling.hpp"
 #include "vellumix/math/math.hpp"
 
 #include <cstdint>
@@ -52,6 +53,8 @@ namespace vlx::ui
         TextureChannel channel{TextureChannel::All};
         uint32_t level{0};
         bool isNormal{false};
+        gpu::TextureTiling tiling{gpu::TextureTiling::Repeat};
+        uint32_t copies{1};
 
         bool operator==(const TextureLook&) const = default;
     };

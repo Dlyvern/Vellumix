@@ -20,6 +20,8 @@ namespace vlx::gpu::vk
             LinearClamp,
             NearestClamp,
             DepthCompare,
+            LinearRepeatSideways,
+            LinearRepeatUpDown,
             Count
         };
 

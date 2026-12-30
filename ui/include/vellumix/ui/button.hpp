@@ -14,7 +14,8 @@ namespace vlx::ui
     enum class ButtonStyle
     {
         Normal,
-        Accent
+        Accent,
+        Danger
     };
 
     class Button : public Widget

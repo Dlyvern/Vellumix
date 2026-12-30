@@ -27,6 +27,7 @@ namespace vlx::graph
 namespace vlx::engine
 {
     class Camera;
+    class ScreenMotion;
 
     enum class Upscaling : uint32_t
     {
@@ -47,11 +48,13 @@ namespace vlx::engine
     public:
         static std::unique_ptr<Upscaler> create(gpu::Device& device);
         ~Upscaler();
-
         Upscaler(const Upscaler&) = delete;
         Upscaler& operator=(const Upscaler&) = delete;
 
-        void addPasses(graph::RenderGraph& graph, graph::TargetHandle color, graph::TargetHandle depth, graph::TargetHandle motion, graph::TargetHandle viewport);
+        void preparePipelines(gpu::Device& device) const;
+        bool isReady(gpu::Device& device) const;
+
+        void addPasses(graph::RenderGraph& graph, graph::TargetHandle color, const ScreenMotion& screenMotion, graph::TargetHandle viewport);
 
         void setCamera(const Camera* camera);
         void resetHistory();
@@ -115,8 +118,7 @@ namespace vlx::engine
         std::array<gpu::ComputePipelineDesc, k_stepCount> m_pipelines;
 
         graph::TargetHandle m_color;
-        graph::TargetHandle m_depth;
-        graph::TargetHandle m_motion;
+        const ScreenMotion* m_screenMotion{nullptr};
         graph::TargetHandle m_viewport;
 
         graph::TargetHandle m_dilatedMotion;

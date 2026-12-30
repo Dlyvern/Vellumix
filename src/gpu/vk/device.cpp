@@ -35,6 +35,46 @@ namespace vlx::gpu
         m_impl->backgroundMemory->waitForAll();
     }
 
+    void Device::preparePipeline(const GraphicsPipelineDesc& desc, PipelinePriority priority)
+    {
+        m_impl->pipelinePool->prepare(desc, priority);
+    }
+
+    void Device::preparePipeline(const ComputePipelineDesc& desc, PipelinePriority priority)
+    {
+        m_impl->pipelinePool->prepare(desc, priority);
+    }
+
+    bool Device::isPipelineReady(const GraphicsPipelineDesc& desc)
+    {
+        return m_impl->pipelinePool->isReady(desc);
+    }
+
+    bool Device::isPipelineReady(const ComputePipelineDesc& desc)
+    {
+        return m_impl->pipelinePool->isReady(desc);
+    }
+
+    uint32_t Device::getWaitingPipelineCount() const
+    {
+        return m_impl->pipelinePool->getWaitingCount();
+    }
+
+    void Device::destroyPipelines(const Shader& shader)
+    {
+        m_impl->pipelinePool->destroyAll(shader);
+    }
+
+    uint32_t Device::getPipelineCoreLimit() const
+    {
+        return m_impl->pipelinePool->getCoreLimit();
+    }
+
+    void Device::setPipelineCoreLimit(uint32_t limit)
+    {
+        m_impl->pipelinePool->setCoreLimit(limit);
+    }
+
     MemoryStats Device::getMemoryStats() const
     {
         MemoryStats stats;
@@ -123,7 +163,7 @@ namespace vlx::gpu
         if(!texturePool->createDefaultTexture())
             return nullptr;
 
-        auto pipelinePool = std::make_unique<vk::PipelinePool>(*context, *bindlessSet, *deletions);
+        auto pipelinePool = std::make_unique<vk::PipelinePool>(*context, *bindlessSet, *deletions, desc.savedPipelines);
         auto bufferPool = std::make_unique<vk::BufferPool>(*context, *uploader, *deletions, *backgroundMemory);
 
         auto impl = std::make_unique<Impl>();

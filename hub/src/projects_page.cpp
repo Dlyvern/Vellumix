@@ -519,9 +519,9 @@ namespace vlx::folio
         if(!m_message.empty())
             m_notice->show(m_message);
         else if(state == EditorLauncher::State::Failed)
-            m_notice->show("The editor stopped with an error", std::format("\"{}\" was open. Log: {}", name, VLX_FOLIO_EDITOR_LOG), "Open again");
+            m_notice->show("The editor stopped with an error", std::format("\"{}\" was open. Log: {}", name, core::toUtf8(m_launcher.getLogFile())), "Open again");
         else if(state == EditorLauncher::State::NotStarted)
-            m_notice->show("The editor could not be started", VLX_FOLIO_EDITOR, "Try again");
+            m_notice->show("The editor could not be started", core::toUtf8(m_launcher.getEditorFile()), "Try again");
         else
             m_notice->setVisible(false);
 

@@ -16,8 +16,8 @@ namespace vlx::engine
     gpu::GraphicsPipelineDesc ScreenRays::makePipeline(const char* fragmentShader, gpu::Format colorFormat)
     {
         gpu::GraphicsPipelineDesc pipeline;
-        pipeline.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
-        pipeline.fragmentShader = gpu::loadSpirv(std::string(VLX_SHADER_DIR "/") + fragmentShader + ".frag.spv");
+        pipeline.vertexShader = gpu::loadShader("fullscreen.vert");
+        pipeline.fragmentShader = gpu::loadShader(std::string(fragmentShader) + ".frag");
         pipeline.colorFormat = colorFormat;
         pipeline.depthTest = false;
         pipeline.depthWrite = false;
@@ -34,6 +34,11 @@ namespace vlx::engine
         auto rays = std::unique_ptr<ScreenRays>(new ScreenRays());
         rays->m_depthPipeline = std::move(depth);
         return rays;
+    }
+
+    void ScreenRays::preparePipelines(gpu::Device& device) const
+    {
+        device.preparePipeline(m_depthPipeline);
     }
 
     void ScreenRays::createTargets(graph::RenderGraph& graph, graph::TargetHandle color, graph::TargetHandle depth, const SceneSurface& surface)

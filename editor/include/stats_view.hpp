@@ -60,6 +60,7 @@ namespace vlx::editor
         std::vector<ui::ProgressBar*> m_heaps;
         ui::Label* m_budgetNote{nullptr};
         ui::Label* m_allocations{nullptr};
+        ui::Label* m_modelTextures{nullptr};
 
         ui::Label* m_passes{nullptr};
         ui::Label* m_drawCalls{nullptr};

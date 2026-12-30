@@ -2,6 +2,7 @@
 
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
+#include "vellumix/core/text.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -269,6 +270,11 @@ namespace vlx::engine::assets
         return true;
     }
 
+    bool isDds(const std::filesystem::path& path)
+    {
+        return core::toLower(core::toUtf8(path.extension())) == ".dds";
+    }
+
     bool loadDds(const std::filesystem::path& path, TextureData& out, uint32_t largestSide)
     {
         const std::string name = core::toUtf8(path.filename());
@@ -305,5 +311,23 @@ namespace vlx::engine::assets
 
         out = std::move(layout);
         return true;
+    }
+
+    std::optional<TextureFile> findDds(const std::filesystem::path& path)
+    {
+        if(!isDds(path))
+            return std::nullopt;
+
+        std::ifstream stream(path, std::ios::binary);
+        TextureFile file;
+        const std::optional<FileStamp> stamp = readFileStamp(path);
+        file.path = path;
+
+        if(!stamp || !readLayout(stream, core::toUtf8(path.filename()), file.layout))
+            return std::nullopt;
+
+        file.stamp = *stamp;
+        file.offset = static_cast<uint64_t>(stream.tellg());
+        return file;
     }
 } //namespace vlx::engine::assets

@@ -1,10 +1,13 @@
 #include "model_reader.hpp"
 
-#include "engine/assets/asset_meta.hpp"
-
 #include "assets/mesh_optimizer.hpp"
 #include "assets/mesh_packer.hpp"
 #include "assets/shared_corners.hpp"
+#include "assets/texture_density.hpp"
+#include "pack/pack_file.hpp"
+#include "pack/pack_model.hpp"
+#include "pack/pack_names.hpp"
+#include "pack/pack_texture.hpp"
 
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
@@ -69,6 +72,9 @@ namespace vlx::engine
     {
         constexpr float k_importShare = 0.6f;
 
+        if(m_source.pack)
+            return readPacked();
+
         const assets::ModelCache cache(m_source.cacheDirectory);
 
         Result result;
@@ -113,6 +119,38 @@ namespace vlx::engine
         if(m_cancelled)
             return std::nullopt;
 
+        return result;
+    }
+
+    std::optional<ModelReader::Result> ModelReader::readPacked() const
+    {
+        const auto start = std::chrono::steady_clock::now();
+        std::optional<PackModel> model = PackModel::read(m_source.pack->read(pack::getModelName(m_source.id)));
+
+        if(!model || m_cancelled)
+            return std::nullopt;
+
+        Result result;
+        Packed& packed = result.packed.emplace();
+        result.model.packedMeshes.reserve(model->meshes.size());
+
+        for(PackModel::Mesh& mesh : model->meshes)
+        {
+            packed.settings.meshes.insert_or_assign(mesh.mesh.name, mesh.settings);
+            result.model.packedMeshes.push_back(std::move(mesh.mesh));
+        }
+
+        result.model.instances = std::move(model->instances);
+        packed.materials.materials = std::move(model->materials);
+        packed.materials.textures.reserve(model->textures.size());
+
+        for(const auto& [number, srgb, kind, tiling, alwaysFullSize, combined] : model->textures)
+        {
+            std::optional<assets::TextureFile> file = number != PackModel::Texture::k_none ? findPackTexture(*m_source.pack, pack::getTextureName(number)) : std::nullopt;
+            packed.materials.textures.push_back({std::move(file), srgb, kind, tiling, alwaysFullSize, combined});
+        }
+
+        result.model.loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         return result;
     }
 
@@ -161,6 +199,7 @@ namespace vlx::engine
                 optimizer.addLevels(corners);
                 prepared.keptSurface = optimizer.getKeptSurface();
 
+                assets::TextureDensity::measure(mesh);
                 optimizer.reorder();
                 prepared.mesh = packer.pack();
                 return prepared;

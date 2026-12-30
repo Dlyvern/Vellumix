@@ -37,7 +37,7 @@ namespace vlx::editor::tools
             float timeoutSeconds{60.0f};
         };
 
-        FrameWait(const Desc& desc, const Editor& editor, const ViewportCapture& capture, const engine::SceneRenderer& sceneRenderer, const platform::Window& window);
+        FrameWait(const Desc& desc, Editor& editor, const ViewportCapture& capture, const engine::SceneRenderer& sceneRenderer, const platform::Window& window);
 
         std::optional<ToolResult> update();
 

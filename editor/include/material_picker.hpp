@@ -8,7 +8,7 @@ namespace vlx::editor
     class MaterialPicker : public FilePicker
     {
     public:
-        explicit MaterialPicker(const engine::assets::AssetDatabase& database);
+        MaterialPicker(const engine::assets::AssetDatabase& database, AssetPictures& pictures);
 
     protected:
         std::vector<std::filesystem::path> findFiles(const engine::assets::AssetDatabase& database) const override;

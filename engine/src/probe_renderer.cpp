@@ -1,5 +1,6 @@
 #include "probe_renderer.hpp"
 
+#include "draw_list.hpp"
 #include "probe_faces.hpp"
 #include "probe_storage.hpp"
 #include "scene_gpu_data.hpp"
@@ -166,25 +167,27 @@ namespace vlx::engine
 
         auto renderer = std::unique_ptr<ProbeRenderer>(new ProbeRenderer(device));
 
-        gpu::GraphicsPipelineDesc& look = renderer->m_lookPipelines.opaque;
-        look = makeMeshPipeline();
-        look.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/probe_look.frag.spv");
+        gpu::GraphicsPipelineDesc look = makeMeshPipeline();
+        look.fragmentShader = gpu::loadShader("probe_look.frag");
         look.colorFormat = k_surfaceFormats[0];
         look.extraColorFormats = {k_surfaceFormats[1], k_surfaceFormats[2], k_surfaceFormats[3]};
         look.depthFormat = graph::RenderGraph::k_depthFormat;
         look.cullMode = gpu::CullMode::None;
 
-        renderer->m_lookPipelines.masked = look;
-        renderer->m_lookPipelines.masked.constants = {{k_alphaMaskConstant, 1}};
+        MeshPipelines lookPipelines;
+        lookPipelines.opaque = look;
+        lookPipelines.masked = look;
+        lookPipelines.masked.constants = {{k_alphaMaskConstant, 1}};
+        renderer->m_lookPipelines = {std::move(lookPipelines), &SceneProgram::probeLook};
 
-        const std::vector<uint32_t> tileShader = gpu::loadSpirv(VLX_SHADER_DIR "/probe_tile.vert.spv");
+        const gpu::Shader tileShader = gpu::loadShader("probe_tile.vert");
         bool loaded = !look.vertexShader.empty() && !look.fragmentShader.empty() && !tileShader.empty();
 
         const auto makeTilePipeline = [&](const char* fragmentShader, gpu::Format format, std::vector<gpu::Format> extraFormats = {})
         {
             gpu::GraphicsPipelineDesc pipeline;
             pipeline.vertexShader = tileShader;
-            pipeline.fragmentShader = gpu::loadSpirv(fragmentShader);
+            pipeline.fragmentShader = gpu::loadShader(fragmentShader);
             pipeline.colorFormat = format;
             pipeline.extraColorFormats = std::move(extraFormats);
             pipeline.depthTest = false;
@@ -194,20 +197,20 @@ namespace vlx::engine
             return pipeline;
         };
 
-        renderer->m_storePipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_store.frag.spv", look.colorFormat, look.extraColorFormats);
-        renderer->m_restorePipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_restore.frag.spv", look.colorFormat, look.extraColorFormats);
-        renderer->m_restoreLightPipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_restore_light.frag.spv", k_irradianceFormat, {k_skyVisibilityFormat});
-        renderer->m_saveLightPipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_save_light.frag.spv", k_savedLightFormat);
-        renderer->m_distancePipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_distance.frag.spv", k_distanceFormat);
-        renderer->m_relightPipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_relight.frag.spv", k_radianceFormat);
-        renderer->m_irradiancePipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_irradiance.frag.spv", k_irradianceFormat, {k_skyVisibilityFormat});
+        renderer->m_storePipeline = makeTilePipeline("probe_store.frag", look.colorFormat, look.extraColorFormats);
+        renderer->m_restorePipeline = makeTilePipeline("probe_restore.frag", look.colorFormat, look.extraColorFormats);
+        renderer->m_restoreLightPipeline = makeTilePipeline("probe_restore_light.frag", k_irradianceFormat, {k_skyVisibilityFormat});
+        renderer->m_saveLightPipeline = makeTilePipeline("probe_save_light.frag", k_savedLightFormat);
+        renderer->m_distancePipeline = makeTilePipeline("probe_distance.frag", k_distanceFormat);
+        renderer->m_relightPipeline = makeTilePipeline("probe_relight.frag", k_radianceFormat);
+        renderer->m_irradiancePipeline = makeTilePipeline("probe_irradiance.frag", k_irradianceFormat, {k_skyVisibilityFormat});
         renderer->m_irradiancePipeline.blendMode = gpu::BlendMode::Alpha;
-        renderer->m_reflectionPipeline = makeTilePipeline(VLX_SHADER_DIR "/probe_reflection.frag.spv", k_radianceFormat, {k_skyVisibilityFormat});
+        renderer->m_reflectionPipeline = makeTilePipeline("probe_reflection.frag", k_radianceFormat, {k_skyVisibilityFormat});
         renderer->m_reflectionPipeline.blendMode = gpu::BlendMode::Alpha;
 
         gpu::GraphicsPipelineDesc& ball = renderer->m_ballPipeline;
-        ball.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/probe_ball.vert.spv");
-        ball.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/probe_ball.frag.spv");
+        ball.vertexShader = gpu::loadShader("probe_ball.vert");
+        ball.fragmentShader = gpu::loadShader("probe_ball.frag");
         ball.colorFormat = colorFormat;
         ball.depthFormat = depthFormat;
 
@@ -215,6 +218,17 @@ namespace vlx::engine
             return nullptr;
 
         return renderer;
+    }
+
+    void ProbeRenderer::preparePipelines(gpu::Device& device) const
+    {
+        for(const gpu::GraphicsPipelineDesc* pipeline : {&m_storePipeline, &m_restorePipeline, &m_restoreLightPipeline, &m_saveLightPipeline, &m_distancePipeline, &m_relightPipeline, &m_irradiancePipeline, &m_reflectionPipeline, &m_ballPipeline})
+            device.preparePipeline(*pipeline);
+    }
+
+    void ProbeRenderer::addPipelines(LookPipelines& looks) const
+    {
+        looks.addSolid(m_lookPipelines);
     }
 
     void ProbeRenderer::createTargets(graph::RenderGraph& graph)
@@ -288,6 +302,7 @@ namespace vlx::engine
         m_sceneFill.stop();
         m_tour.stop();
         m_fillStatus = {};
+        m_fillResult.reset();
 
         if(m_active)
             m_grids.reset(getProbeCount(m_settings, m_lightProbes.spacing), m_lightProbes.spacing, m_settings.coarseGrid);
@@ -316,6 +331,11 @@ namespace vlx::engine
     const ProbeLighting& ProbeRenderer::getLighting() const
     {
         return m_lighting;
+    }
+
+    void ProbeRenderer::setSceneBounds(const std::optional<math::AABB>& bounds)
+    {
+        m_grids.setSceneBounds(bounds);
     }
 
     void ProbeRenderer::setWaiting(bool waiting)
@@ -361,6 +381,9 @@ namespace vlx::engine
 
         m_storage->save(getPictureKind(), m_lighting, scene, m_cache, getTime());
         m_saveTime = m_time;
+
+        if(m_fillResult && !m_fillStatus.isFilling())
+            m_storage->saveFill(*std::exchange(m_fillResult, std::nullopt));
     }
 
     bool ProbeRenderer::wantsToSaveSettled() const
@@ -502,7 +525,11 @@ namespace vlx::engine
         }
 
         forget(sceneChanges);
-        m_grids.follow(getTourStop().value_or(camera.getPosition()), m_tour.isActive());
+
+        if(const std::optional<math::Vec3> stop = getTourStop())
+            m_grids.goTo(*stop);
+        else
+            m_grids.follow(camera.getPosition(), m_tour.isActive());
 
         if(m_graph && m_targetCounts != getTargetCounts())
             resizeTargets();
@@ -521,6 +548,7 @@ namespace vlx::engine
         m_tour.stop();
         m_sceneFill.start(viewer, std::move(spacings), m_lightProbes.detail, scene, getTime());
         m_fillStatus = {ProbeFillStatus::State::Filling};
+        m_fillResult = ProbeFillResult{.kind = getPictureKind(), .scene = scene};
         m_memoryFull = false;
 
         if(m_storage)
@@ -536,6 +564,7 @@ namespace vlx::engine
             m_fillStatus.filledPlaces = static_cast<uint32_t>(m_sceneFill.findFilled(m_cache, findSaved()).size());
 
         m_fillStatus.state = ProbeFillStatus::State::Stopped;
+        m_fillResult.reset();
         m_sceneFill.stop();
         m_tour.stop();
     }
@@ -582,6 +611,11 @@ namespace vlx::engine
 
         m_fillStatus = {state, m_sceneFill.getFoundCount(), static_cast<uint32_t>(filled.size())};
         m_sceneFill.stop();
+
+        if(state == ProbeFillStatus::State::Finished)
+            m_fillResult->add(filled);
+        else
+            m_fillResult.reset();
 
         if(!filled.empty())
             startTour(filled, viewer);
@@ -752,7 +786,7 @@ namespace vlx::engine
         return distanceSquared <= reach * reach;
     }
 
-    void ProbeRenderer::fill(gpu::CommandList& commands, const RenderScene& scene, const Camera& camera, uint64_t sceneData, GpuDrawList& drawList, uint64_t counter)
+    void ProbeRenderer::fill(gpu::CommandList& commands, const RenderScene& scene, const ScenePrograms& programs, const Camera& camera, uint64_t sceneData, GpuDrawList& drawList, uint64_t counter)
     {
         m_stats.looks = 0;
         m_stats.restores = 0;
@@ -790,6 +824,7 @@ namespace vlx::engine
         if(fillsScene)
             chooseFillPlaces();
 
+        m_lookPipelines.update(scene.getBatches(), programs);
         look(commands, scene, drawList, counter);
 
         if(fillsScene)
@@ -1055,13 +1090,15 @@ namespace vlx::engine
         if(commands.getFreeFrameMemory() < k_reservedFrameMemory)
             return false;
 
-        const gpu::FrameMemory positionMemory = commands.allocateFrameMemory(count * sizeof(math::Vec4), 16);
+        static_assert(offsetof(LookGpuData, boxValues) == 16 && sizeof(LookGpuData) == 32, "LookGpuData must match the ProbeLook block in probe_look.frag");
 
-        if(!positionMemory.valid())
+        const gpu::FrameMemory lookMemory = commands.allocateFrameMemory(count * sizeof(LookGpuData), 16);
+
+        if(!lookMemory.valid())
             return false;
 
         const math::Mat4 projection = math::perspective(math::radians(90.0f), 1.0f, k_nearPlane, k_viewDistance);
-        auto* positions = static_cast<math::Vec4*>(positionMemory.data);
+        auto* looks = static_cast<LookGpuData*>(lookMemory.data);
 
         drawList.clear();
         m_lookMatrices.clear();
@@ -1069,12 +1106,12 @@ namespace vlx::engine
         for(size_t look = 0; look < count; ++look)
         {
             const math::Vec3& position = m_lookPlaces[firstLook + look].position;
-            positions[look] = math::Vec4(position, 0.0f);
+            looks[look] = {.position = position, .boxValues = scene.getBoxValuesAddress()};
 
             for(const ProbeFace& face : k_probeFaces)
             {
                 const math::Mat4& matrix = m_lookMatrices.emplace_back(projection * math::lookAt(position, position + face.forward, face.up));
-                drawList.addView(math::makeFrustum(matrix), getDetailLimit(position), DrawFilter::LightBlockers, counter);
+                drawList.addView(math::makeFrustum(matrix), getDetailLimit(position), DrawFilter::SolidObjects, counter);
             }
         }
 
@@ -1108,7 +1145,7 @@ namespace vlx::engine
 
             commands.setViewport(rect);
             commands.setScissor(rect);
-            drawList.record(commands, scene, view, m_lookMatrices[view], m_lookPipelines, positionMemory.deviceAddress + look * sizeof(math::Vec4));
+            drawList.record(commands, scene, view, m_lookMatrices[view], m_lookPipelines.getNormal(), lookMemory.deviceAddress + look * sizeof(LookGpuData), &m_lookPipelines);
         }
 
         commands.endRendering();

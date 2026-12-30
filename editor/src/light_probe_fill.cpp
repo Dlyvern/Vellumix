@@ -26,6 +26,9 @@ namespace vlx::editor
         if(m_document.isLocked())
             return "Stop playing first";
 
+        if(!m_document.getCells().isComplete())
+            return "Load all cells in the World Map first";
+
         if(m_models.isLoading())
             return "Wait until all models are loaded";
 

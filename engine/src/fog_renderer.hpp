@@ -5,6 +5,7 @@
 #include "engine/fog_settings.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/format.hpp"
 #include "vellumix/gpu/pipeline.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
@@ -37,6 +38,7 @@ namespace vlx::engine
         };
 
         static std::unique_ptr<FogRenderer> create(gpu::Format colorFormat);
+        void preparePipelines(gpu::Device& device) const;
 
         void setSettings(const FogSettings& settings);
         const FogSettings& getSettings() const;

@@ -16,6 +16,7 @@ namespace vlx::editor::history
         void undo() override;
         void redo() override;
         bool absorb(const Change& newer) override;
+        bool hasTarget() const override;
 
     private:
         engine::Entity m_entity;

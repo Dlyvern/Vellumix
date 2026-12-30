@@ -20,6 +20,7 @@ add_library(vellumix_ui STATIC
     src/menu_bar.cpp
     src/node_view.cpp
     src/number_field.cpp
+    src/number_text.cpp
     src/panel.cpp
     src/pixel_renderer.cpp
     src/popup.cpp
@@ -50,6 +51,20 @@ add_library(vellumix::ui ALIAS vellumix_ui)
 target_include_directories(vellumix_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 target_link_libraries(vellumix_ui PUBLIC vellumix::platform PRIVATE stb_image)
+
+set(font ${CMAKE_CURRENT_SOURCE_DIR}/fonts/Roboto-Medium.ttf)
+set(font_copy ${VLX_PROGRAM_DIR}/fonts/Roboto-Medium.ttf)
+
+add_custom_command(
+    OUTPUT  ${font_copy}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${VLX_PROGRAM_DIR}/fonts
+    COMMAND ${CMAKE_COMMAND} -E copy ${font} ${font_copy}
+    DEPENDS ${font}
+    COMMENT "Copying the font"
+    VERBATIM
+)
+
+target_sources(vellumix_ui PRIVATE ${font_copy})
 
 if(VLX_UI_DEFAULT_RENDERER)
     target_sources(vellumix_ui PRIVATE src/ui_renderer.cpp)

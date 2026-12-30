@@ -1,5 +1,7 @@
 #include "vellumix/ui/pixel_renderer.hpp"
 
+#include "srgb.hpp"
+
 #include "vellumix/ui/bitmap.hpp"
 #include "vellumix/ui/font.hpp"
 
@@ -99,16 +101,6 @@ namespace vlx::ui
     math::Vec4 PixelRenderer::toVector(Color color)
     {
         return math::Vec4(color.r, color.g, color.b, color.a) / 255.0f;
-    }
-
-    math::Vec3 PixelRenderer::toLinear(math::Vec3 color)
-    {
-        return glm::mix(color / 12.92f, glm::pow((color + 0.055f) / 1.055f, math::Vec3(2.4f)), glm::step(math::Vec3(0.04045f), color));
-    }
-
-    math::Vec3 PixelRenderer::toSrgb(math::Vec3 color)
-    {
-        return glm::mix(color * 12.92f, 1.055f * glm::pow(color, math::Vec3(1.0f / 2.4f)) - 0.055f, glm::step(math::Vec3(0.0031308f), color));
     }
 
     math::Vec4 PixelRenderer::sampleSource(const DrawSource& source, math::Vec2 uv)

@@ -5,7 +5,7 @@
 #include "vellumix/core/path.hpp"
 #include "vellumix/net/ip_address.hpp"
 #include "vellumix/net/tcp_listener.hpp"
-#include "vellumix/net/tcp_socket.hpp"
+#include "vellumix/platform/process.hpp"
 #include "vellumix/remote/protocol.hpp"
 
 #include <nlohmann/json.hpp>
@@ -19,7 +19,6 @@
 #include <system_error>
 #include <thread>
 #include <utility>
-#include <vector>
 
 namespace vlx::bridge
 {
@@ -27,18 +26,15 @@ namespace vlx::bridge
     {
         constexpr std::chrono::seconds k_closeTimeout{5};
         constexpr std::chrono::seconds k_startTimeout{60};
-        constexpr std::chrono::milliseconds k_connectTimeout{50};
         constexpr std::chrono::milliseconds k_closeCheckInterval{20};
         constexpr int64_t k_lowestPort = 1024;
         constexpr int64_t k_highestPort = 65535;
         constexpr size_t k_logTailSize = 4096;
-        constexpr size_t k_maxErrorLines = 30;
 
         constexpr std::array<std::string_view, 3> k_configurations{"Debug", "Release", "RelWithDebInfo"};
 
         constexpr std::string_view k_launchTool = "editor_launch";
         constexpr std::string_view k_stopTool = "editor_stop";
-        constexpr std::string_view k_rebuildTool = "editor_rebuild";
         constexpr std::string_view k_connectionTool = "editor_connection";
 
         constexpr std::string_view k_tools = R"([
@@ -48,53 +44,28 @@ namespace vlx::bridge
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "configuration": {"type": "string", "enum": ["Debug", "Release", "RelWithDebInfo"], "description": "Build of the project to start, default the last one used, at first Debug. Debug has Vulkan validation, use Release for timings"},
-                        "executable": {"type": "string", "description": "Absolute path of another editor to start instead, for example an older build to compare with. Its file name must start with vellumix_editor. An editor loads its shaders from the build folder it was built in, so a copy of only the .exe runs with that folder's current shaders"},
+                        "project": {"type": "string", "description": "Absolute path of a .vlxproject file to open. Default no project. The next tool waits until its start scene is loaded. The editor also writes into the folder of the project, so pass a copy if you only test something"},
+                        "configuration": {"type": "string", "enum": ["Debug", "Release", "RelWithDebInfo"], "description": "Build of the editor to start, default the last one used, at first Debug. Debug has Vulkan validation, use Release for timings"},
+                        "executable": {"type": "string", "description": "Absolute path of another editor to start instead, for example an older build to compare with. Its file name must start with vellumix_editor. An editor loads the shaders and fonts beside it, so copy its whole folder, never only the .exe"},
                         "visible": {"type": "boolean", "description": "Show the editor window. Default false, the editor runs hidden and captures still work. Only use true when the user asks to see it"},
                         "model": {"type": "string", "description": "Absolute path of a model file to load after the start"},
+                        "gpu": {"type": "string", "description": "Name of the graphics card to use, for example to test on the slower one of a laptop. editor_status lists the names under graphics_card. Default the one the editor picks itself. If there is no such card, the editor is closed again and the answer names all cards"},
                         "port": {"type": "integer", "minimum": 1024, "maximum": 65535, "description": "Default a free one"},
-                        "working_directory": {"type": "string", "description": "Absolute path, created if missing. Default an own folder in the temp folder, for a visible editor the project folder. The panel layout is not kept there: a visible editor uses the user's saved layout, a hidden one always the default layout"}
+                        "working_directory": {"type": "string", "description": "Absolute path, created if missing. Default an own folder in the temp folder. The panel layout is not kept there: a visible editor uses the user's saved layout, a hidden one always the default layout"}
                     }
                 }
             },
             {
                 "name": "editor_stop",
-                "description": "Close the editor that editor_launch or editor_rebuild started. The other tools reach the user's editor again afterwards, if one is open. Never closes an editor the user started.",
+                "description": "Close the editor that editor_launch started. The answer lists warnings and errors that came up while it closed. The other tools reach the user's editor again afterwards, if one is open. Never closes an editor the user started.",
                 "inputSchema": {"type": "object", "properties": {}}
-            },
-            {
-                "name": "editor_rebuild",
-                "description": "Close this session's own editor if it runs, build the project's editor with CMake and start it like editor_launch. Returns the compiler errors if the build fails; no editor runs then. Refuses while the user has an editor open. Unsaved scene changes are lost.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "configuration": {"type": "string", "enum": ["Debug", "Release", "RelWithDebInfo"], "description": "Default the last one used, at first Debug"},
-                        "visible": {"type": "boolean", "description": "Show the editor window. Default false, the editor runs hidden and captures still work. Only use true when the user asks to see it"},
-                        "model": {"type": "string", "description": "Absolute path of a model file to load after the start"}
-                    }
-                }
             },
             {
                 "name": "editor_connection",
-                "description": "Which editor the tools reach: port, whether this session started it, its process id, file and the end of its log.",
+                "description": "Which editor the tools reach: port, whether this session started it, its process id, file and the end of its log, also after a crash. log_read is better while the editor runs.",
                 "inputSchema": {"type": "object", "properties": {}}
             }
         ])";
-
-        std::filesystem::path getBuildLogPath()
-        {
-            return core::fromUtf8(VLX_BRIDGE_BUILD_DIR) / "bridge" / "build.log";
-        }
-
-        std::filesystem::path getEditorPath(std::string_view configuration)
-        {
-            std::filesystem::path path = core::fromUtf8(VLX_BRIDGE_BUILD_DIR) / "editor";
-
-            if(VLX_BRIDGE_MULTI_CONFIG)
-                path /= core::fromUtf8(configuration);
-
-            return path / core::fromUtf8(VLX_BRIDGE_EDITOR_FILE);
-        }
 
         std::string readFile(const std::filesystem::path& path)
         {
@@ -102,10 +73,8 @@ namespace vlx::bridge
             return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         }
 
-        std::string readLogTail(const std::filesystem::path& path)
+        std::string getTail(const std::string& log)
         {
-            const std::string log = readFile(path);
-
             if(log.size() <= k_logTailSize)
                 return log;
 
@@ -113,37 +82,24 @@ namespace vlx::bridge
             return log.substr(lineStart != std::string::npos ? lineStart + 1 : log.size() - k_logTailSize);
         }
 
-        std::string readBuildErrors(const std::filesystem::path& path)
+        std::string readLogTail(const std::filesystem::path& path)
         {
-            const std::string log = readFile(path);
-            std::vector<std::string> errors;
+            return getTail(readFile(path));
+        }
 
-            for(size_t start = 0; start < log.size() && errors.size() < k_maxErrorLines;)
+        void refuseUnknownArguments(std::string_view name, const nlohmann::json& arguments)
+        {
+            for(const nlohmann::json& tool : nlohmann::json::parse(k_tools))
             {
-                const size_t end = std::min(log.find('\n', start), log.size());
-                std::string line = log.substr(start, end - start);
-                start = end + 1;
+                if(tool["name"].get<std::string>() != name)
+                    continue;
 
-                line.erase(0, std::min(line.find_first_not_of(" \t"), line.size()));
-
-                if(!line.empty() && line.back() == '\r')
-                    line.pop_back();
-
-                const bool isError = line.find("error ") != std::string::npos || line.find("error:") != std::string::npos || line.find("CMake Error") != std::string::npos;
-
-                if(isError && std::find(errors.begin(), errors.end(), line) == errors.end())
-                    errors.push_back(std::move(line));
+                for(const auto& argument : arguments.items())
+                {
+                    if(!tool["inputSchema"]["properties"].contains(argument.key()))
+                        throw std::invalid_argument(std::format("Unknown argument \"{}\"", argument.key()));
+                }
             }
-
-            if(errors.empty())
-                return readLogTail(path);
-
-            std::string result;
-
-            for(const std::string& error : errors)
-                result += error + '\n';
-
-            return result;
         }
     } //namespace
 
@@ -156,23 +112,33 @@ namespace vlx::bridge
         };
     }
 
-    BridgeTools::BridgeTools(EditorLink& link) : m_link(link), m_defaultPort(link.getPort())
+    BridgeTools::BridgeTools(EditorLink& link, const std::filesystem::path& editorsFolder) : m_link(link), m_defaultPort(link.getPort()), m_editorsFolder(editorsFolder)
     {
 
     }
 
     nlohmann::json BridgeTools::list() const
     {
-        return nlohmann::json::parse(k_tools);
+        nlohmann::json tools = nlohmann::json::parse(k_tools);
+
+        if(m_editorsFolder.empty())
+        {
+            for(nlohmann::json& tool : tools)
+                tool["inputSchema"]["properties"].erase("configuration");
+        }
+
+        return tools;
     }
 
     bool BridgeTools::contains(std::string_view name) const
     {
-        return name == k_launchTool || name == k_stopTool || name == k_rebuildTool || name == k_connectionTool;
+        return name == k_launchTool || name == k_stopTool || name == k_connectionTool;
     }
 
     void BridgeTools::call(std::string_view name, const nlohmann::json& arguments, ResultHandler onResult)
     {
+        refuseUnknownArguments(name, arguments);
+
         if(name == k_connectionTool)
         {
             onResult(makeTextResult(describeConnection(), false));
@@ -181,16 +147,14 @@ namespace vlx::bridge
 
         if(m_job)
         {
-            onResult(makeTextResult("The editor is still being started, stopped or built, try again later", true));
+            onResult(makeTextResult("The editor is still being started or stopped, try again later", true));
             return;
         }
 
         if(name == k_launchTool)
             launch(arguments, std::move(onResult));
-        else if(name == k_stopTool)
-            stop(std::move(onResult));
         else
-            rebuild(arguments, std::move(onResult));
+            stop(std::move(onResult));
     }
 
     void BridgeTools::poll()
@@ -201,8 +165,8 @@ namespace vlx::bridge
         switch(m_job->step)
         {
             case Step::Stopping: updateStopping(); break;
-            case Step::Building: updateBuilding(); break;
             case Step::Starting: updateStarting(); break;
+            case Step::CheckingGraphicsCard: break;
             case Step::LoadingModel: break;
         }
     }
@@ -257,6 +221,39 @@ namespace vlx::bridge
         return path;
     }
 
+    std::filesystem::path BridgeTools::readProject(const nlohmann::json& arguments)
+    {
+        std::filesystem::path path = readPath(arguments, "project");
+        std::error_code error;
+
+        if(!path.empty() && !std::filesystem::is_regular_file(path, error))
+            throw std::invalid_argument(std::format("There is no project file {}", core::toUtf8(path)));
+
+        return path;
+    }
+
+    std::string BridgeTools::readConfiguration(const nlohmann::json& arguments) const
+    {
+        if(!arguments.contains("configuration"))
+            return m_configuration;
+
+        if(m_editorsFolder.empty())
+            throw std::invalid_argument("There is only one build of the editor here, leave configuration out");
+
+        const std::string configuration = arguments.at("configuration").get<std::string>();
+
+        if(std::find(k_configurations.begin(), k_configurations.end(), configuration) == k_configurations.end())
+            throw std::invalid_argument(std::format("Unknown configuration \"{}\"", configuration));
+
+        return configuration;
+    }
+
+    std::filesystem::path BridgeTools::getEditorFile(const std::string& configuration) const
+    {
+        const std::filesystem::path folder = m_editorsFolder.empty() ? platform::getExecutableDirectory() : m_editorsFolder / configuration;
+        return folder / core::fromUtf8(VLX_BRIDGE_EDITOR_FILE);
+    }
+
     uint16_t BridgeTools::readPort(const nlohmann::json& arguments) const
     {
         if(!arguments.contains("port"))
@@ -273,20 +270,6 @@ namespace vlx::bridge
         return static_cast<uint16_t>(port);
     }
 
-    BridgeTools::Job BridgeTools::makeLaunchJob(const nlohmann::json& arguments, ResultHandler onResult) const
-    {
-        Job job;
-        job.configuration = arguments.value("configuration", m_configuration);
-        job.model = arguments.value("model", std::string());
-        job.visible = arguments.value("visible", false);
-        job.onResult = std::move(onResult);
-
-        if(std::find(k_configurations.begin(), k_configurations.end(), job.configuration) == k_configurations.end())
-            throw std::invalid_argument(std::format("Unknown configuration \"{}\"", job.configuration));
-
-        return job;
-    }
-
     void BridgeTools::launch(const nlohmann::json& arguments, ResultHandler onResult)
     {
         if(isEditorRunning())
@@ -295,10 +278,16 @@ namespace vlx::bridge
             return;
         }
 
-        Job job = makeLaunchJob(arguments, std::move(onResult));
+        Job job;
+        job.configuration = readConfiguration(arguments);
         job.executable = readExecutable(arguments);
+        job.project = readProject(arguments);
         job.workingDirectory = readPath(arguments, "working_directory");
         job.port = readPort(arguments);
+        job.graphicsCard = arguments.value("gpu", std::string());
+        job.model = arguments.value("model", std::string());
+        job.visible = arguments.value("visible", false);
+        job.onResult = std::move(onResult);
 
         m_job = std::move(job);
 
@@ -322,29 +311,7 @@ namespace vlx::bridge
 
         m_job = Job{};
         m_job->onResult = std::move(onResult);
-        m_editor->requestClose();
-        enter(Step::Stopping);
-    }
-
-    void BridgeTools::rebuild(const nlohmann::json& arguments, ResultHandler onResult)
-    {
-        if(isDefaultPortInUse())
-        {
-            onResult(makeTextResult(std::format("The editor on port {} was not started by this session. Ask the user to close it first", m_defaultPort), true));
-            return;
-        }
-
-        m_job = makeLaunchJob(arguments, std::move(onResult));
-        m_job->build = true;
-
-        if(!isEditorRunning())
-        {
-            startBuild();
-            return;
-        }
-
-        m_editor->requestClose();
-        enter(Step::Stopping);
+        closeEditor();
     }
 
     std::string BridgeTools::describeConnection() const
@@ -354,7 +321,7 @@ namespace vlx::bridge
         if(!m_editor)
         {
             if(m_link.isConnected())
-                text += "\nStarted by the user, its log is not available";
+                text += "\nStarted by the user, log_read shows its log";
             else if(m_link.getPort() != m_defaultPort)
                 text += std::format("\nThe editor of this session is closed. editor_launch starts a new one, editor_stop goes back to port {}", m_defaultPort);
 
@@ -374,11 +341,6 @@ namespace vlx::bridge
         return m_editor && m_editor->isRunning();
     }
 
-    bool BridgeTools::isDefaultPortInUse() const
-    {
-        return net::TcpSocket::connect(net::IpAddress::localhost(), m_defaultPort, k_connectTimeout) != nullptr;
-    }
-
     void BridgeTools::returnToDefaultPort()
     {
         m_editor.reset();
@@ -391,11 +353,29 @@ namespace vlx::bridge
         m_job->stepStart = Clock::now();
     }
 
+    void BridgeTools::closeEditor()
+    {
+        m_job->logSize = readFile(m_editorLog).size();
+        m_editor->requestClose();
+        enter(Step::Stopping);
+    }
+
     void BridgeTools::updateStopping()
     {
         if(!m_editor->isRunning())
         {
-            afterStopped();
+            const std::string log = readFile(m_editorLog);
+            const std::string last = log.substr(std::min(m_job->logSize, log.size()));
+            const bool hasProblems = last.find("[warn]") != std::string::npos || last.find("[error]") != std::string::npos;
+
+            const bool hasFailed = !m_job->failure.empty();
+            std::string text = hasFailed ? m_job->failure : std::format("The editor is closed. The tools reach port {} again", m_defaultPort);
+
+            if(hasProblems)
+                text += "\nIts log while it closed:\n" + getTail(last);
+
+            returnToDefaultPort();
+            finish(text, hasFailed);
             return;
         }
 
@@ -406,70 +386,14 @@ namespace vlx::bridge
         }
     }
 
-    void BridgeTools::afterStopped()
-    {
-        if(m_job->build)
-        {
-            m_editor.reset();
-            m_link.disconnect();
-            startBuild();
-            return;
-        }
-
-        returnToDefaultPort();
-        finish(std::format("The editor is closed. The tools reach port {} again", m_defaultPort), false);
-    }
-
-    void BridgeTools::startBuild()
-    {
-        platform::ChildProcessDesc desc;
-        desc.executable = core::fromUtf8(VLX_BRIDGE_CMAKE);
-        desc.arguments = {"--build", VLX_BRIDGE_BUILD_DIR, "--target", "vellumix_editor", "--config", m_job->configuration};
-        desc.workingDirectory = core::fromUtf8(VLX_BRIDGE_SOURCE_DIR);
-        desc.logFile = getBuildLogPath();
-
-        m_build = platform::ChildProcess::start(desc);
-
-        if(!m_build)
-        {
-            finish("Failed to start CMake", true);
-            return;
-        }
-
-        enter(Step::Building);
-    }
-
-    void BridgeTools::updateBuilding()
-    {
-        if(m_build->isRunning())
-            return;
-
-        const int exitCode = m_build->getExitCode();
-        m_build.reset();
-
-        if(exitCode != 0)
-        {
-            std::string errors = readBuildErrors(getBuildLogPath());
-
-            if(errors.find("LNK1168") != std::string::npos || (errors.find("LNK1104") != std::string::npos && errors.find(VLX_BRIDGE_EDITOR_FILE) != std::string::npos))
-                errors += "The editor file is in use, so an editor of this build is still running, started by the user or another session\n";
-
-            finish("The build failed:\n" + errors, true);
-            return;
-        }
-
-        startEditor();
-    }
-
     void BridgeTools::startEditor()
     {
-        const bool isProjectBuild = m_job->executable.empty();
-        const std::filesystem::path executable = isProjectBuild ? getEditorPath(m_job->configuration) : m_job->executable;
+        const std::filesystem::path executable = m_job->executable.empty() ? getEditorFile(m_job->configuration) : m_job->executable;
         std::error_code error;
 
         if(!std::filesystem::exists(executable, error))
         {
-            finish(isProjectBuild ? std::format("There is no {} build of the editor yet, use editor_rebuild", m_job->configuration) : std::format("Editor not found: {}", core::toUtf8(executable)), true);
+            finish(std::format("There is no editor {}", core::toUtf8(executable)), true);
             return;
         }
 
@@ -485,10 +409,7 @@ namespace vlx::bridge
         }
 
         const std::filesystem::path folder = std::filesystem::temp_directory_path(error) / "vellumix_mcp" / std::to_string(port);
-        std::filesystem::path workingDirectory = m_job->workingDirectory;
-
-        if(workingDirectory.empty())
-            workingDirectory = m_job->visible ? core::fromUtf8(VLX_BRIDGE_SOURCE_DIR) : folder;
+        const std::filesystem::path workingDirectory = m_job->workingDirectory.empty() ? folder : m_job->workingDirectory;
 
         for(const std::filesystem::path& needed : {folder, workingDirectory})
         {
@@ -508,6 +429,12 @@ namespace vlx::bridge
         desc.logFile = folder / "editor.log";
         desc.endWithParent = !m_job->visible;
 
+        if(!m_job->project.empty())
+            desc.arguments.insert(desc.arguments.end(), {"--project", core::toUtf8(m_job->project)});
+
+        if(!m_job->graphicsCard.empty())
+            desc.arguments.insert(desc.arguments.end(), {"--gpu", m_job->graphicsCard});
+
         m_editor = platform::ChildProcess::start(desc);
 
         if(!m_editor)
@@ -516,7 +443,7 @@ namespace vlx::bridge
             return;
         }
 
-        if(isProjectBuild)
+        if(m_job->executable.empty())
             m_configuration = m_job->configuration;
 
         m_editorFile = desc.executable;
@@ -542,11 +469,61 @@ namespace vlx::bridge
             return;
         }
 
-        const std::string started = std::format("The editor is running, process {}, port {}, {}", m_editor->getId(), m_link.getPort(), core::toUtf8(m_editorFile));
+        if(m_job->graphicsCard.empty())
+        {
+            finishStart();
+            return;
+        }
 
+        enter(Step::CheckingGraphicsCard);
+
+        const nlohmann::json parameters = {{"name", "editor_status"}, {"arguments", nlohmann::json::object()}};
+        m_link.call(remote::k_callTool, parameters, [this](const nlohmann::json& result, const std::string& error) { checkGraphicsCard(result, error); });
+    }
+
+    void BridgeTools::checkGraphicsCard(const nlohmann::json& status, const std::string& error)
+    {
+        if(!error.empty())
+        {
+            m_job->failure = std::format("The editor did not start well on this graphics card: {}. End of its log:\n{}", error, readLogTail(m_editorLog));
+            closeEditor();
+            return;
+        }
+
+        bool isRightCard = false;
+        std::string names;
+
+        try
+        {
+            const nlohmann::json values = nlohmann::json::parse(status.at("content").at(0).at("text").get<std::string>());
+            const nlohmann::json& cards = values.at("graphics_card");
+            isRightCard = cards.at("used") == m_job->graphicsCard;
+
+            for(const nlohmann::json& name : cards.at("all"))
+                names += (names.empty() ? "\"" : ", \"") + name.get<std::string>() + "\"";
+        }
+        catch(const nlohmann::json::exception&)
+        {
+            m_job->failure = "This editor does not say which graphics card it uses, start it without gpu. It is closed again";
+            closeEditor();
+            return;
+        }
+
+        if(isRightCard)
+        {
+            finishStart();
+            return;
+        }
+
+        m_job->failure = std::format("The graphics card \"{}\" can not be used, there are {}. The editor is closed again", m_job->graphicsCard, names);
+        closeEditor();
+    }
+
+    void BridgeTools::finishStart()
+    {
         if(m_job->model.empty())
         {
-            finish(started, false);
+            finish(describeStart(), false);
             return;
         }
 
@@ -554,22 +531,27 @@ namespace vlx::bridge
 
         const nlohmann::json parameters = {{"name", "load_model"}, {"arguments", {{"path", m_job->model}}}};
 
-        m_link.call(remote::k_callTool, parameters, [this, started](const nlohmann::json& result, const std::string& error)
+        m_link.call(remote::k_callTool, parameters, [this](const nlohmann::json& result, const std::string& error)
         {
             if(!error.empty())
             {
-                finish(started + "\nLoading the model failed: " + error, true);
+                finish(describeStart() + "\nLoading the model failed: " + error, true);
                 return;
             }
 
             nlohmann::json combined = result;
-            const nlohmann::json startedText = {{"type", "text"}, {"text", started}};
+            const nlohmann::json startedText = {{"type", "text"}, {"text", describeStart()}};
             combined["content"].insert(combined["content"].begin(), startedText);
 
             const ResultHandler onResult = std::move(m_job->onResult);
             m_job.reset();
             onResult(combined);
         });
+    }
+
+    std::string BridgeTools::describeStart() const
+    {
+        return std::format("The editor is running, process {}, port {}, {}", m_editor->getId(), m_link.getPort(), core::toUtf8(m_editorFile));
     }
 
     void BridgeTools::finish(const std::string& text, bool isError)

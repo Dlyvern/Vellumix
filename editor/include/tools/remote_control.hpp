@@ -35,10 +35,12 @@ namespace vlx::editor
     class Editor;
     class EditorCamera;
     class ViewportCapture;
+    class WindowCapture;
 }
 
 namespace vlx::editor::tools
 {
+    class LogHistory;
     class RemoteServer;
     class TestMode;
     class ToolRegistry;
@@ -46,7 +48,7 @@ namespace vlx::editor::tools
     class RemoteControl
     {
     public:
-        static std::unique_ptr<RemoteControl> create(const gpu::Device& device, Editor& editor, EditorCamera& camera, ViewportCapture& capture, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const core::CpuProfiler& profiler, const platform::Window& window, core::ThreadPool& threadPool, uint16_t port);
+        static std::unique_ptr<RemoteControl> create(const gpu::Device& device, Editor& editor, EditorCamera& camera, ViewportCapture& capture, WindowCapture& windowCapture, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const core::CpuProfiler& profiler, const platform::Window& window, const LogHistory& log, core::ThreadPool& threadPool, uint16_t port, bool hidden);
         ~RemoteControl();
         RemoteControl(const RemoteControl&) = delete;
         RemoteControl& operator=(const RemoteControl&) = delete;

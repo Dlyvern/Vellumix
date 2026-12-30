@@ -2,6 +2,7 @@
 
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
+#include "vellumix/platform/process.hpp"
 
 #include "system_info.hpp"
 
@@ -25,6 +26,7 @@
 #include <cstdlib>
 #include <exception>
 #include <string>
+#include <string_view>
 
 extern "C" void** __cdecl __current_exception();
 
@@ -86,6 +88,8 @@ namespace vlx::platform
 
         void describe(const Request& request);
         void readFrames(const Request& request);
+        void findSymbolDirectories();
+        void addSymbolDirectory(std::wstring_view directory);
         void readNames();
         void addNamedFrame(uint64_t address, DWORD inlineContext);
         void writeReport();
@@ -142,6 +146,9 @@ namespace vlx::platform
         std::array<uint64_t, Crash::k_maxFrames> m_addresses{};
         size_t m_addressCount{0};
         bool m_startsAtFault{false};
+
+        std::array<wchar_t, 8 * 1024> m_symbolDirectories{};
+        size_t m_symbolDirectoriesSize{0};
 
         std::array<char, 96 * 1024> m_textStorage{};
         TextBuffer m_text{m_textStorage};
@@ -467,15 +474,55 @@ namespace vlx::platform
         m_crash.frameCount = m_addressCount;
     }
 
+    void Win32CrashHandler::findSymbolDirectories()
+    {
+        m_symbolDirectoriesSize = 0;
+        addSymbolDirectory(m_executableDirectory.native());
+
+        for(size_t i = 0; i < m_addressCount; ++i)
+        {
+            void* image{nullptr};
+
+            if(!RtlPcToFileHeader(reinterpret_cast<void*>(m_addresses[i]), &image))
+                continue;
+
+            std::array<wchar_t, 1024> storage;
+            const DWORD size = GetModuleFileNameW(static_cast<HMODULE>(image), storage.data(), static_cast<DWORD>(storage.size()));
+            const std::wstring_view file(storage.data(), size);
+
+            addSymbolDirectory(file.substr(0, file.find_last_of(L'\\')));
+        }
+    }
+
+    void Win32CrashHandler::addSymbolDirectory(std::wstring_view directory)
+    {
+        const size_t start = m_symbolDirectoriesSize;
+        const size_t end = start + directory.size() + 1;
+
+        if(directory.empty() || end >= m_symbolDirectories.size())
+            return;
+
+        std::copy(directory.begin(), directory.end(), m_symbolDirectories.begin() + start);
+        m_symbolDirectories[end - 1] = L';';
+
+        const std::wstring_view all(m_symbolDirectories.data(), end);
+
+        if(all.find(all.substr(start)) == start)
+            m_symbolDirectoriesSize = end;
+
+        m_symbolDirectories[m_symbolDirectoriesSize] = L'\0';
+    }
+
     void Win32CrashHandler::readNames()
     {
         const HANDLE process = GetCurrentProcess();
 
+        findSymbolDirectories();
         SymSetOptions(SYMOPT_UNDNAME | SYMOPT_LOAD_LINES | SYMOPT_DEFERRED_LOADS | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_NO_PROMPTS | SYMOPT_DISABLE_SYMSRV_AUTODETECT);
 
-        if(!SymInitializeW(process, m_executableDirectory.c_str(), TRUE))
+        if(!SymInitializeW(process, m_symbolDirectories.data(), TRUE))
         {
-            SymSetSearchPathW(process, m_executableDirectory.c_str());
+            SymSetSearchPathW(process, m_symbolDirectories.data());
             SymRefreshModuleList(process);
         }
 

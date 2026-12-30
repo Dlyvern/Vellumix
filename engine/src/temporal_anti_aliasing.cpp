@@ -2,6 +2,7 @@
 
 #include "engine/camera.hpp"
 #include "jitter.hpp"
+#include "screen_motion.hpp"
 
 #include "vellumix/gpu/shader_file.hpp"
 #include "vellumix/graph/render_graph.hpp"
@@ -27,19 +28,20 @@ namespace vlx::engine
         uint32_t historyTexture{0};
         math::Vec2 jitter{0.0f};
         float historyScale{0.0f};
+        uint32_t doubtTexture{0};
     };
 
     std::unique_ptr<TemporalAntiAliasing> TemporalAntiAliasing::create(gpu::Format colorFormat)
     {
         gpu::GraphicsPipelineDesc blend;
-        blend.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
-        blend.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/taa.frag.spv");
+        blend.vertexShader = gpu::loadShader("fullscreen.vert");
+        blend.fragmentShader = gpu::loadShader("taa.frag");
         blend.colorFormat = colorFormat;
         blend.depthTest = false;
         blend.depthWrite = false;
 
         gpu::GraphicsPipelineDesc sharpen = blend;
-        sharpen.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/taa_sharpen.frag.spv");
+        sharpen.fragmentShader = gpu::loadShader("taa_sharpen.frag");
 
         if(blend.vertexShader.empty() || blend.fragmentShader.empty() || sharpen.fragmentShader.empty())
             return nullptr;
@@ -50,19 +52,25 @@ namespace vlx::engine
         return antiAliasing;
     }
 
-    void TemporalAntiAliasing::addPasses(graph::RenderGraph& graph, graph::TargetHandle color, graph::TargetHandle depth, graph::TargetHandle motion)
+    void TemporalAntiAliasing::preparePipelines(gpu::Device& device) const
+    {
+        device.preparePipeline(m_blendPipeline);
+        device.preparePipeline(m_sharpenPipeline);
+    }
+
+    void TemporalAntiAliasing::addPasses(graph::RenderGraph& graph, graph::TargetHandle color, const ScreenMotion& screenMotion)
     {
         m_graph = &graph;
         m_color = color;
-        m_depth = depth;
-        m_motion = motion;
+        m_screenMotion = &screenMotion;
 
         for(graph::TargetHandle& history : m_history)
             history = graph.createTarget({"TAA history", m_blendPipeline.colorFormat, {1, 1}});
 
         auto pass = std::make_unique<graph::RenderGraphPass>();
         pass->name = "TAA";
-        pass->reads = {color, depth, motion};
+        pass->reads = screenMotion.getReadTargets();
+        pass->reads.push_back(color);
         pass->execute = [this](gpu::CommandList& commands) { render(commands); };
         graph.addPass(std::move(pass));
     }
@@ -114,7 +122,7 @@ namespace vlx::engine
 
     void TemporalAntiAliasing::render(gpu::CommandList& commands)
     {
-        static_assert(offsetof(BlendPush, jitter) == 16 && sizeof(BlendPush) == 28, "BlendPush must match the shader push block");
+        static_assert(offsetof(BlendPush, jitter) == 16 && offsetof(BlendPush, doubtTexture) == 28 && sizeof(BlendPush) == 32, "BlendPush must match the shader push block");
 
         const gpu::Extent2D full = m_graph->getExtent(m_color);
 
@@ -131,11 +139,12 @@ namespace vlx::engine
 
         BlendPush push;
         push.colorTexture = m_graph->getTextureIndex(m_color);
-        push.depthTexture = m_graph->getTextureIndex(m_depth);
-        push.motionTexture = m_graph->getTextureIndex(m_motion);
+        push.depthTexture = m_graph->getTextureIndex(m_screenMotion->getDepth());
+        push.motionTexture = m_graph->getTextureIndex(m_screenMotion->getMotion());
         push.historyTexture = m_graph->getTextureIndex(m_history[m_target ^ 1u]);
         push.jitter = getJitter();
         push.historyScale = m_historyExposure > 0.0f ? exposure / m_historyExposure : 0.0f;
+        push.doubtTexture = m_screenMotion->getDoubtIndex();
 
         const graph::TargetHandle target = m_history[m_target];
 

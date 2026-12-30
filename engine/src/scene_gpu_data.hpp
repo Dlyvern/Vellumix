@@ -42,9 +42,14 @@ namespace vlx::engine
         float textureBias{0.0f};
         uint32_t contactShadowTexture{k_noTexture};
         uint32_t softSunTexture{k_noTexture};
+        uint64_t fog{0};
+        uint64_t sky{0};
+        uint64_t motion{0};
+        uint64_t rays{0};
+        uint64_t boxValues{0};
     };
 
-    static_assert(offsetof(SceneGpuData, clusterTileScale) == 80 && offsetof(SceneGpuData, shadows) == 88 && offsetof(SceneGpuData, lights) == 96 && offsetof(SceneGpuData, cloudShadowOrigin) == 120 && offsetof(SceneGpuData, skyScale) == 128 && offsetof(SceneGpuData, cloudShadowTexture) == 148 && offsetof(SceneGpuData, probes) == 152 && offsetof(SceneGpuData, probeLightCount) == 168 && offsetof(SceneGpuData, occlusionTexture) == 172 && offsetof(SceneGpuData, textureBias) == 176 && offsetof(SceneGpuData, contactShadowTexture) == 180 && offsetof(SceneGpuData, softSunTexture) == 184, "SceneGpuData must match the shader SceneData block");
+    static_assert(offsetof(SceneGpuData, clusterTileScale) == 80 && offsetof(SceneGpuData, shadows) == 88 && offsetof(SceneGpuData, lights) == 96 && offsetof(SceneGpuData, cloudShadowOrigin) == 120 && offsetof(SceneGpuData, skyScale) == 128 && offsetof(SceneGpuData, cloudShadowTexture) == 148 && offsetof(SceneGpuData, probes) == 152 && offsetof(SceneGpuData, probeLightCount) == 168 && offsetof(SceneGpuData, occlusionTexture) == 172 && offsetof(SceneGpuData, textureBias) == 176 && offsetof(SceneGpuData, contactShadowTexture) == 180 && offsetof(SceneGpuData, softSunTexture) == 184 && offsetof(SceneGpuData, fog) == 192 && offsetof(SceneGpuData, sky) == 200 && offsetof(SceneGpuData, motion) == 208 && offsetof(SceneGpuData, rays) == 216 && offsetof(SceneGpuData, boxValues) == 224, "SceneGpuData must match the shader SceneData block");
 
     struct ShadowGpuData
     {

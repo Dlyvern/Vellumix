@@ -2,6 +2,7 @@
 #define VLX_ENGINE_BLOOM_HPP
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/format.hpp"
 #include "vellumix/gpu/pipeline.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
@@ -30,6 +31,7 @@ namespace vlx::engine
     {
     public:
         static std::unique_ptr<Bloom> create(gpu::Format colorFormat);
+        void preparePipelines(gpu::Device& device) const;
 
         Bloom(const Bloom&) = delete;
         Bloom& operator=(const Bloom&) = delete;

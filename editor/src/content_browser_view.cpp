@@ -14,7 +14,7 @@
 
 namespace vlx::editor
 {
-    ContentBrowserView::ContentBrowserView(engine::assets::AssetDatabase& database, const engine::ModelLoader& models, SceneDocument& document) : m_database(database), m_models(models), m_document(document)
+    ContentBrowserView::ContentBrowserView(engine::assets::AssetDatabase& database, const engine::ModelLoader& models, SceneDocument& document, AssetPictures& pictures) : m_database(database), m_models(models), m_document(document), m_pictures(pictures)
     {
         constexpr float k_gap = 6.0f;
         constexpr float k_padding = 8.0f;
@@ -50,6 +50,7 @@ namespace vlx::editor
         m_revision.reset();
         m_folders.clear();
         m_items.clear();
+        m_shownPictures.forget();
         m_folderKeys.clear();
         m_folderItems.clear();
         m_history.assign(1, "");
@@ -116,6 +117,8 @@ namespace vlx::editor
 
         if(m_openScene != m_document.getPath() || m_defaultScene != m_project->defaultScene)
             showMarks();
+
+        showPictures();
     }
 
     void ContentBrowserView::addToolbar()
@@ -303,6 +306,7 @@ namespace vlx::editor
             const std::string selectedKey = selected ? m_items[selected->getId()].key : std::string();
 
             m_items = std::move(items);
+            m_shownPictures.forget();
             m_grid->clear();
 
             for(size_t i = 0; i < m_items.size(); ++i)
@@ -351,6 +355,16 @@ namespace vlx::editor
 
         showMarks();
         showFooter();
+    }
+
+    void ContentBrowserView::showPictures()
+    {
+        m_shownPictures.update(*m_grid, m_pictures, [this](size_t index)
+        {
+            const AssetFolders::Item& item = m_items[index];
+            const bool hasPicture = item.type == AssetFolders::ItemType::Texture || item.type == AssetFolders::ItemType::Material;
+            return hasPicture ? &item.path : nullptr;
+        });
     }
 
     void ContentBrowserView::showMarks()

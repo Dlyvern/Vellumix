@@ -2,6 +2,10 @@
 
 #include "asset_folders.hpp"
 #include "linear_color.hpp"
+#include "surface_numbers.hpp"
+
+#include "engine/assets/material_file.hpp"
+#include "engine/assets/shader_graph.hpp"
 
 #include "vellumix/core/path.hpp"
 #include "vellumix/platform/input.hpp"
@@ -9,15 +13,29 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <span>
+#include <string_view>
 
 namespace vlx::editor
 {
+    using engine::assets::ShaderNodeKind;
+    using engine::assets::ShaderNodeType;
+    using engine::assets::ShaderPin;
+    using engine::assets::SurfaceInput;
+
     static constexpr float k_boxWidth = 190.0f;
     static constexpr float k_smallWidth = 130.0f;
     static constexpr float k_columnGap = 46.0f;
     static constexpr float k_rowGap = 10.0f;
 
-    MaterialNodes::MaterialNodes(MaterialDocument& document, engine::assets::AssetDatabase& database, const TexturePictures& pictures) : m_document(document), m_database(database), m_pictures(pictures)
+    static std::optional<SurfaceInput> findSurfaceInput(std::string_view name)
+    {
+        const std::span<const ShaderPin> inputs = ShaderNodeKind::get(ShaderNodeType::Surface).inputs;
+        const auto found = std::ranges::find(inputs, name, &ShaderPin::name);
+        return found == inputs.end() ? std::nullopt : std::optional(static_cast<SurfaceInput>(found - inputs.begin()));
+    }
+
+    MaterialNodes::MaterialNodes(MaterialDocument& document, engine::assets::AssetDatabase& database, const TexturePictures& pictures, AssetPictures& assetPictures) : m_document(document), m_database(database), m_pictures(pictures)
     {
         setLayout({ui::Direction::Column});
 
@@ -30,10 +48,23 @@ namespace vlx::editor
         };
 
         m_view->onPictureClicked = [this](const ui::NodeBox&, math::Vec2 position) { chooseTexture(m_selected, position); };
+        m_view->onNumberChanged = [this](const ui::NodePin& pin, float number)
+        {
+            if(const std::optional<SurfaceInput> input = findSurfaceInput(pin.getName()))
+                changeSurfaceNumber(m_document, *input, number);
+        };
+
+        m_view->onColorChanged = [this](const ui::NodeBox&, ui::Color color)
+        {
+            engine::assets::MaterialFile material = m_document.getMaterial();
+            material.color = math::Vec4(toLinear(color), material.color.a);
+            m_document.change("Change Color", material);
+        };
+
         m_view->canDrop = [this](const ui::DragData& data, const ui::NodeBox* box) { return canDrop(data, box); };
         m_view->onDropped = [this](const ui::DragData& data, const ui::NodeBox* box, math::Vec2 position) { drop(data.get<AssetFolders::Item>()->path, box, position); };
 
-        m_picker = &m_view->add<TexturePicker>(m_database);
+        m_picker = &m_view->add<TexturePicker>(m_database, assetPictures);
         m_picker->onPicked = [this](const std::filesystem::path& file) { setTexture(m_pickedNode, file); };
         m_picker->onClosed = [this] { focus(); };
 
@@ -110,10 +141,15 @@ namespace vlx::editor
         removeMissing(graph);
 
         for(const MaterialGraph::Node& node : graph.nodes)
-            showNode(node);
+            showNode(graph, node);
 
         showWires(graph);
         updateActions();
+    }
+
+    void MaterialNodes::updatePicker()
+    {
+        m_picker->update();
     }
 
     void MaterialNodes::updateActions()
@@ -248,7 +284,7 @@ namespace vlx::editor
             select(MaterialNode::Surface);
     }
 
-    void MaterialNodes::showNode(const MaterialGraph::Node& node)
+    void MaterialNodes::showNode(const MaterialGraph& graph, const MaterialGraph::Node& node)
     {
         const bool isNew = !m_boxes.contains(node.kind);
         Box& box = m_boxes[node.kind];
@@ -265,18 +301,10 @@ namespace vlx::editor
                 box.outputs.push_back(&box.box->addOutput(pin.name));
         }
 
-        const auto showPins = [](const std::vector<MaterialGraph::Pin>& pins, const std::vector<ui::NodePin*>& shown)
-        {
-            for(size_t index = 0; index < pins.size(); ++index)
-            {
-                shown[index]->setValue(pins[index].value);
-                shown[index]->setEnabled(pins[index].enabled);
-            }
-        };
+        for(size_t index = 0; index < node.inputs.size(); ++index)
+            showInput(*box.inputs[index], node.inputs[index], graph.isJoined(node.kind, node.inputs[index].name));
 
         box.box->setTitle(getTitle(node.kind));
-        showPins(node.inputs, box.inputs);
-        showPins(node.outputs, box.outputs);
         showPicture(node.kind);
 
         if(node.kind == MaterialNode::Color)
@@ -284,6 +312,25 @@ namespace vlx::editor
 
         if(isNew)
             place(node.kind);
+    }
+
+    void MaterialNodes::showInput(ui::NodePin& shown, const MaterialGraph::Pin& pin, bool isJoined)
+    {
+        const std::optional<SurfaceInput> input = pin.value.empty() ? std::nullopt : findSurfaceInput(pin.name);
+        std::optional<ui::NodeNumber> number = input ? findSurfaceNumber(m_document, *input) : std::nullopt;
+
+        shown.setEnabled(pin.enabled);
+
+        if(!number)
+        {
+            shown.setValue(pin.value);
+            return;
+        }
+
+        if(isJoined)
+            number->prefix = "\xC3\x97 ";
+
+        shown.setNumber(*number);
     }
 
     void MaterialNodes::showPicture(MaterialNode node)

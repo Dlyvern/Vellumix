@@ -39,18 +39,18 @@ namespace vlx::engine
     std::unique_ptr<AmbientOcclusion> AmbientOcclusion::create()
     {
         gpu::GraphicsPipelineDesc depth;
-        depth.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
-        depth.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/ambient_occlusion_depth.frag.spv");
+        depth.vertexShader = gpu::loadShader("fullscreen.vert");
+        depth.fragmentShader = gpu::loadShader("ambient_occlusion_depth.frag");
         depth.colorFormat = gpu::Format::R32Sfloat;
         depth.depthTest = false;
         depth.depthWrite = false;
 
         gpu::GraphicsPipelineDesc occlusion = depth;
-        occlusion.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/ambient_occlusion.frag.spv");
+        occlusion.fragmentShader = gpu::loadShader("ambient_occlusion.frag");
         occlusion.colorFormat = gpu::Format::RGBA8Unorm;
 
         gpu::GraphicsPipelineDesc blur = occlusion;
-        blur.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/ambient_occlusion_blur.frag.spv");
+        blur.fragmentShader = gpu::loadShader("ambient_occlusion_blur.frag");
 
         if(depth.vertexShader.empty() || depth.fragmentShader.empty() || occlusion.fragmentShader.empty() || blur.fragmentShader.empty())
             return nullptr;
@@ -60,6 +60,12 @@ namespace vlx::engine
         ambientOcclusion->m_occlusionPipeline = std::move(occlusion);
         ambientOcclusion->m_blurPipeline = std::move(blur);
         return ambientOcclusion;
+    }
+
+    void AmbientOcclusion::preparePipelines(gpu::Device& device) const
+    {
+        for(const gpu::GraphicsPipelineDesc* pipeline : {&m_depthPipeline, &m_occlusionPipeline, &m_blurPipeline})
+            device.preparePipeline(*pipeline);
     }
 
     void AmbientOcclusion::createTargets(graph::RenderGraph& graph, graph::TargetHandle depth)

@@ -18,6 +18,7 @@
 #include <cstring>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace vlx::engine
 {
@@ -39,9 +40,10 @@ namespace vlx::engine
             math::Vec3 up{0.0f};
             float texelY{0.0f};
             uint64_t scene{0};
+            uint32_t tiled{0};
         };
 
-        static_assert(offsetof(FloorPush, up) == 16 && offsetof(FloorPush, scene) == 32, "FloorPush must match the push block of preview_floor.frag");
+        static_assert(offsetof(FloorPush, up) == 16 && offsetof(FloorPush, scene) == 32 && offsetof(FloorPush, tiled) == 40, "FloorPush must match the push block of preview_floor.frag");
 
         struct SurroundingsPush
         {
@@ -55,33 +57,62 @@ namespace vlx::engine
             uint32_t curve{0};
         };
 
-        template<typename T>
-        uint64_t writeFrameData(gpu::CommandList& commands, const T& data)
+        uint64_t writeFrameBytes(gpu::CommandList& commands, std::span<const std::byte> bytes)
         {
-            const gpu::FrameMemory memory = commands.allocateFrameMemory(sizeof(T), 16);
+            const gpu::FrameMemory memory = commands.allocateFrameMemory(bytes.size(), 16);
 
             if(!memory.valid())
                 return 0;
 
-            std::memcpy(memory.data, &data, sizeof(T));
+            std::memcpy(memory.data, bytes.data(), bytes.size());
             return memory.deviceAddress;
         }
+
+        template<typename T>
+        uint64_t writeFrameData(gpu::CommandList& commands, const T& data)
+        {
+            return writeFrameBytes(commands, std::as_bytes(std::span(&data, 1)));
+        }
+
+        const gpu::GraphicsPipelineDesc& findPipeline(const MeshPipelines& pipelines, const Material& material)
+        {
+            return pipelines.get(material.alphaMode == assets::AlphaMode::Mask, material.subsurface > 0.0f, false);
+        }
+
+        bool isTranslucent(const Material& material)
+        {
+            return material.alphaMode == assets::AlphaMode::Translucent;
+        }
     } //namespace
+
+    struct MaterialPreviewRenderer::BallPush
+    {
+        MeshPushConstants mesh;
+        uint32_t drawOrder{0};
+        uint32_t scatterTexture{k_noTexture};
+        uint32_t pictureTexture{k_noTexture};
+        uint32_t surfaceTexture{k_noTexture};
+        uint32_t nearestTexture{k_noTexture};
+        float closenessScale{0.0f};
+    };
 
     std::unique_ptr<MaterialPreviewRenderer> MaterialPreviewRenderer::create(gpu::Device& device)
     {
         auto renderer = std::unique_ptr<MaterialPreviewRenderer>(new MaterialPreviewRenderer(device));
 
-        if(renderer->loadPipelines() && renderer->loadBall() && renderer->createTargets())
-            return renderer;
+        if(!renderer->loadPipelines() || !renderer->loadBall() || !renderer->createTargets())
+        {
+            VLX_ERROR("The material preview could not be started");
+            return nullptr;
+        }
 
-        VLX_ERROR("The material preview could not be started");
-        return nullptr;
+        renderer->preparePipelines();
+        return renderer;
     }
 
     MaterialPreviewRenderer::MaterialPreviewRenderer(gpu::Device& device) : m_device(device)
     {
-
+        static_assert(offsetof(BallPush, drawOrder) == 104 && offsetof(BallPush, pictureTexture) == 112 && sizeof(BallPush) == 128, "BallPush must match the push block of static_mesh.glsl");
     }
 
     MaterialPreviewRenderer::~MaterialPreviewRenderer() = default;
@@ -92,10 +123,10 @@ namespace vlx::engine
         m_shadowPipelines->opaque = makeMeshPipeline();
         m_shadowPipelines->opaque.depthFormat = k_depthFormat;
         m_shadowPipelines->masked = m_shadowPipelines->opaque;
-        m_shadowPipelines->masked.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/shadow_masked.frag.spv");
+        m_shadowPipelines->masked.fragmentShader = gpu::loadShader("shadow_masked.frag");
 
         gpu::GraphicsPipelineDesc mesh = makeMeshPipeline();
-        mesh.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/preview_material.frag.spv");
+        mesh.fragmentShader = gpu::loadShader("preview_material.frag");
         mesh.colorFormat = k_colorFormat;
         mesh.depthFormat = k_depthFormat;
 
@@ -111,25 +142,42 @@ namespace vlx::engine
         m_meshPipelines->masked = withConstants({{k_alphaMaskConstant, 1}});
         m_meshPipelines->subsurface = withConstants({{k_subsurfaceConstant, 1}});
         m_meshPipelines->maskedSubsurface = withConstants({{k_alphaMaskConstant, 1}, {k_subsurfaceConstant, 1}});
+        m_translucentPipeline = withConstants({{k_translucentConstant, 1}});
 
         const auto makeFullscreen = [](const char* shader, gpu::Format format)
         {
             gpu::GraphicsPipelineDesc pipeline;
-            pipeline.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
-            pipeline.fragmentShader = gpu::loadSpirv(shader);
+            pipeline.vertexShader = gpu::loadShader("fullscreen.vert");
+            pipeline.fragmentShader = gpu::loadShader(shader);
             pipeline.colorFormat = format;
             pipeline.depthTest = false;
             pipeline.depthWrite = false;
             return pipeline;
         };
 
-        m_floorPipeline = makeFullscreen(VLX_SHADER_DIR "/preview_floor.frag.spv", k_colorFormat);
+        m_floorPipeline = makeFullscreen("preview_floor.frag", k_colorFormat);
         m_floorPipeline.depthFormat = k_depthFormat;
-        m_surroundingsPipeline = makeFullscreen(VLX_SHADER_DIR "/preview_surroundings.frag.spv", k_colorFormat);
-        m_picturePipeline = makeFullscreen(VLX_SHADER_DIR "/preview_picture.frag.spv", k_pictureFormat);
+        m_surroundingsPipeline = makeFullscreen("preview_surroundings.frag", k_colorFormat);
+        m_picturePipeline = makeFullscreen("preview_picture.frag", k_pictureFormat);
 
         const bool hasMesh = !mesh.vertexShader.empty() && !mesh.fragmentShader.empty() && !m_shadowPipelines->masked.fragmentShader.empty();
         return hasMesh && !m_floorPipeline.vertexShader.empty() && !m_floorPipeline.fragmentShader.empty() && !m_surroundingsPipeline.fragmentShader.empty() && !m_picturePipeline.fragmentShader.empty();
+    }
+
+    void MaterialPreviewRenderer::preparePipelines()
+    {
+        for(const gpu::GraphicsPipelineDesc* pipeline : {&m_surroundingsPipeline, &m_floorPipeline, &m_picturePipeline, &m_translucentPipeline, &m_shadowPipelines->opaque, &m_shadowPipelines->masked})
+            m_device.preparePipeline(*pipeline);
+
+        for(const gpu::GraphicsPipelineDesc* pipeline : {&m_meshPipelines->opaque, &m_meshPipelines->masked, &m_meshPipelines->subsurface, &m_meshPipelines->maskedSubsurface})
+            m_device.preparePipeline(*pipeline);
+    }
+
+    bool MaterialPreviewRenderer::prepareBallPipeline(const Material& material, const MaterialProgram* program)
+    {
+        const gpu::GraphicsPipelineDesc pipeline = makeBallPipeline(material, program);
+        m_device.preparePipeline(pipeline, gpu::PipelinePriority::High);
+        return m_device.isPipelineReady(pipeline);
     }
 
     bool MaterialPreviewRenderer::loadBall()
@@ -174,6 +222,7 @@ namespace vlx::engine
 
         m_color = gpu::Texture::create(m_device, {.format = k_colorFormat, .extent = extent, .usage = gpu::TextureUsage::ColorTarget});
         m_depth = gpu::Texture::create(m_device, {.format = k_depthFormat, .extent = extent, .usage = gpu::TextureUsage::DepthTarget});
+        m_farWall.reset();
         m_pictureSize = pictureSize;
         return m_color && m_depth;
     }
@@ -187,19 +236,24 @@ namespace vlx::engine
         if(!preview.m_isOutdated || preview.m_model.materials.empty() || size.width == 0 || size.height == 0)
             return;
 
-        preview.m_isOutdated = false;
-
+        const Material& material = *preview.m_assets.get(preview.m_model.materials.front());
         const bool keepsPicture = preview.m_picture && preview.m_pictureSize.width == size.width && preview.m_pictureSize.height == size.height;
+
+        const bool canWait = keepsPicture || preview.m_look.ballOnly;
+
+        if(!prepareBallPipeline(material, preview.m_program.get()) && canWait)
+            return;
+
+        preview.m_isOutdated = false;
         std::unique_ptr<gpu::Texture> picture = keepsPicture ? std::move(preview.m_picture) : gpu::Texture::create(m_device, {.format = k_pictureFormat, .extent = size, .usage = gpu::TextureUsage::ColorTarget});
 
         if(!picture || !resize(size))
             return;
 
         const PreviewLook& look = preview.m_look;
-        const Material& material = *preview.m_assets.get(preview.m_model.materials.front());
         const math::Vec3 lightDirection = look.light.getDirection();
         const math::Mat4 lightMatrix = makeSunMatrix({0.0f, k_ballRadius, 0.0f}, k_ballRadius * k_shadowMargin, lightDirection, k_shadowResolution, 0.0f);
-        const View view = makeView(size);
+        const View view = makeView(size, look.ballOnly);
 
         const math::Mat4 turn = math::toMat4(math::angleAxis(-0.5f * math::k_pi, {0.0f, 1.0f, 0.0f}));
 
@@ -210,18 +264,40 @@ namespace vlx::engine
         object.normalZ = math::Vec3(turn[2]);
         object.grid = m_ball.grid;
 
-        MeshPushConstants push;
-        push.objects = writeFrameData(commands, object);
-        push.materials = writeFrameData(commands, MaterialGpuData::make(material, preview.m_assets, look.emissiveStrength));
-        push.instances = writeFrameData(commands, InstanceGpuData{});
-        push.scene = writeScene(commands, view, look.light, lightMatrix);
-        push.viewProjection = lightMatrix;
+        const std::vector<BoxValueGpuData> boxValues = BoxValueGpuData::make(material, preview.m_assets);
+        const MaterialProgram* program = preview.m_program.get();
 
-        const bool hasData = push.objects != 0 && push.materials != 0 && push.instances != 0 && push.scene != 0;
+        if(program && program->valueCount != boxValues.size())
+        {
+            VLX_ERROR("The preview has {} box values, but its shader reads {}", boxValues.size(), program->valueCount);
+            program = nullptr;
+        }
+
+        const uint64_t boxValuesAddress = boxValues.empty() ? 0 : writeFrameBytes(commands, std::as_bytes(std::span(boxValues)));
+
+        BallPush push;
+        MeshPushConstants& mesh = push.mesh;
+        mesh.objects = writeFrameData(commands, object);
+        mesh.materials = writeFrameData(commands, MaterialGpuData::make(material, preview.m_assets, look.emissiveStrength));
+        mesh.instances = writeFrameData(commands, InstanceGpuData{});
+        mesh.scene = writeScene(commands, view, look.light, lightMatrix, boxValuesAddress);
+        mesh.viewProjection = lightMatrix;
+
+        const bool hasBoxValues = boxValues.empty() || boxValuesAddress != 0;
+        const bool hasData = hasBoxValues && mesh.objects != 0 && mesh.materials != 0 && mesh.instances != 0 && mesh.scene != 0;
         bool isDrawn = hasData && drawSurroundings(commands, look.light) && drawShadow(commands, material, push);
 
-        push.viewProjection = view.viewProjection;
-        isDrawn = isDrawn && drawScene(commands, view, material, push) && drawPicture(commands, *picture, look.curve);
+        mesh.viewProjection = view.viewProjection;
+
+        const gpu::GraphicsPipelineDesc pipeline = makeBallPipeline(material, program);
+
+        if(isDrawn && isTranslucent(material) && material.doubleSided)
+        {
+            isDrawn = drawFarWall(commands, pipeline, push);
+            push.pictureTexture = isDrawn ? m_farWall->getIndex() : k_noTexture;
+        }
+
+        isDrawn = isDrawn && drawScene(commands, view, look, material, pipeline, push) && drawPicture(commands, *picture, look.curve);
 
         preview.m_isOutdated = !hasData;
 
@@ -232,29 +308,32 @@ namespace vlx::engine
         preview.m_pictureSize = size;
     }
 
-    MaterialPreviewRenderer::View MaterialPreviewRenderer::makeView(gpu::Extent2D size)
+    MaterialPreviewRenderer::View MaterialPreviewRenderer::makeView(gpu::Extent2D size, bool ballOnly)
     {
         constexpr float k_fieldOfView = 30.0f;
         constexpr float k_distance = 3.1f;
+        constexpr float k_ballOnlyDistance = 2.13f;
         constexpr float k_height = 13.0f;
-        constexpr math::Vec3 k_target(0.0f, 0.45f, 0.0f);
+        constexpr float k_targetHeight = 0.45f;
 
+        const math::Vec3 target(0.0f, ballOnly ? k_ballRadius : k_targetHeight, 0.0f);
+        const float distance = ballOnly ? k_ballOnlyDistance : k_distance;
         const float aspect = static_cast<float>(size.width) / static_cast<float>(size.height);
         const float halfHeight = std::tan(math::radians(k_fieldOfView) * 0.5f) / std::min(aspect, 1.0f);
         const float height = math::radians(k_height);
 
         View view;
-        view.position = k_target + math::Vec3(0.0f, std::sin(height), std::cos(height)) * k_distance;
-        view.forward = math::normalize(k_target - view.position);
+        view.position = target + math::Vec3(0.0f, std::sin(height), std::cos(height)) * distance;
+        view.forward = math::normalize(target - view.position);
 
         const math::Vec3 right = math::normalize(math::cross(view.forward, {0.0f, 1.0f, 0.0f}));
         view.right = right * (halfHeight * aspect);
         view.up = math::cross(right, view.forward) * halfHeight;
-        view.viewProjection = math::perspective(2.0f * std::atan(halfHeight), aspect, 0.1f, 20.0f) * math::lookAt(view.position, k_target, {0.0f, 1.0f, 0.0f});
+        view.viewProjection = math::perspective(2.0f * std::atan(halfHeight), aspect, 0.1f, 20.0f) * math::lookAt(view.position, target, {0.0f, 1.0f, 0.0f});
         return view;
     }
 
-    uint64_t MaterialPreviewRenderer::writeScene(gpu::CommandList& commands, const View& view, const PreviewLight& light, const math::Mat4& lightMatrix) const
+    uint64_t MaterialPreviewRenderer::writeScene(gpu::CommandList& commands, const View& view, const PreviewLight& light, const math::Mat4& lightMatrix, uint64_t boxValues) const
     {
         constexpr float k_exposure = 1.0f / 670.0f;
         constexpr float k_lampTangent = 0.06f;
@@ -274,6 +353,7 @@ namespace vlx::engine
         scene.iblTexture = m_surroundings->getIndex();
         scene.shadows = writeFrameData(commands, shadows);
         scene.probes = writeFrameData(commands, ProbeGpuData{});
+        scene.boxValues = boxValues;
 
         return scene.shadows != 0 && scene.probes != 0 ? writeFrameData(commands, scene) : 0;
     }
@@ -295,31 +375,62 @@ namespace vlx::engine
         return true;
     }
 
-    bool MaterialPreviewRenderer::drawShadow(gpu::CommandList& commands, const Material& material, const MeshPushConstants& push) const
+    gpu::GraphicsPipelineDesc MaterialPreviewRenderer::makeBallPipeline(const Material& material, const MaterialProgram* program) const
+    {
+        gpu::GraphicsPipelineDesc pipeline = isTranslucent(material) ? m_translucentPipeline : findPipeline(*m_meshPipelines, material);
+
+        if(program)
+            pipeline.fragmentShader = program->preview;
+
+        return pipeline;
+    }
+
+    bool MaterialPreviewRenderer::drawShadow(gpu::CommandList& commands, const Material& material, const BallPush& push) const
     {
         if(!commands.beginRendering(std::span<const gpu::ColorAttachment>{}, {.texture = m_shadowMap->getHandle(), .store = true}))
             return false;
 
-        drawBall(commands, *m_shadowPipelines, material, push);
+        if(!isTranslucent(material))
+            drawBall(commands, findPipeline(*m_shadowPipelines, material), material.doubleSided ? gpu::CullMode::None : gpu::CullMode::Back, push);
+
         commands.endRendering();
         commands.transition(m_shadowMap->getHandle(), gpu::TextureState::Sampled);
         return true;
     }
 
-    bool MaterialPreviewRenderer::drawScene(gpu::CommandList& commands, const View& view, const Material& material, const MeshPushConstants& push) const
+    bool MaterialPreviewRenderer::drawFarWall(gpu::CommandList& commands, const gpu::GraphicsPipelineDesc& pipeline, const BallPush& push)
     {
-        if(!commands.beginRendering(m_color->getHandle(), gpu::ClearColor{}, {.texture = m_depth->getHandle()}))
+        if(!m_farWall)
+            m_farWall = gpu::Texture::create(m_device, {.format = k_colorFormat, .extent = {m_pictureSize.width * k_samplesPerSide, m_pictureSize.height * k_samplesPerSide}, .usage = gpu::TextureUsage::ColorTarget});
+
+        if(!m_farWall || !commands.beginRendering(m_farWall->getHandle(), gpu::ClearColor{.a = 0.0f}, {.texture = m_depth->getHandle()}))
             return false;
 
-        FloorPush floor;
-        floor.right = view.right;
-        floor.texelX = 1.0f / static_cast<float>(m_pictureSize.width * k_samplesPerSide);
-        floor.up = view.up;
-        floor.texelY = 1.0f / static_cast<float>(m_pictureSize.height * k_samplesPerSide);
-        floor.scene = push.scene;
+        drawBall(commands, pipeline, gpu::CullMode::Front, push);
+        commands.endRendering();
+        commands.transition(m_farWall->getHandle(), gpu::TextureState::Sampled);
+        return true;
+    }
 
-        drawFullscreen(commands, m_floorPipeline, &floor, sizeof(floor));
-        drawBall(commands, *m_meshPipelines, material, push);
+    bool MaterialPreviewRenderer::drawScene(gpu::CommandList& commands, const View& view, const PreviewLook& look, const Material& material, const gpu::GraphicsPipelineDesc& pipeline, const BallPush& push) const
+    {
+        if(!commands.beginRendering(m_color->getHandle(), gpu::ClearColor{.a = 0.0f}, {.texture = m_depth->getHandle()}))
+            return false;
+
+        if(!look.ballOnly)
+        {
+            FloorPush floor;
+            floor.right = view.right;
+            floor.texelX = 1.0f / static_cast<float>(m_pictureSize.width * k_samplesPerSide);
+            floor.up = view.up;
+            floor.texelY = 1.0f / static_cast<float>(m_pictureSize.height * k_samplesPerSide);
+            floor.scene = push.mesh.scene;
+            floor.tiled = isTranslucent(material) ? 1 : 0;
+
+            drawFullscreen(commands, m_floorPipeline, &floor, sizeof(floor));
+        }
+
+        drawBall(commands, pipeline, material.doubleSided && !isTranslucent(material) ? gpu::CullMode::None : gpu::CullMode::Back, push);
         commands.endRendering();
         commands.transition(m_color->getHandle(), gpu::TextureState::Sampled);
         return true;
@@ -337,12 +448,12 @@ namespace vlx::engine
         return true;
     }
 
-    void MaterialPreviewRenderer::drawBall(gpu::CommandList& commands, const MeshPipelines& pipelines, const Material& material, const MeshPushConstants& push) const
+    void MaterialPreviewRenderer::drawBall(gpu::CommandList& commands, const gpu::GraphicsPipelineDesc& pipeline, gpu::CullMode cullMode, const BallPush& push) const
     {
         const MeshSection& section = m_ball.sections.front();
 
-        commands.bindPipeline(pipelines.get(material.alphaMode == assets::AlphaMode::Mask, material.subsurface > 0.0f, false));
-        commands.setCullMode(material.doubleSided ? gpu::CullMode::None : gpu::CullMode::Back);
+        commands.bindPipeline(pipeline);
+        commands.setCullMode(cullMode);
         commands.setFrontFace(gpu::FrontFace::CounterClockwise);
         m_ball.geometry->bind(commands, m_ball.indexType);
         commands.pushConstants(&push, sizeof(push));

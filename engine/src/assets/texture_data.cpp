@@ -21,11 +21,6 @@ namespace vlx::engine::assets
     {
         constexpr std::array<std::string_view, 6> k_imageExtensions{".png", ".jpg", ".jpeg", ".tga", ".bmp", ".psd"};
 
-        bool isDds(const std::filesystem::path& path)
-        {
-            return core::toLower(core::toUtf8(path.extension())) == ".dds";
-        }
-
         TextureData makeImageLayout(int width, int height)
         {
             const uint64_t size = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 4;

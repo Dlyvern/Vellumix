@@ -4,8 +4,10 @@
 
 #include "engine/assets/model_data.hpp"
 
+#include "vellumix/platform/clipboard.hpp"
 #include "vellumix/platform/file_dialog.hpp"
 #include "vellumix/platform/input.hpp"
+#include "vellumix/platform/process.hpp"
 #include "vellumix/ui/menu.hpp"
 #include "vellumix/ui/theme.hpp"
 
@@ -34,8 +36,8 @@ namespace vlx::editor
         const float scale = desc.window.getContentScale();
 
         auto renderer = ui::UiRenderer::create(desc.device, desc.swapchain.getImageFormat());
-        auto font = ui::Font::load(VLX_EDITOR_FONT_DIR "/Roboto-Medium.ttf", k_fontSize, scale);
-        auto titleFont = ui::Font::load(VLX_EDITOR_FONT_DIR "/Roboto-Medium.ttf", k_titleFontSize, scale);
+        auto font = ui::Font::load(ui::Font::getDefaultPath(), k_fontSize, scale);
+        auto titleFont = ui::Font::load(ui::Font::getDefaultPath(), k_titleFontSize, scale);
 
         if(!renderer || !font || !titleFont)
             return nullptr;
@@ -43,7 +45,7 @@ namespace vlx::editor
         return std::unique_ptr<EditorUi>(new EditorUi(desc, scale, std::move(renderer), std::move(font), std::move(titleFont)));
     }
 
-    EditorUi::EditorUi(const EditorUiDesc& desc, float scale, std::unique_ptr<ui::UiRenderer> renderer, std::unique_ptr<ui::Font> font, std::unique_ptr<ui::Font> titleFont) : m_window(desc.window), m_models(desc.models), m_assetDatabase(desc.assetDatabase), m_selection(desc.selection), m_history(desc.history), m_probeFill(desc.probeFill), m_settings(desc.settings), m_layoutFile(desc.layoutFile), m_scale(scale), m_renderer(std::move(renderer)), m_font(std::move(font)), m_titleFont(std::move(titleFont))
+    EditorUi::EditorUi(const EditorUiDesc& desc, float scale, std::unique_ptr<ui::UiRenderer> renderer, std::unique_ptr<ui::Font> font, std::unique_ptr<ui::Font> titleFont) : m_window(desc.window), m_models(desc.models), m_assetDatabase(desc.assetDatabase), m_selection(desc.selection), m_history(desc.history), m_probeFill(desc.probeFill), m_settings(desc.settings), m_layoutFile(desc.layoutFile), m_scale(scale), m_renderer(std::move(renderer)), m_font(std::move(font)), m_titleFont(std::move(titleFont)), m_pictures(desc.threadPool, desc.assetDatabase), m_materialCompiler(desc.threadPool, platform::getExecutableDirectory() / "shader_sources"), m_pictureDrawer(desc.device, desc.threadPool, desc.assetDatabase, m_materialCompiler, m_pictures)
     {
         m_root.setFont(*m_font);
         m_root.setLayout({ui::Direction::Column});
@@ -67,14 +69,32 @@ namespace vlx::editor
             m_materials->open(material);
         };
 
+        m_buildGameDialog = &m_root.add<BuildGameDialog>(desc.threadPool, desc.assetDatabase, m_pictures, desc.document, desc.sceneShaders);
+
+        addScriptDialogs();
         addSettings(desc);
         m_dialogs.emplace(m_root, desc.document);
 
+        m_closeDialog = &m_root.addAction(k_closeDialogText);
+        m_closeDialog->setEnabled(false);
+        m_closeDialog->onTriggered = [this]
+        {
+            if(ui::Dialog* dialog = m_root.findOpenDialog())
+                dialog->cancel();
+        };
+
         const PreviewDesc preview{desc.device, desc.threadPool, desc.assetDatabase, desc.settings, m_scale};
-        m_materials.emplace(MaterialTabsDesc{preview, desc.models, m_root, *m_dock, *m_viewportPanel});
+        m_materials.emplace(MaterialTabsDesc{preview, m_pictures, m_materialCompiler, desc.sceneShaders, m_root, *m_dock, *m_viewportPanel});
+        m_materials->onSaved = [this] { m_pictures.refresh(); };
 
         m_texture.emplace(TextureWindowDesc{desc.device, desc.threadPool, desc.assetDatabase, desc.models}, *m_dock, *m_viewportPanel);
-        m_texture->onTextureChanged = [this] { m_materials->reloadTextures(); };
+        m_texture->onTextureChanged = [this]
+        {
+            m_materials->reloadTextures();
+            m_pictures.refresh();
+        };
+
+        m_scriptErrors.emplace(*m_dock, *m_browserPanel);
 
         loadLayout();
     }
@@ -110,6 +130,20 @@ namespace vlx::editor
         m_freeCamera = &m_root.addAction("Free Camera", {Key::Escape, {.shift = true}});
         m_freeCamera->setEnabled(false);
         m_freeCamera->onTriggered = [this] { setInputTarget(hasFreeCamera() ? InputTarget::Game : InputTarget::FreeCamera); };
+
+        m_newScript = &m_root.addAction("New Script...");
+        m_newScript->setEnabled(false);
+        m_newScript->onTriggered = [this] { askForNewScript(false); };
+
+        m_buildScripts = &m_root.addAction("Build Scripts", {Key::B, {.control = true, .shift = true}});
+        m_buildScripts->setEnabled(false);
+        m_buildScripts->onTriggered = [this]
+        {
+            m_scriptState.reset();
+
+            if(onScriptsBuildRequested)
+                onScriptsBuildRequested();
+        };
     }
 
     void EditorUi::addPlayBar(ui::Widget& content)
@@ -152,13 +186,16 @@ namespace vlx::editor
         ui::Widget& right = bar.add<ui::Widget>();
         right.setLayout({ui::Direction::Row, k_gap, {}, ui::Align::Center});
         right.setStretch(1.0f);
-        right.add<ui::Widget>().setStretch(1.0f);
+
+        m_scriptStatus = &right.add<ScriptStatus>();
+        m_scriptStatus->setStretch(1.0f);
+        m_scriptStatus->onErrorsClicked = [this] { showScriptErrors(); };
 
         m_viewMode = &right.add<ui::ComboBox>();
         m_viewMode->setTheme(m_root.getTheme());
-        m_viewMode->setItems({"Lit", "Base color", "Normal", "Roughness", "Metallic", "Occlusion", "Cascades", "Light count", "Emissive", "Motion", "Reflections", "Mirror rays", "Bounced light", "Contact shadows"});
+        m_viewMode->setItems({"Lit", "Base color", "Normal", "Roughness", "Metallic", "Occlusion", "Cascades", "Light count", "Emissive", "Motion", "Reflections", "Mirror rays", "Bounced light", "Contact shadows", "Texture detail", "Local exposure"});
         m_viewMode->setSize({k_viewModeWidth, 0.0f});
-        m_viewMode->setTooltip("What the viewport shows.\nOcclusion = the ambient occlusion alone.\nMotion = how far every pixel moved since the last frame, red sideways, green up and down.\nReflections = only the light that surfaces mirror.\nMirror rays = what the mirrored rays found, at full brightness. Black = nothing found.\nBounced light = the light that comes from other things in the picture, without the colour of the surface it falls on.\nContact shadows = only the fine sun shadows where things touch.");
+        m_viewMode->setTooltip("What the viewport shows.\nOcclusion = the ambient occlusion alone.\nMotion = how far every pixel moved since the last frame, red sideways, green up and down.\nReflections = only the light that surfaces mirror.\nMirror rays = what the mirrored rays found, at full brightness. Black = nothing found.\nBounced light = the light that comes from other things in the picture, without the colour of the surface it falls on.\nContact shadows = only the fine sun shadows where things touch.\nTexture detail = green where the textures are as sharp as the picture can show, yellow and red where sharper ones are still being loaded.\nLocal exposure = how bright the area around every pixel is. Orange = made darker, blue = made brighter.");
         m_viewMode->onSelected = [this](size_t index) { m_settings.debugView = static_cast<engine::DebugView>(index); };
     }
 
@@ -235,7 +272,7 @@ namespace vlx::editor
 
         m_inspectorPanel = &m_dock->addPanel("Inspector", DockSide::Right);
         m_inspectorPanel->setSize({k_rightWidth, 0.0f});
-        m_inspector = &m_inspectorPanel->getContent().add<InspectorView>(desc.selection, desc.assets, desc.models, desc.assetDatabase, desc.scripts, desc.history, desc.probeFill);
+        m_inspector = &m_inspectorPanel->getContent().add<InspectorView>(desc.selection, desc.assets, desc.models, desc.assetDatabase, m_pictures, desc.scripts, desc.history, desc.probeFill);
         m_inspector->setStretch(1.0f);
         m_inspector->onNameChanged = [this](engine::Entity entity) { m_hierarchy->updateName(entity); };
         m_inspector->onMaterialOpened = [this](const std::filesystem::path& path) { m_materials->open(path); };
@@ -247,7 +284,7 @@ namespace vlx::editor
 
         m_browserPanel = &m_dock->addPanel("Content Browser", DockSide::Bottom, *m_viewportPanel);
         m_browserPanel->setSize({0.0f, k_browserHeight});
-        m_browser = &m_browserPanel->getContent().add<ContentBrowserView>(desc.assetDatabase, desc.models, desc.document);
+        m_browser = &m_browserPanel->getContent().add<ContentBrowserView>(desc.assetDatabase, desc.models, desc.document, m_pictures);
         m_browser->setStretch(1.0f);
         m_browser->onImportRequested = [this](const std::filesystem::path& folder) { m_importFolder = folder; };
         m_browser->onImportSettingsRequested = [this](const std::filesystem::path& path) { m_importDialog->show(path); };
@@ -255,6 +292,15 @@ namespace vlx::editor
         m_browser->onMaterialChosen = [this](const std::filesystem::path& path) { m_materials->open(path); };
         m_browser->onNewMaterialRequested = [this](const std::filesystem::path& folder) { m_newMaterialDialog->show(folder); };
         m_browser->onTextureChosen = [this](const std::filesystem::path& path) { m_texture->open(path); };
+
+        m_worldPanel = &m_dock->addPanel("World Map", DockSide::Center, *m_browserPanel);
+        m_worldMap = &m_worldPanel->getContent().add<WorldMapView>(desc.document, desc.assets, desc.models, desc.history);
+        m_worldMap->setStretch(1.0f);
+        m_worldMap->onVisited = [this](math::Vec2 world)
+        {
+            if(onVisited)
+                onVisited(world);
+        };
 
         desc.models.onFailed = [this](const std::filesystem::path& path) { m_viewport->getLoadingNotice().addFailure(path); };
     }
@@ -307,8 +353,18 @@ namespace vlx::editor
         m_saveMaterial->setEnabled(false);
         m_saveMaterial->onTriggered = [this] { m_materials->saveActive(); };
 
+        m_buildGame = &m_root.addAction("Build Game...");
+        m_buildGame->setEnabled(false);
+        m_buildGame->onTriggered = [this]
+        {
+            finishEditing();
+            m_buildGameDialog->show(*m_project);
+        };
+
         file.addSeparator();
         file.addItem(*m_saveMaterial);
+        file.addSeparator();
+        file.addItem(*m_buildGame);
     }
 
     void EditorUi::addEditMenu(ui::MenuBar& bar)
@@ -403,7 +459,7 @@ namespace vlx::editor
 
         ui::Menu& view = bar.addMenu("View");
 
-        for(ui::DockPanel* panel : {m_hierarchyPanel, m_inspectorPanel, m_browserPanel, m_statsPanel})
+        for(ui::DockPanel* panel : {m_hierarchyPanel, m_inspectorPanel, m_browserPanel, m_worldPanel, m_statsPanel})
             view.addItem(panel->getToggleAction());
 
         view.addSeparator();
@@ -421,14 +477,32 @@ namespace vlx::editor
         play.addItem(*m_step);
         play.addSeparator();
         play.addItem(*m_freeCamera);
+        play.addSeparator();
+        play.addItem(*m_newScript);
+        play.addItem(*m_buildScripts);
+    }
+
+    void EditorUi::addScriptDialogs()
+    {
+        constexpr float k_width = 520.0f;
+
+        m_newScriptDialog = &m_root.add<NewScriptDialog>();
+
+        m_missingLinesDialog = &m_root.add<ui::Dialog>("Two lines are missing");
+        m_missingLinesDialog->setWidth(k_width);
+        m_missingLinesDialog->addButton("Copy Lines").onClicked = [this] { platform::setClipboardText(m_missingLines); };
+        m_missingLinesDialog->addButton("OK").onClicked = [this] { m_missingLinesDialog->close(); };
     }
 
     void EditorUi::loadLayout()
     {
         m_defaultLayout = m_dock->saveLayout();
 
-        if(const std::string saved = m_layoutFile.load(); !saved.empty())
-            m_dock->loadLayout(saved);
+        if(const std::string saved = m_layoutFile.load(); !saved.empty() && m_dock->loadLayout(saved))
+        {
+            if(saved.find(m_worldPanel->getName()) == std::string::npos)
+                m_dock->movePanel(*m_worldPanel, ui::DockSide::Center, *m_browserPanel);
+        }
 
         m_dock->onChanged = [this] { m_layoutFile.save(m_dock->saveLayout()); };
     }
@@ -448,9 +522,18 @@ namespace vlx::editor
         m_titleBar->setTitle(title);
     }
 
-    void EditorUi::setProject(const project::Project* project)
+    void EditorUi::setProject(project::Project* project)
     {
+        m_pictures.clear();
+        m_pictureDrawer.clear();
         m_browser->setProject(project);
+        m_project = project;
+        m_buildGame->setEnabled(project != nullptr);
+        m_newScript->setEnabled(project != nullptr);
+        m_inspector->onNewScriptRequested = nullptr;
+
+        if(project)
+            m_inspector->onNewScriptRequested = [this] { askForNewScript(true); };
     }
 
     void EditorUi::setViewport(graph::TargetHandle target)
@@ -469,11 +552,17 @@ namespace vlx::editor
     void EditorUi::setCamera(const engine::Camera* camera)
     {
         m_viewport->setCamera(camera);
+        m_worldMap->setCamera(camera);
     }
 
     void EditorUi::setSceneRenderer(const engine::SceneRenderer* sceneRenderer)
     {
         m_settingsDialog->setSceneRenderer(sceneRenderer);
+    }
+
+    void EditorUi::setPipelines(const engine::Pipelines* pipelines)
+    {
+        m_pipelines = pipelines;
     }
 
     void EditorUi::setPlayState(PlayState state)
@@ -504,10 +593,69 @@ namespace vlx::editor
         m_stepButton->setEnabled(playing);
 
         m_inspector->setScriptsLocked(playing);
+        m_newScript->setEnabled(m_project && !playing);
         m_freeCamera->setEnabled(playing);
 
         if(!paused)
             setInputTarget(playing ? InputTarget::Game : InputTarget::FreeCamera);
+    }
+
+    void EditorUi::setScripts(const ProjectScripts* scripts)
+    {
+        m_scripts = scripts;
+        m_scriptState.reset();
+        m_buildGameDialog->setScripts(scripts);
+    }
+
+    void EditorUi::showScriptErrors()
+    {
+        m_scriptErrors->show(m_scripts->getErrors());
+    }
+
+    void EditorUi::updateScripts()
+    {
+        using State = ProjectScripts::State;
+
+        if(!m_scripts || m_scripts->getState() == m_scriptState)
+            return;
+
+        const State state = m_scripts->getState();
+        m_scriptState = state;
+
+        m_buildScripts->setEnabled(state != State::None && state != State::Building);
+        m_scriptStatus->show(*m_scripts);
+        m_inspector->setScriptsBuilding(state == State::Building);
+
+        if(state == State::Failed)
+            showScriptErrors();
+        else if(state != State::Building)
+            m_scriptErrors->close();
+    }
+
+    void EditorUi::askForNewScript(bool addsToEntity)
+    {
+        finishEditing();
+
+        m_newScriptDialog->onCreated = [this, addsToEntity](const NewScript::Created& script)
+        {
+            if(addsToEntity)
+                m_inspector->addScript(script.name);
+
+            if(!script.missingLines.empty())
+                showMissingLines(script);
+
+            if(onScriptCreated)
+                onScriptCreated(script.file);
+        };
+
+        m_newScriptDialog->show(*m_project);
+    }
+
+    void EditorUi::showMissingLines(const NewScript::Created& script)
+    {
+        m_missingLines = script.missingLines;
+        m_missingLinesDialog->setText(std::format("{} was created, but the editor could not find the right place for it in scripts/game.cpp. Add the first line to the other includes and the second one to registerGame:\n\n{}", script.name, m_missingLines));
+        m_missingLinesDialog->open();
     }
 
     void EditorUi::setInputTarget(InputTarget target)
@@ -609,6 +757,42 @@ namespace vlx::editor
         return m_materials->isAsking();
     }
 
+    bool EditorUi::isDialogOpen()
+    {
+        return m_root.findOpenDialog() != nullptr;
+    }
+
+    bool EditorUi::isLoadingPictures() const
+    {
+        return m_pictures.isLoading();
+    }
+
+    std::vector<ui::Action*> EditorUi::getCommands() const
+    {
+        std::vector<ui::Action*> commands;
+
+        for(const std::unique_ptr<ui::Action>& action : m_root.getActions())
+            commands.push_back(action.get());
+
+        for(const std::unique_ptr<ui::Action>& action : m_dock->getActions())
+            commands.push_back(action.get());
+
+        return commands;
+    }
+
+    const std::vector<ui::DockPanel*>& EditorUi::getPanels() const
+    {
+        return m_dock->getPanels();
+    }
+
+    ImageArea EditorUi::getPixelArea(const ui::Widget& widget) const
+    {
+        const math::Vec2 topLeft = glm::max(glm::floor(widget.getRootPosition() * m_scale), math::Vec2(0.0f));
+        const math::Vec2 bottomRight = glm::max(glm::ceil((widget.getRootPosition() + widget.getSize()) * m_scale), topLeft);
+
+        return {static_cast<uint32_t>(topLeft.x), static_cast<uint32_t>(topLeft.y), static_cast<uint32_t>(bottomRight.x - topLeft.x), static_cast<uint32_t>(bottomRight.y - topLeft.y)};
+    }
+
     void EditorUi::update()
     {
         const bool gameLocksMouse = m_inputTarget == InputTarget::Game && m_window.getCursorMode() == platform::CursorMode::Locked;
@@ -649,6 +833,8 @@ namespace vlx::editor
 
     void EditorUi::updatePanels()
     {
+        updateScripts();
+
         if(m_hierarchyPanel->isVisible())
             m_hierarchy->update();
 
@@ -656,7 +842,11 @@ namespace vlx::editor
             m_inspector->update();
 
         LoadingNotice& loadingNotice = m_viewport->getLoadingNotice();
-        loadingNotice.update(m_models.isLoading() ? m_models.getProgress() : m_probeFill.getProgress());
+        loadingNotice.update(findProgress());
+
+        m_materialCompiler.update();
+        m_pictures.update();
+        m_pictureDrawer.update();
 
         if(m_browserPanel->isVisible())
         {
@@ -664,16 +854,35 @@ namespace vlx::editor
             m_browser->showProgress(loadingNotice.showsProgress());
         }
 
+        if(m_worldPanel->isVisible())
+            m_worldMap->update();
+
         if(m_statsPanel->isVisible())
             m_stats->update();
 
         m_materials->update(isInteracting());
         m_texture->update();
         m_importDialog->update();
+        m_buildGameDialog->update();
         m_settingsDialog->update();
 
         if(const size_t view = static_cast<size_t>(m_settings.debugView); view != m_viewMode->getSelected())
             m_viewMode->setSelected(view);
+    }
+
+    std::optional<engine::LoadProgress> EditorUi::findProgress() const
+    {
+        if(m_models.isLoading() || m_models.isSharpening())
+            return m_models.getProgress();
+
+        if(std::optional<engine::LoadProgress> fill = m_probeFill.getProgress())
+            return fill;
+
+        if(!m_pipelines || m_pipelines->getProgress().isFinished())
+            return std::nullopt;
+
+        const engine::PipelineProgress& progress = m_pipelines->getProgress();
+        return engine::LoadProgress{.step = std::format("Compiling shaders: {} left", progress.getLeft()), .fraction = progress.getFraction()};
     }
 
     void EditorUi::updateActions()
@@ -681,6 +890,7 @@ namespace vlx::editor
         const history::History& history = getActiveHistory();
         m_undo->setEnabled(history.canUndo());
         m_redo->setEnabled(history.canRedo());
+        m_closeDialog->setEnabled(isDialogOpen());
 
         const bool editsMaterial = m_materials->getActive() != nullptr;
 
@@ -717,6 +927,7 @@ namespace vlx::editor
     void EditorUi::renderPreviews(gpu::CommandList& commands)
     {
         m_materials->renderPreviews(commands);
+        m_pictureDrawer.render(commands);
     }
 
     void EditorUi::render(gpu::CommandList& commands)

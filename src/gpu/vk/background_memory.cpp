@@ -105,9 +105,10 @@ namespace vlx::gpu::vk
         AllocatedImage image;
         VkResult result = vmaCreateImage(m_context.getAllocator(), &info, &allocationCI, &image.image, &image.allocation, nullptr);
 
-        if(result != VK_SUCCESS && allocationCI.pool)
+        if(result != VK_SUCCESS)
         {
             allocationCI.pool = VK_NULL_HANDLE;
+            allocationCI.flags = 0;
             result = vmaCreateImage(m_context.getAllocator(), &info, &allocationCI, &image.image, &image.allocation, nullptr);
         }
 
@@ -125,9 +126,10 @@ namespace vlx::gpu::vk
         AllocatedBuffer buffer;
         VkResult result = vmaCreateBuffer(m_context.getAllocator(), &info, &allocationCI, &buffer.buffer, &buffer.allocation, nullptr);
 
-        if(result != VK_SUCCESS && allocationCI.pool)
+        if(result != VK_SUCCESS)
         {
             allocationCI.pool = VK_NULL_HANDLE;
+            allocationCI.flags = 0;
             result = vmaCreateBuffer(m_context.getAllocator(), &info, &allocationCI, &buffer.buffer, &buffer.allocation, nullptr);
         }
 

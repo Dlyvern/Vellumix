@@ -7,6 +7,7 @@
 #include "material_data.glsl"
 #include "octahedral.glsl"
 #include "shadows.glsl"
+#include "tiled_texture.glsl"
 
 layout(constant_id = 0) const bool k_alphaMask = false;
 layout(constant_id = 1) const bool k_subsurface = false;
@@ -18,8 +19,15 @@ layout(location = 3) flat in uint inMaterialIndex;
 
 layout(push_constant) uniform PushConstants
 {
+    mat4 viewProjection;
     layout(offset = 72) Materials materials;
     layout(offset = 80) SceneData scene;
+    layout(offset = 104) uint drawOrder;
+    uint scatterTexture;
+    uint pictureTexture;
+    uint surfaceTexture;
+    uint nearestTexture;
+    float closenessScale;
 } pc;
 
 const float k_maxColor = 65000.0;
@@ -28,12 +36,25 @@ struct MeshSurface
 {
     Surface surface;
     vec3 emissive;
+    float opacity;
 };
 
 vec4 sampleMaterialTexture(uint index, vec2 uv)
 {
-    return texture(sampler2D(textures[nonuniformEXT(index)], samplers[k_samplerLinearRepeat]), uv, pc.scene.textureBias);
+    return sampleTiled(index, uv, pc.scene.textureBias);
 }
+
+uvec2 findBoxValues()
+{
+    return pc.scene.boxValues;
+}
+
+float findBrightestGlow()
+{
+    return k_maxColor / pc.scene.exposure;
+}
+
+#include "material_inputs.glsl"
 
 vec3 applyNormalMap(vec3 n, vec3 sampled)
 {
@@ -111,55 +132,27 @@ MeshSurface loadMeshSurface()
     if(k_alphaMask && isCutOut(material, inUv))
         discard;
 
-    vec3 baseColor = material.baseColorFactor.rgb;
-
-    if(material.baseColorTexture != k_noTexture)
-        baseColor *= sampleMaterialTexture(material.baseColorTexture, inUv).rgb;
-
+    MaterialInputs inputs = loadMaterialInputs(material, inUv * material.repeat);
     vec3 geometricNormal = normalize(inNormal);
 
     if(!gl_FrontFacing)
         geometricNormal = -geometricNormal;
 
-    vec3 n = geometricNormal;
-
-    if(material.normalTexture != k_noTexture)
-    {
-        vec2 xy = sampleMaterialTexture(material.normalTexture, inUv).rg * 2.0 - 1.0;
-        vec3 sampled = vec3(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)));
-        n = applyNormalMap(n, sampled);
-    }
-
-    float occlusion = 1.0;
-    float roughness = material.roughness;
-    float metallic = material.metallic;
-
-    if(material.ormTexture != k_noTexture)
-    {
-        vec3 orm = sampleMaterialTexture(material.ormTexture, inUv).rgb;
-        occlusion = mix(1.0, orm.r, material.occlusionStrength);
-        roughness *= orm.g;
-        metallic *= orm.b;
-    }
+    vec3 n = inputs.hasNormal ? applyNormalMap(geometricNormal, inputs.normal) : geometricNormal;
 
     Surface surface;
-    surface.albedo = baseColor;
+    surface.albedo = inputs.baseColor;
     surface.shinesThrough = k_subsurface;
-    surface.subsurface = material.subsurfaceColor * material.subsurface;
+    surface.subsurface = inputs.subsurface;
     surface.normal = n;
     surface.geometricNormal = geometricNormal;
     surface.position = inWorldPosition;
-    surface.roughness = clamp(roughness, 0.0, 1.0);
-    surface.metallic = clamp(metallic, 0.0, 1.0);
-    surface.occlusion = occlusion;
+    surface.roughness = clamp(inputs.roughness, 0.0, 1.0);
+    surface.metallic = clamp(inputs.metallic, 0.0, 1.0);
+    surface.occlusion = inputs.occlusion;
     surface.openDirection = n;
 
-    vec3 emissive = material.emissive;
-
-    if(material.emissiveTexture != k_noTexture)
-        emissive *= sampleMaterialTexture(material.emissiveTexture, inUv).rgb;
-
-    return MeshSurface(surface, emissive);
+    return MeshSurface(surface, inputs.emissive, inputs.opacity);
 }
 
 #endif

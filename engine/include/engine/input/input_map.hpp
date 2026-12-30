@@ -99,6 +99,7 @@ namespace vlx::engine
             std::string name;
             size_t index{0};
             std::deque<ButtonBinding> bindings;
+            const void* owner{nullptr};
         };
 
         explicit ButtonAction(Data* data);
@@ -129,6 +130,7 @@ namespace vlx::engine
             std::string name;
             size_t index{0};
             std::deque<AxisBinding> bindings;
+            const void* owner{nullptr};
         };
 
         explicit AxisAction(Data* data);
@@ -174,10 +176,15 @@ namespace vlx::engine
 
     private:
         friend class GameInput;
+        friend class GameLibraries;
+
+        void setOwner(const void* owner);
+        void removeOwner(const void* owner);
 
         std::deque<ButtonAction::Data> m_buttons;
         std::deque<AxisAction::Data> m_axes;
         std::deque<AxisAction::Data> m_axes2D;
+        const void* m_owner{nullptr};
     };
 } //namespace vlx::engine
 

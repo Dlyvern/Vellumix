@@ -5,6 +5,7 @@
 
 #include "editor.hpp"
 
+#include "engine/components/always_loaded.hpp"
 #include "engine/components/camera.hpp"
 #include "engine/components/fog.hpp"
 #include "engine/components/light.hpp"
@@ -127,6 +128,9 @@ namespace vlx::editor::tools
             if(entity.get<engine::components::Scripts>())
                 components.push_back("Scripts");
 
+            if(entity.get<engine::components::AlwaysLoaded>())
+                components.push_back("AlwaysLoaded");
+
             const engine::Entity parent = entity.getParent();
 
             return
@@ -235,6 +239,21 @@ namespace vlx::editor::tools
             transform.rotation = readRotation(arguments, transform.rotation);
 
             editor.getHistory().set(entity, transform, "Set Transform");
+
+            return toResult(describe(entity));
+        }
+
+        ToolResult setAlwaysLoaded(Editor& editor, const nlohmann::json& arguments)
+        {
+            if(editor.isPlaying())
+                return ToolResult::error("The editor is playing the scene, this can only be changed after it stops");
+
+            engine::Entity entity = requireEntity(editor, arguments);
+
+            if(!arguments.at("always_loaded").get<bool>())
+                entity.remove<engine::components::AlwaysLoaded>();
+            else if(!entity.get<engine::components::AlwaysLoaded>())
+                entity.add<engine::components::AlwaysLoaded>();
 
             return toResult(describe(entity));
         }
@@ -766,6 +785,23 @@ namespace vlx::editor::tools
             .run = [&](const nlohmann::json& arguments)
             {
                 return setTransform(editor, arguments);
+            }
+        });
+
+        tools.add({
+            .name = "entity_set_always_loaded",
+            .description = "Switch the check box \"Always loaded\" of an entity. Off, the entity belongs to the 128 m cell of the world where it stands and is loaded and unloaded with it, see world_get. On, it and its children are always there, wherever the camera is: for a game manager or a tower that is seen from everywhere. Cameras, sun, sky, fog, wind and light probes are always loaded without it. Returns the entity. Refused while the scene is played. Can not be undone.",
+            .inputSchema = R"({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "Entity id from entity_list"},
+                    "always_loaded": {"type": "boolean"}
+                },
+                "required": ["id", "always_loaded"]
+            })",
+            .run = [&](const nlohmann::json& arguments)
+            {
+                return setAlwaysLoaded(editor, arguments);
             }
         });
 

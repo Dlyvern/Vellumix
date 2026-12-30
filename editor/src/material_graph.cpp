@@ -16,6 +16,7 @@ namespace vlx::editor
         const bool hasTexture = material.baseColorTexture.has_value();
         const bool hasColor = hasColorNode || needsColorNode(material);
         const bool isCutOut = material.surface == AlphaMode::Mask;
+        const bool isTranslucent = material.surface == AlphaMode::Translucent;
         const float glow = getGlowStrength(material);
 
         const auto formatFactor = [](float factor) { return factor == 1.0f ? std::string() : std::format("\xC3\x97 {:.2f}", factor); };
@@ -37,6 +38,7 @@ namespace vlx::editor
             {"Occlusion", occlusion ? formatFactor(material.occlusion) : std::string(), occlusion.has_value()},
             {"Glow", formatNumber(glow, joinsGlow)},
             {"Cut-out", isCutOut && !hasTexture ? std::format("{:.2f}", material.color.a) : std::string(), isCutOut},
+            {"Opacity", isTranslucent ? std::format("{:.2f}", material.opacity) : std::string(), isTranslucent},
             {"Subsurface", material.subsurface > 0.0f ? std::format("{:.2f}", material.subsurface) : std::string(), material.subsurface > 0.0f}
         }, {}});
 

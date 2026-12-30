@@ -6,28 +6,28 @@ namespace vlx::engine::script
 {
     std::unique_ptr<Script> ScriptRegistry::create(std::string_view name) const
     {
-        const auto it = m_factories.find(name);
+        const auto it = m_entries.find(name);
 
-        if(it == m_factories.end())
+        if(it == m_entries.end())
         {
             VLX_ERROR("Script \"{}\" is not registered", name);
             return nullptr;
         }
 
-        return it->second();
+        return it->second.create();
     }
 
     bool ScriptRegistry::has(std::string_view name) const
     {
-        return m_factories.contains(name);
+        return m_entries.contains(name);
     }
 
     std::vector<std::string> ScriptRegistry::getNames() const
     {
         std::vector<std::string> names;
-        names.reserve(m_factories.size());
+        names.reserve(m_entries.size());
 
-        for(const auto& [name, factory] : m_factories)
+        for(const auto& [name, entry] : m_entries)
             names.push_back(name);
 
         return names;
@@ -35,10 +35,20 @@ namespace vlx::engine::script
 
     void ScriptRegistry::addFactory(std::string name, Factory factory)
     {
-        const auto [it, inserted] = m_factories.try_emplace(std::move(name), std::move(factory));
+        const auto [it, inserted] = m_entries.try_emplace(std::move(name), Entry{std::move(factory), m_owner});
 
         if(!inserted)
             VLX_ERROR("Script \"{}\" is already registered", it->first);
+    }
+
+    void ScriptRegistry::setOwner(const void* owner)
+    {
+        m_owner = owner;
+    }
+
+    void ScriptRegistry::removeOwner(const void* owner)
+    {
+        std::erase_if(m_entries, [owner](const auto& entry) { return entry.second.owner == owner; });
     }
 
 } //namespace vlx::engine::script

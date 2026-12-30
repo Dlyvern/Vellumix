@@ -1,6 +1,7 @@
 #include "stats_data.hpp"
 
 #include "engine/components/static_mesh.hpp"
+#include "engine/model_loader.hpp"
 
 #include <algorithm>
 
@@ -11,7 +12,7 @@ namespace vlx::editor
         constexpr std::chrono::milliseconds k_refreshInterval{250};
     } //namespace
 
-    StatsData::StatsData(const gpu::Device& device, const graph::RenderGraph& renderGraph, const core::CpuProfiler& profiler) : m_device(device), m_renderGraph(renderGraph), m_profiler(profiler)
+    StatsData::StatsData(const gpu::Device& device, const graph::RenderGraph& renderGraph, const core::CpuProfiler& profiler, const engine::ModelLoader& models) : m_device(device), m_renderGraph(renderGraph), m_profiler(profiler), m_models(models)
     {
 
     }
@@ -64,6 +65,7 @@ namespace vlx::editor
         m_values.frame = m_renderGraph.getLastFrameStats();
         m_values.memory = m_device.getMemoryStats();
         m_values.process = platform::getProcessMemory();
+        m_values.textures = m_models.getTextureStreamingStats();
         m_values.rendering = m_sceneRenderer ? m_sceneRenderer->getStats() : engine::SceneRenderer::Stats{};
 
         m_values.waitMs = m_values.frame.fenceWaitMs + m_values.frame.acquireWaitMs + m_values.frame.presentWaitMs;

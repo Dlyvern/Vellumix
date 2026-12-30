@@ -54,6 +54,7 @@ namespace vlx::editor
         m_path->setTooltip(path);
 
         m_document.open(texture);
+        m_loadedTexture = m_models.findTexture(texture);
         m_picture->clear();
         m_texture.reset();
         showLook({});
@@ -74,10 +75,17 @@ namespace vlx::editor
         const bool modelsAreLoading = m_models.isLoading();
 
         if(std::exchange(m_modelsWereLoading, modelsAreLoading) && !modelsAreLoading)
+        {
             m_document.refresh();
+            m_loadedTexture = m_models.findTexture(m_document.getPath());
+        }
 
         if(m_document.update())
             showTexture();
+
+        ui::TextureLook look = m_picture->getLook();
+        look.tiling = m_document.getTiling();
+        m_picture->setLook(look);
 
         showToolbar();
         m_properties->update();
@@ -126,6 +134,17 @@ namespace vlx::editor
         addChannel(ui::TextureChannel::Blue, "B", "Shows only the blue part.\nIn a packed texture this is often the metallic part.");
         addChannel(ui::TextureChannel::Alpha, "A", "Shows the transparency. White = solid, black = see-through.");
 
+        m_copies = &bar.add<ui::Button>("3 x 3");
+        m_copies->setTooltip("Shows the texture nine times side by side.\nSo you see whether its edges fit together and what \"Tiling\" does.");
+        m_copies->onClicked = [this]
+        {
+            constexpr uint32_t k_copies = 3;
+
+            ui::TextureLook look = m_picture->getLook();
+            look.copies = look.copies == 1 ? k_copies : 1;
+            showLook(look);
+        };
+
         m_levels = &bar.add<ui::Widget>();
         m_levels->setLayout({ui::Direction::Row, k_gap, {}, ui::Align::Center});
         m_levels->setTooltip("Mipmaps are smaller copies of the texture. The graphics card takes a small one when the object is far away.\n0 is the biggest one.");
@@ -168,15 +187,16 @@ namespace vlx::editor
     void TextureWindow::addProperties(ui::Widget& parent)
     {
         constexpr float k_width = 340.0f;
-        constexpr float k_nameWidth = 100.0f;
+        constexpr float k_nameWidth = 112.0f;
 
         m_properties = &parent.add<PropertyList>(k_nameWidth);
         m_properties->setSize({k_width, 0.0f});
 
         addInfo("Size", [this] { return getSizeText(); }).describe("How big the texture is in the scene, in pixels");
+        addInfo("Loaded now", [this] { return getLoadedText(); }).describe("The biggest mipmap that is in video memory right now. With Texture streaming on it depends on how close the camera is.");
         addInfo("Mipmaps", [this] { return std::to_string(m_document.getInfo().levels); }).describe("How many sizes of this texture there are, the biggest one included");
         addInfo("Format", [this] { return getFormatText(); }).describe("How the graphics card stores the texture");
-        addInfo("Video memory", [this] { return formatBytes(m_document.getInfo().memoryBytes); }).describe("What the texture needs on the graphics card, with all mipmaps");
+        addInfo("Video memory", [this] { return formatBytes(m_document.getInfo().memoryBytes); }).describe("What the texture needs on the graphics card with all mipmaps");
         addInfo("File", [this] { return formatBytes(m_document.getInfo().fileBytes); }).describe("The size of the file in the project");
         addInfo("Used as", [this] { return getUseText(); }).describe("What the materials in the scene use this texture for.\nNormal = bumps. Surface values = occlusion, roughness and metallic.");
 
@@ -254,6 +274,15 @@ namespace vlx::editor
             .describe("Vellumix never uses this texture bigger than this. The number is the longer side in pixels.\nEvery step down needs only a quarter of the video memory, but close up the texture looks more blurry.\nThe file itself is never changed, so you can always go back to the full size.")
             .showIf([this] { return m_document.canChooseSize(); });
 
+        m_properties->addCheckbox("Always full size", [this] { return m_document.isAlwaysFullSize(); }, [this](bool alwaysFullSize) { m_document.setAlwaysFullSize(alwaysFullSize); })
+            .describe("Keeps the whole texture in video memory, also when the camera is far away or memory is full.\nNormally Vellumix loads only the mipmaps you can see (setting \"Texture streaming\").\nTurn it on for a texture that must be sharp at once, for example a sign right after the camera jumps.\nIt never gets bigger than \"Maximum size\".\nAre occlusion, roughness and metallic separate files? Then one of them is enough.")
+            .showIf([this] { return m_document.canChooseSize(); });
+
+        m_properties->addOptions("Tiling", {"Repeat", "Only sideways", "Only up and down", "Off"},
+            [this] { return static_cast<size_t>(m_document.getTiling()); },
+            [this](size_t index) { m_document.setTiling(static_cast<gpu::TextureTiling>(index)); })
+            .describe("What happens at the edges when a surface is bigger than the texture. Click \"3 x 3\" to see it.\nRepeat: the texture starts again. For walls and floors.\nOnly sideways: it stops at the top and bottom. For fences and strips of grass.\nOnly up and down: it stops at the left and right. For ropes and pillars.\nOff: it stops at every edge. For signs, stickers and single leaves.\nWhere it stops, the last row of pixels is stretched outwards.\nAre occlusion, roughness and metallic separate files? Then set it on all of them.");
+
         m_properties->addCheckbox("Flip green", [this] { return m_document.isGreenFlipped(); }, [this](bool flipped) { m_document.setGreenFlipped(flipped); })
             .describe("Turn this on when the bumps look pushed in instead of out.\nThere are two kinds of normal textures, OpenGL and DirectX, and their green part is the other way round.\nThe file itself is never changed.")
             .showIf([this] { return m_document.canFlipGreen(); });
@@ -293,12 +322,15 @@ namespace vlx::editor
 
         for(size_t channel = 0; channel < m_channels.size(); ++channel)
             m_channels[channel]->setStyle(channel == static_cast<size_t>(look.channel) ? ui::ButtonStyle::Accent : ui::ButtonStyle::Normal);
+
+        m_copies->setStyle(look.copies > 1 ? ui::ButtonStyle::Accent : ui::ButtonStyle::Normal);
     }
 
     void TextureWindow::showToolbar()
     {
         const bool isLoading = m_document.isLoading();
 
+        m_copies->setVisible(m_texture != nullptr);
         m_levels->setVisible(m_texture && m_document.getInfo().levels > 1);
         m_zoom->setVisible(m_texture != nullptr);
         m_zoom->setText(std::format("{:.0f}%", m_picture->getZoom() * 100.0f));
@@ -314,6 +346,22 @@ namespace vlx::editor
         const bool isFullSize = info.width == info.fileWidth && info.height == info.fileHeight;
 
         return isFullSize ? size : std::format("{} (file: {} x {})", size, info.fileWidth, info.fileHeight);
+    }
+
+    std::string TextureWindow::getLoadedText() const
+    {
+        const TextureInfo& info = m_document.getInfo();
+        const uint32_t loadedSide = m_models.getLoadedSide(m_loadedTexture);
+
+        if(loadedSide == 0)
+            return "Nothing";
+
+        uint32_t level = 0;
+
+        while(level + 1 < info.levels && std::max(info.width, info.height) >> level > loadedSide)
+            ++level;
+
+        return std::format("{} x {} (mipmap {})", std::max(1u, info.width >> level), std::max(1u, info.height >> level), level);
     }
 
     std::string TextureWindow::getUseText() const

@@ -229,15 +229,13 @@ namespace vlx::ui
         {
             const Font* font = getFont();
 
-            if(!font || m_grid.m_rowHeight <= 0.0f)
+            if(!font)
                 return;
 
-            const auto firstRow = static_cast<size_t>(m_grid.m_area->getScroll() / m_grid.m_rowHeight);
-            const auto visibleRows = static_cast<size_t>(m_grid.m_area->getSize().y / m_grid.m_rowHeight) + 2;
-            const size_t last = std::min((firstRow + visibleRows) * m_grid.m_columns, m_grid.m_shown.size());
+            const auto [first, end] = m_grid.findVisible();
             const std::optional<size_t> hovered = m_hovered ? findIndexAt(m_mouse) : std::nullopt;
 
-            for(size_t i = firstRow * m_grid.m_columns; i < last; ++i)
+            for(size_t i = first; i < end; ++i)
                 drawTile(canvas, *font, i, i == hovered);
 
             if(m_dropPosition)
@@ -424,12 +422,11 @@ namespace vlx::ui
                 canvas.drawRect(position, m_grid.getTileExtent(), theme.frameHovered, theme.radius);
             }
 
-            if(item.getBitmap())
-                canvas.drawBitmapCropped(*item.getBitmap(), picture, math::Vec2(size), theme.fieldRadius);
-            else
-                canvas.drawRect(picture, math::Vec2(size), theme.frame, theme.fieldRadius);
+            canvas.drawRect(picture, math::Vec2(size), theme.frame, theme.fieldRadius);
 
-            if(item.getIcon() && !item.getBitmap())
+            if(item.getBitmap())
+                canvas.drawBitmapFitted(*item.getBitmap(), picture, math::Vec2(size), theme.fieldRadius);
+            else if(item.getIcon())
                 item.getIcon()(canvas, picture + size * 0.5f, size * k_iconPart, isEnabled() ? theme.accent : theme.textDim);
 
             if(item.isMarked())
@@ -647,6 +644,14 @@ namespace vlx::ui
     {
         updateShown();
         return m_shown.size();
+    }
+
+    std::vector<GridItem*> GridView::getVisibleItems()
+    {
+        updateShown();
+
+        const auto [first, end] = findVisible();
+        return {m_shown.begin() + static_cast<std::ptrdiff_t>(first), m_shown.begin() + static_cast<std::ptrdiff_t>(end)};
     }
 
     bool GridView::isFiltered() const
@@ -871,6 +876,17 @@ namespace vlx::ui
     size_t GridView::findShown(const GridItem* item) const
     {
         return static_cast<size_t>(std::ranges::find(m_shown, item) - m_shown.begin());
+    }
+
+    std::pair<size_t, size_t> GridView::findVisible() const
+    {
+        if(m_rowHeight <= 0.0f)
+            return {0, 0};
+
+        const auto firstRow = static_cast<size_t>(m_area->getScroll() / m_rowHeight);
+        const auto rows = static_cast<size_t>(m_area->getSize().y / m_rowHeight) + 2;
+        const size_t end = std::min((firstRow + rows) * m_columns, m_shown.size());
+        return {std::min(firstRow * m_columns, end), end};
     }
 
     void GridView::pick(GridItem* item, Modifiers modifiers)

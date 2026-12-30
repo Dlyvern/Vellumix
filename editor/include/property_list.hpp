@@ -29,6 +29,12 @@ namespace vlx::editor
         return [&value]() -> T& { return value; };
     }
 
+    struct NumberLimits
+    {
+        float min{0.0f};
+        float max{0.0f};
+    };
+
     struct NumberStyle
     {
         float min{std::numeric_limits<float>::lowest()};
@@ -37,6 +43,7 @@ namespace vlx::editor
         int decimals{2};
         std::string suffix;
         bool growing{false};
+        std::function<NumberLimits()> findLimits;
     };
 
     class PropertyRow : public ui::Widget
@@ -74,6 +81,7 @@ namespace vlx::editor
         PropertyRow& addNumber(std::string name, NumberStyle style, std::function<float()> get, std::function<void(float)> set);
         PropertyRow& addNumber(std::string name, NumberStyle style, Property<float> value);
         PropertyRow& addVector(std::string name, NumberStyle style, std::function<math::Vec3()> get, std::function<void(math::Vec3)> set, std::function<void()> reset);
+        PropertyRow& addVector(std::string name, NumberStyle style, std::function<math::Vec2()> get, std::function<void(math::Vec2)> set);
         PropertyRow& addCheckbox(std::string name, Property<bool> value);
         PropertyRow& addCheckbox(std::string name, std::function<bool()> get, std::function<void(bool)> set);
         PropertyRow& addColor(std::string name, Property<math::Vec3> linear);
@@ -94,6 +102,9 @@ namespace vlx::editor
         }
 
     private:
+        template<typename V>
+        PropertyRow& addAxes(std::string name, const NumberStyle& style, std::function<V()> get, std::function<void(V)> set);
+
         float m_nameWidth{0.0f};
         std::vector<PropertyRow*> m_rows;
     };

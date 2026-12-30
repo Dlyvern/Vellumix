@@ -3,11 +3,13 @@
 #include "projects_page.hpp"
 #include "settings.hpp"
 
+#include "vellumix/core/path.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/swapchain.hpp"
 #include "vellumix/graph/render_graph.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
 #include "vellumix/platform/diagnostics.hpp"
+#include "vellumix/platform/process.hpp"
 #include "vellumix/platform/user_directory.hpp"
 #include "vellumix/platform/window.hpp"
 #include "vellumix/project/project.hpp"
@@ -21,7 +23,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <utility>
+#include <vector>
 
 using vlx::folio::AfterOpen;
 using vlx::folio::EditorLauncher;
@@ -59,10 +63,11 @@ int main(int argc, char** argv)
     vlx::folio::SettingsFile settings(getConfigPath("settings.json"));
     settings.load();
 
+    const std::vector<std::string> arguments = vlx::platform::getArguments(argc, argv);
     vlx::project::Project startProject;
-    const bool startProjectFailed = argc > 1 && !vlx::project::loadProject(argv[1], startProject);
+    const bool startProjectFailed = !arguments.empty() && !vlx::project::loadProject(vlx::core::fromUtf8(arguments.front()), startProject);
 
-    if(argc > 1 && !startProjectFailed)
+    if(!arguments.empty() && !startProjectFailed)
         projects.add(startProject);
 
     vlx::platform::WindowDesc windowDesc;
@@ -111,8 +116,8 @@ int main(int argc, char** argv)
     window->windowSize(startWidth, startHeight);
 
     const float scale = static_cast<float>(startWidth) / static_cast<float>(k_width);
-    auto font = vlx::ui::Font::load(VLX_FOLIO_FONT_DIR "/Roboto-Medium.ttf", k_fontSize, scale);
-    auto titleFont = vlx::ui::Font::load(VLX_FOLIO_FONT_DIR "/Roboto-Medium.ttf", k_titleFontSize, scale);
+    auto font = vlx::ui::Font::load(vlx::ui::Font::getDefaultPath(), k_fontSize, scale);
+    auto titleFont = vlx::ui::Font::load(vlx::ui::Font::getDefaultPath(), k_titleFontSize, scale);
 
     if(!font || !titleFont)
         return 1;

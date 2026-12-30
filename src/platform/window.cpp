@@ -5,10 +5,15 @@
 #include "glfw_input.hpp"
 #include "window_frame.hpp"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include "GLFW/glfw3.h"
 #include "GLFW/glfw3native.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <utility>
@@ -63,6 +68,50 @@ namespace vlx::platform
             input.onMouseMoved({static_cast<float>(x), static_cast<float>(y)});
             input.onMouseInside(glfwGetWindowAttrib(window, GLFW_HOVERED) == GLFW_TRUE);
         }
+
+        void coverScreen()
+        {
+            GLFWmonitor* screen = glfwGetPrimaryMonitor();
+            const GLFWvidmode* mode = screen ? glfwGetVideoMode(screen) : nullptr;
+
+            if(!mode)
+                return;
+
+            int x{0}, y{0};
+            glfwGetMonitorPos(screen, &x, &y);
+            glfwSetWindowPos(window, x, y);
+            glfwSetWindowSize(window, mode->width, mode->height);
+        }
+
+        void centerOnScreen(const WindowDesc& desc)
+        {
+            float scaleX{1.0f}, scaleY{1.0f};
+
+            if(desc.scaleToMonitor)
+                glfwGetWindowContentScale(window, &scaleX, &scaleY);
+
+            const double wantedWidth = static_cast<double>(desc.width) * scaleX;
+            const double wantedHeight = static_cast<double>(desc.height) * scaleY;
+
+            int x{0}, y{0}, screenWidth{0}, screenHeight{0};
+            glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &x, &y, &screenWidth, &screenHeight);
+
+            int left{0}, top{0}, right{0}, bottom{0};
+            glfwGetWindowFrameSize(window, &left, &top, &right, &bottom);
+
+            const int freeWidth = screenWidth - left - right;
+            const int freeHeight = screenHeight - top - bottom;
+
+            if(wantedWidth <= 0.0 || wantedHeight <= 0.0 || freeWidth <= 0 || freeHeight <= 0)
+                return;
+
+            const double scale = std::min({1.0, freeWidth / wantedWidth, freeHeight / wantedHeight});
+            const int width = static_cast<int>(wantedWidth * scale);
+            const int height = static_cast<int>(wantedHeight * scale);
+
+            glfwSetWindowSize(window, width, height);
+            glfwSetWindowPos(window, x + left + (freeWidth - width) / 2, y + top + (freeHeight - height) / 2);
+        }
     };
 
     std::unique_ptr<Window> Window::create(const WindowDesc& desc)
@@ -82,6 +131,7 @@ namespace vlx::platform
         glfwWindowHint(GLFW_FOCUS_ON_SHOW, desc.focusOnShow);
         glfwWindowHint(GLFW_RESIZABLE, desc.resizable);
         glfwWindowHint(GLFW_SCALE_TO_MONITOR, desc.scaleToMonitor);
+        glfwWindowHint(GLFW_DECORATED, !desc.fullscreen);
 
         impl->window = glfwCreateWindow(desc.width, desc.height, desc.title.c_str(), nullptr, nullptr);
 
@@ -90,6 +140,11 @@ namespace vlx::platform
             VLX_ERROR("Failed to create window");
             return nullptr;
         }
+
+        if(desc.fullscreen)
+            impl->coverScreen();
+        else if(desc.centered)
+            impl->centerOnScreen(desc);
 
         auto window = std::unique_ptr<Window>(new Window(std::move(impl)));
         window->installInputCallbacks();

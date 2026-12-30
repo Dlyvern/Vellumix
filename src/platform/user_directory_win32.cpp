@@ -45,4 +45,9 @@ namespace vlx::platform
     {
         return findKnownFolder(FOLDERID_LocalAppData, "user log");
     }
+
+    std::filesystem::path getUserCacheDirectory()
+    {
+        return findKnownFolder(FOLDERID_LocalAppData, "user cache");
+    }
 } //namespace vlx::platform

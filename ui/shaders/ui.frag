@@ -26,22 +26,24 @@ vec3 srgbToLinear(vec3 color)
     return mix(color / 12.92, pow((color + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), color));
 }
 
-vec4 readLevel(float level)
+vec4 readLevel(uint level, uint tiling)
 {
     vec2 pixels = vec2(textureSize(sampler2D(textures[nonuniformEXT(inTexture)], samplers[k_samplerLinearClamp]), 0));
     vec2 across = dFdx(inUv) * pixels;
     vec2 down = dFdy(inUv) * pixels;
     float shownLevel = 0.5 * log2(max(max(dot(across, across), dot(down, down)), 0.000001));
 
-    if(shownLevel > level)
-        return textureLod(sampler2D(textures[nonuniformEXT(inTexture)], samplers[k_samplerLinearClamp]), inUv, shownLevel);
+    if(shownLevel > float(level))
+        return textureLod(sampler2D(textures[nonuniformEXT(inTexture)], samplers[nonuniformEXT(tiling)]), inUv, shownLevel);
 
-    return textureLod(sampler2D(textures[nonuniformEXT(inTexture)], samplers[k_samplerNearestClamp]), inUv, level);
+    vec2 levelPixels = vec2(textureSize(sampler2D(textures[nonuniformEXT(inTexture)], samplers[k_samplerLinearClamp]), int(level)));
+    vec2 pixelCenter = (floor(inUv * levelPixels) + 0.5) / levelPixels;
+    return textureLod(sampler2D(textures[nonuniformEXT(inTexture)], samplers[nonuniformEXT(tiling)]), pixelCenter, float(level));
 }
 
-vec3 inspect(uint kind, float level, uint channel)
+vec3 inspect(uint kind, uint level, uint channel, uint tiling)
 {
-    vec4 color = readLevel(level);
+    vec4 color = readLevel(level, tiling);
 
     if(kind == k_inspectedNormal)
     {
@@ -103,7 +105,7 @@ void main()
     else if(kind == k_imageTexture)
         outColor *= texture(sampler2D(textures[nonuniformEXT(inTexture)], samplers[k_samplerLinearClamp]), inUv);
     else if(kind == k_inspectedTexture || kind == k_inspectedNormal)
-        outColor.rgb *= inspect(kind, float(inTextureKind >> 8 & 0xFFu), inTextureKind >> 16);
+        outColor.rgb *= inspect(kind, inTextureKind >> 8 & 0xFFu, inTextureKind >> 16 & 0xFFu, inTextureKind >> 24);
 
     if(inShape.w == k_triangle)
     {

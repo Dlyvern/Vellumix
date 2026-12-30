@@ -131,6 +131,12 @@ namespace vlx::engine
         return node ? node->children.size() : 0;
     }
 
+    Entity Entity::getChild(size_t index) const
+    {
+        const Scene::Node* node = m_scene ? m_scene->findNode(m_id) : nullptr;
+        return node && index < node->children.size() ? Entity(m_scene, node->children[index]) : Entity();
+    }
+
     bool Entity::isInside(Entity ancestor) const
     {
         for(Entity parent = getParent(); parent.m_scene; parent = parent.getParent())

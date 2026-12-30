@@ -25,6 +25,7 @@ namespace vlx::core
 
 namespace vlx::editor
 {
+    class Editor;
     class EditorCamera;
 }
 
@@ -55,7 +56,7 @@ namespace vlx::editor::tools
             uint32_t settleFrames{0};
         };
 
-        ViewCaptureRun(Desc desc, std::unique_ptr<TestMode::Session> session, EditorCamera& camera, ViewportCapture& capture, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const platform::Window& window, core::ThreadPool& threadPool);
+        ViewCaptureRun(Desc desc, std::unique_ptr<TestMode::Session> session, Editor& editor, EditorCamera& camera, ViewportCapture& capture, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const platform::Window& window, core::ThreadPool& threadPool);
 
         std::optional<ToolResult> update();
 
@@ -73,6 +74,7 @@ namespace vlx::editor::tools
 
         Desc m_desc;
         std::unique_ptr<TestMode::Session> m_session;
+        Editor& m_editor;
         EditorCamera& m_camera;
         ViewportCapture& m_capture;
         const graph::RenderGraph& m_renderGraph;
@@ -82,6 +84,7 @@ namespace vlx::editor::tools
 
         std::deque<Writing> m_writing;
         bool m_viewStarted{false};
+        bool m_waitsForTextures{false};
         size_t m_view{0};
         uint64_t m_firstFrame{0};
         std::shared_ptr<const ViewportCapture::Capture> m_requested;

@@ -95,9 +95,14 @@ namespace vlx::engine::assets
         m_stream.open(m_temporary, std::ios::binary);
     }
 
+    BinaryWriter::BinaryWriter(std::vector<std::byte>& bytes) : m_bytes(&bytes)
+    {
+
+    }
+
     BinaryWriter::~BinaryWriter()
     {
-        if(m_finished)
+        if(m_finished || m_bytes)
             return;
 
         m_stream.close();
@@ -122,9 +127,18 @@ namespace vlx::engine::assets
         write(checksum);
     }
 
+    bool BinaryWriter::isGood() const
+    {
+        return m_bytes || m_stream.good();
+    }
+
     bool BinaryWriter::finish()
     {
         writeChecksum();
+
+        if(m_bytes)
+            return true;
+
         m_stream.close();
 
         if(m_stream.fail())
@@ -143,6 +157,14 @@ namespace vlx::engine::assets
             return;
 
         m_checksum = addToChecksum(m_checksum, data, size);
+
+        if(m_bytes)
+        {
+            const auto* bytes = static_cast<const std::byte*>(data);
+            m_bytes->insert(m_bytes->end(), bytes, bytes + size);
+            return;
+        }
+
         m_stream.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
     }
 
@@ -208,6 +230,11 @@ namespace vlx::engine::assets
     float BinaryReader::getReadShare() const
     {
         return m_size > 0 ? static_cast<float>(static_cast<double>(m_size - m_remaining) / static_cast<double>(m_size)) : 1.0f;
+    }
+
+    uint64_t BinaryReader::getPosition() const
+    {
+        return m_size - m_remaining;
     }
 
     bool BinaryReader::finish()

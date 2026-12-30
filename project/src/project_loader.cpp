@@ -9,6 +9,7 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -48,6 +49,8 @@ namespace vlx::project
             project.name = json.at("name").get<std::string>();
             project.engineVersion = json.at("engineVersion").get<std::string>();
             project.defaultScene = json.value("defaultScene", std::string());
+            project.icon = json.value("icon", std::string());
+            project.libraries = json.value("libraries", std::vector<std::string>());
             project.file = std::filesystem::absolute(path);
 
             out = std::move(project);
@@ -77,10 +80,19 @@ namespace vlx::project
             json["name"] = project.name;
             json["engineVersion"] = project.engineVersion;
 
-            if(project.defaultScene.empty())
-                json.erase("defaultScene");
-            else
-                json["defaultScene"] = project.defaultScene;
+            const auto writeOptional = [&json](const char* key, const std::string& value)
+            {
+                if(value.empty())
+                    json.erase(key);
+                else
+                    json[key] = value;
+            };
+
+            writeOptional("defaultScene", project.defaultScene);
+            writeOptional("icon", project.icon);
+
+            if(!project.libraries.empty())
+                json["libraries"] = project.libraries;
 
             const std::string text = json.dump(4);
 

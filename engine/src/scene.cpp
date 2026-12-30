@@ -56,6 +56,16 @@ namespace vlx::engine
         return copy;
     }
 
+    size_t Scene::getRootCount() const
+    {
+        return m_roots.size();
+    }
+
+    Entity Scene::getRoot(size_t index)
+    {
+        return index < m_roots.size() ? Entity(this, m_roots[index]) : Entity();
+    }
+
     void Scene::setActiveCamera(Entity camera)
     {
         if(camera.getScene() != this || !camera.get<components::Camera>())

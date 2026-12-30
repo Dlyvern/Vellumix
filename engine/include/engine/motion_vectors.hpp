@@ -4,6 +4,7 @@
 #include "engine/camera.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/format.hpp"
 #include "vellumix/gpu/pipeline.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
@@ -18,16 +19,19 @@ namespace vlx::graph
 
 namespace vlx::engine
 {
+    class ScreenMotion;
+
     class MotionVectors
     {
     public:
         static std::unique_ptr<MotionVectors> create(gpu::Format outputFormat);
+        void preparePipelines(gpu::Device& device) const;
 
         MotionVectors(const MotionVectors&) = delete;
         MotionVectors& operator=(const MotionVectors&) = delete;
 
         void addPasses(graph::RenderGraph& graph, graph::TargetHandle depth);
-        void addViewPass(graph::RenderGraph& graph, graph::TargetHandle output);
+        void addViewPass(graph::RenderGraph& graph, graph::TargetHandle output, const ScreenMotion& screenMotion);
 
         graph::TargetHandle getMotionTarget() const;
 
@@ -52,6 +56,7 @@ namespace vlx::engine
         gpu::GraphicsPipelineDesc m_viewPipeline;
         graph::TargetHandle m_depth;
         graph::TargetHandle m_motion;
+        const ScreenMotion* m_screenMotion{nullptr};
         const Camera* m_camera{nullptr};
         math::Mat4 m_previousViewProjection{1.0f};
         bool m_enabled{false};

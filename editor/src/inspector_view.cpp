@@ -4,6 +4,7 @@
 #include "icons.hpp"
 #include "mesh_picker.hpp"
 
+#include "engine/components/always_loaded.hpp"
 #include "engine/components/camera.hpp"
 #include "engine/components/fog.hpp"
 #include "engine/components/light.hpp"
@@ -53,8 +54,8 @@ namespace vlx::editor
         }
     } //namespace
 
-    InspectorView::InspectorView(SceneSelection& selection, engine::AssetStore& assets, engine::ModelLoader& models, const engine::assets::AssetDatabase& database, const engine::script::ScriptRegistry& registry, history::History& history, LightProbeFill& probeFill)
-        : m_selection(selection), m_assets(assets), m_models(models), m_database(database), m_registry(registry), m_history(history), m_probeFill(probeFill)
+    InspectorView::InspectorView(SceneSelection& selection, engine::AssetStore& assets, engine::ModelLoader& models, const engine::assets::AssetDatabase& database, AssetPictures& pictures, const engine::script::ScriptRegistry& registry, history::History& history, LightProbeFill& probeFill)
+        : m_selection(selection), m_assets(assets), m_models(models), m_database(database), m_pictures(pictures), m_registry(registry), m_history(history), m_probeFill(probeFill)
     {
         setLayout({ui::Direction::Column, 0.0f, math::Vec2(k_gap)});
 
@@ -71,6 +72,12 @@ namespace vlx::editor
     {
         m_outdated |= locked != m_scriptsLocked;
         m_scriptsLocked = locked;
+    }
+
+    void InspectorView::setScriptsBuilding(bool building)
+    {
+        m_outdated |= building != m_scriptsBuilding;
+        m_scriptsBuilding = building;
     }
 
     void InspectorView::update()
@@ -250,6 +257,28 @@ namespace vlx::editor
         list.addVector("Rotation", {.speed = 0.5f, .decimals = 1, .suffix = "\xC2\xB0"}, getRotation, setRotation, [setRotation] { setRotation(math::Vec3(0.0f)); });
         list.addVector("Scale", {.speed = 0.01f, .decimals = 3}, getScale, setScale, resetScale);
         list.addCheckbox("Uniform scale", makeProperty(m_uniformScale)).describe("Changing one axis of the scale changes all three");
+        addAlwaysLoaded(list);
+    }
+
+    void InspectorView::addAlwaysLoaded(PropertyList& list)
+    {
+        const bool isWorldWide = findComponents<components::Camera, components::DirectionalLight, components::Fog, components::LightProbes, components::Sky, components::Wind>(m_entity) != 0;
+
+        const auto isLoaded = [entity = m_entity, isWorldWide]() mutable { return isWorldWide || entity.get<components::AlwaysLoaded>(); };
+        const auto change = [this, entity = m_entity](bool value) mutable
+        {
+            if(entity != m_selection.getEntity())
+                return;
+
+            if(value)
+                entity.add<components::AlwaysLoaded>();
+            else
+                entity.remove<components::AlwaysLoaded>();
+        };
+
+        list.addCheckbox("Always loaded", isLoaded, change)
+            .describe("Off = the object belongs to the cell of the World Map where it stands, and is loaded and unloaded with it.\nOn = it and its children are always there, wherever the camera is. For things the whole world needs, like a game manager or a tower that is seen from everywhere.\nCameras, sun, sky, fog, wind and light probes are always loaded.")
+            .enableIf([isWorldWide] { return !isWorldWide; });
     }
 
     void InspectorView::addStaticMesh()
@@ -285,7 +314,7 @@ namespace vlx::editor
     void InspectorView::addMaterials()
     {
         m_materialSection = &addSection("Materials", icons::drawMaterial);
-        m_materials = &m_materialSection->getContent().add<MaterialSlots>(m_selection, m_assets, m_models, m_database);
+        m_materials = &m_materialSection->getContent().add<MaterialSlots>(m_selection, m_assets, m_models, m_database, m_pictures);
         m_materials->onOpened = [this](const std::filesystem::path& material)
         {
             if(onMaterialOpened)
@@ -586,7 +615,7 @@ namespace vlx::editor
             label.setStretch(1.0f);
             label.setTooltip(name);
 
-            if(!m_registry.has(name))
+            if(!m_registry.has(name) && !m_scriptsBuilding)
             {
                 label.setText(name + " (missing)");
                 label.setStyle(ui::TextStyle::Warning);
@@ -655,13 +684,16 @@ namespace vlx::editor
 
     void InspectorView::fillScriptMenu(ui::Menu& menu)
     {
-        const std::vector<std::string> names = m_registry.getNames();
-
-        if(m_scriptsLocked || names.empty())
+        if(m_scriptsLocked)
         {
-            menu.addItem(m_scriptsLocked ? "Stop playing first" : "No scripts are registered").setEnabled(false);
+            menu.addItem("Stop playing first").setEnabled(false);
             return;
         }
+
+        const std::vector<std::string> names = m_registry.getNames();
+
+        if(names.empty())
+            menu.addItem(m_scriptsBuilding ? "The scripts are being built" : "No scripts are registered").setEnabled(false);
 
         for(const std::string& name : names)
         {
@@ -670,6 +702,11 @@ namespace vlx::editor
             item.setEnabled(!isAdded);
             item.onClicked = [this, name] { addScript(name); };
         }
+
+        menu.addSeparator();
+        ui::MenuItem& create = menu.addItem("New Script...");
+        create.setEnabled(onNewScriptRequested != nullptr);
+        create.onClicked = onNewScriptRequested;
     }
 
     const std::vector<std::string>& InspectorView::getScripts(engine::Entity entity) const
@@ -683,7 +720,7 @@ namespace vlx::editor
     {
         engine::Entity entity = m_selection.getEntity();
 
-        if(!entity.isValid())
+        if(!entity.isValid() || std::ranges::find(getScripts(entity), name) != getScripts(entity).end())
             return;
 
         if(auto* scripts = entity.get<components::Scripts>())

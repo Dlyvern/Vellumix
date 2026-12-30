@@ -52,7 +52,7 @@ namespace vlx::gpu::vk
         };
 
         static constexpr VkDeviceSize k_megabyte = 1024 * 1024;
-        static constexpr std::array<SizeClass, 3> k_sizeClasses{{{1 * k_megabyte, 16 * k_megabyte}, {4 * k_megabyte, 33 * k_megabyte}, {16 * k_megabyte, 66 * k_megabyte}}};
+        static constexpr std::array<SizeClass, 2> k_sizeClasses{{{1 * k_megabyte, 16 * k_megabyte}, {4 * k_megabyte, 33 * k_megabyte}}};
 
         using Pools = std::array<VmaPool, k_sizeClasses.size()>;
 

@@ -51,6 +51,7 @@ namespace vlx::editor::history
 
     void History::record(std::unique_ptr<Change> change, std::string_view label)
     {
+        ++m_revision;
         m_redo.clear();
 
         if(!m_open)
@@ -82,6 +83,8 @@ namespace vlx::editor::history
         if(m_open || m_undo.empty())
             return;
 
+        ++m_revision;
+
         Step step = std::move(m_undo.back());
         m_undo.pop_back();
 
@@ -95,6 +98,8 @@ namespace vlx::editor::history
     {
         if(m_open || m_redo.empty())
             return;
+
+        ++m_revision;
 
         Step step = std::move(m_redo.back());
         m_redo.pop_back();
@@ -127,8 +132,37 @@ namespace vlx::editor::history
 
     void History::clear()
     {
+        ++m_revision;
         m_undo.clear();
         m_redo.clear();
         m_open = false;
+    }
+
+    void History::removeLost()
+    {
+        const size_t undoCount = m_undo.size();
+
+        const auto removeFrom = [](std::vector<Step>& steps)
+        {
+            for(Step& step : steps)
+                std::erase_if(step.changes, [](const std::unique_ptr<Change>& change) { return !change->hasTarget(); });
+        };
+
+        removeFrom(m_undo);
+        removeFrom(m_redo);
+
+        if(m_open && m_undo.back().changes.empty())
+            m_open = false;
+
+        std::erase_if(m_undo, [](const Step& step) { return step.changes.empty(); });
+        std::erase_if(m_redo, [](const Step& step) { return step.changes.empty(); });
+
+        if(m_undo.size() != undoCount)
+            ++m_revision;
+    }
+
+    uint64_t History::getRevision() const
+    {
+        return m_revision;
     }
 } //namespace vlx::editor::history

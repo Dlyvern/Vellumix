@@ -35,8 +35,12 @@ namespace vlx::ui
         if(look == m_look)
             return;
 
+        const bool hasNewSize = look.copies != m_look.copies;
         m_look = look;
         requestRedraw();
+
+        if(hasNewSize)
+            showAll();
     }
 
     void TextureView::showAll()
@@ -79,8 +83,9 @@ namespace vlx::ui
         {
             const float scale = getScale();
             const math::Vec2 origin = getRootPosition();
-            const math::Vec2 corner = origin + getSize() * 0.5f - m_center * m_zoom / scale;
-            canvas.drawTexture(*m_texture, glm::round(corner * scale) / scale - origin, m_pixels * m_zoom / scale, m_look);
+            const math::Vec2 corner = origin + getSize() * 0.5f - (m_center + getMargin()) * m_zoom / scale;
+            const math::Vec2 size = (m_pixels + getMargin() * 2.0f) * m_zoom / scale;
+            canvas.drawTexture(*m_texture, glm::round(corner * scale) / scale - origin, size, m_look);
         }
 
         canvas.popClip();
@@ -139,15 +144,21 @@ namespace vlx::ui
     {
         constexpr float k_margin = 16.0f;
 
-        const math::Vec2 space = glm::max(getSize() - k_margin * 2.0f, math::Vec2(1.0f)) * getScale() / glm::max(m_pixels, math::Vec2(1.0f));
+        const math::Vec2 shown = glm::max(m_pixels + getMargin() * 2.0f, math::Vec2(1.0f));
+        const math::Vec2 space = glm::max(getSize() - k_margin * 2.0f, math::Vec2(1.0f)) * getScale() / shown;
         return std::min({space.x, space.y, k_maxZoom});
+    }
+
+    math::Vec2 TextureView::getMargin() const
+    {
+        return m_pixels * (static_cast<float>(m_look.copies) - 1.0f) * 0.5f;
     }
 
     void TextureView::lookAt(math::Vec2 pixel, math::Vec2 point)
     {
         const math::Vec2 center = pixel - (point - getSize() * 0.5f) * getScale() / m_zoom;
 
-        m_center = glm::clamp(center, math::Vec2(0.0f), m_pixels);
+        m_center = glm::clamp(center, -getMargin(), m_pixels + getMargin());
         m_fittedSize.reset();
         requestRedraw();
     }

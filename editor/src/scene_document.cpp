@@ -2,6 +2,7 @@
 
 #include "default_scene.hpp"
 
+#include "engine/map_tile.hpp"
 #include "engine/scene_file.hpp"
 
 #include "vellumix/core/log.hpp"
@@ -9,7 +10,10 @@
 #include "vellumix/platform/diagnostics.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <format>
+#include <limits>
+#include <ranges>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -44,7 +48,16 @@ namespace vlx::editor
         }
     } //namespace
 
-    SceneDocument::SceneDocument(engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& database) : m_assets(assets), m_models(models), m_database(database)
+    static engine::SceneMeshes makeMeshes(engine::ModelLoader& models)
+    {
+        return {
+            .loadPrimitive = [&models](engine::Primitive primitive) { return models.loadPrimitive(primitive); },
+            .loadModels = [&models](std::span<const engine::assets::AssetId> ids) { models.loadInBackground(ids); },
+            .cancelLoading = [&models] { models.cancelLoading(); }
+        };
+    }
+
+    SceneDocument::SceneDocument(const engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& database, engine::FileStreamer& streamer, std::filesystem::path areasFile) : m_models(models), m_database(database), m_cells(streamer, assets, database, makeMeshes(models)), m_areas(std::move(areasFile))
     {
 
     }
@@ -58,7 +71,86 @@ namespace vlx::editor
     {
         m_scene = scene;
         setPath({});
-        rememberSaved();
+        m_cells.setScene(scene);
+    }
+
+    void SceneDocument::setCamera(const engine::Camera* camera)
+    {
+        m_camera = camera;
+    }
+
+    engine::Scene* SceneDocument::getScene() const
+    {
+        return m_scene;
+    }
+
+    const engine::WorldCells& SceneDocument::getCells() const
+    {
+        return m_cells;
+    }
+
+    std::vector<engine::CellPlace> SceneDocument::findCells() const
+    {
+        return findCells(math::Vec3(0.0f), std::numeric_limits<float>::infinity());
+    }
+
+    std::vector<engine::CellPlace> SceneDocument::findCells(const math::Vec3& center, float radius) const
+    {
+        return findAround(m_cells.getCells(), center, radius);
+    }
+
+    float SceneDocument::findGround(math::Vec2 world) const
+    {
+        const std::optional<engine::CellPlace> place = engine::CellPlace::find({world.x, 0.0f, world.y});
+        const std::vector<engine::CellStatus> cells = m_cells.getCells();
+        const auto cell = place ? std::ranges::find(cells, *place, &engine::CellStatus::place) : cells.end();
+
+        if(cell == cells.end())
+            return 0.0f;
+
+        const engine::MapTile tile = engine::MapTile::fromText(*place, cell->info->heights, cell->info->bounds);
+        const auto last = static_cast<float>(tile.getSide()) - 1.0f;
+        const math::Vec2 share = (world - place->getCorner()) / engine::CellPlace::k_size;
+        const math::Vec2 pixel = glm::clamp(share * static_cast<float>(tile.getSide()), 0.0f, last);
+        return tile.getHeight(static_cast<uint32_t>(pixel.x), static_cast<uint32_t>(pixel.y)).value_or(cell->info->bounds.min.y);
+    }
+
+    void SceneDocument::loadCells(std::span<const engine::CellPlace> places, const math::Vec3& viewer)
+    {
+        if(!m_locked)
+            m_cells.load(places, viewer);
+    }
+
+    void SceneDocument::loadAllCells()
+    {
+        loadCells(findCells(), m_camera ? m_camera->getPosition() : math::Vec3(0.0f));
+    }
+
+    void SceneDocument::unloadCells(std::span<const engine::CellPlace> places)
+    {
+        if(!m_locked)
+            m_cells.unload(places);
+    }
+
+    void SceneDocument::updateCells()
+    {
+        if(!m_locked)
+            m_cells.update();
+    }
+
+    void SceneDocument::finishCells()
+    {
+        m_cells.finish();
+    }
+
+    bool SceneDocument::takeUnloaded()
+    {
+        return m_cells.takeUnloaded();
+    }
+
+    std::optional<WorldView> SceneDocument::takeStartView()
+    {
+        return std::exchange(m_startView, std::nullopt);
     }
 
     void SceneDocument::setLocked(bool locked)
@@ -216,12 +308,7 @@ namespace vlx::editor
 
     bool SceneDocument::isModified() const
     {
-        if(!m_scene)
-            return false;
-
-        const std::optional<std::string> text = engine::writeScene(*m_scene, m_assets, m_database);
-
-        return !text || text != m_savedText;
+        return m_cells.isModified();
     }
 
     bool SceneDocument::isQuitting() const
@@ -282,33 +369,130 @@ namespace vlx::editor
             case Action::None: break;
             case Action::New: newScene(); break;
             case Action::Open: openScene(m_actionPath); break;
-            case Action::Quit: m_quitting = true; break;
-            case Action::Restart: m_quitting = m_restarting = true; break;
+            case Action::Quit: quit(false); break;
+            case Action::Restart: quit(true); break;
         }
     }
 
     void SceneDocument::newScene()
     {
+        rememberArea();
         m_models.cancelLoading();
         m_scene->clear();
         createDefaultScene(*m_scene);
+        m_cells.startNew();
 
         setPath({});
+        m_startView.reset();
         m_replaced = true;
-        rememberSaved();
     }
 
     void SceneDocument::openScene(const std::filesystem::path& path)
     {
-        if(!engine::loadScene(path, *m_scene, m_models))
+        std::optional<WorldView> view;
+        rememberArea();
+
+        if(!m_cells.open(path, [&](const engine::WorldStart& world) { return chooseCells(world, path, view); }))
         {
             showMessage(std::format("{} could not be opened. The log says why.", core::toUtf8(path.filename())));
             return;
         }
 
         setPath(path);
+        m_startView = view;
         m_replaced = true;
-        rememberSaved();
+    }
+
+    void SceneDocument::quit(bool restarts)
+    {
+        rememberArea();
+        m_quitting = true;
+        m_restarting = restarts;
+    }
+
+    bool SceneDocument::isBig(std::span<const engine::CellStatus> cells)
+    {
+        constexpr float k_smallWorld = 1024.0f;
+
+        if(cells.empty())
+            return false;
+
+        const auto [firstX, lastX] = std::ranges::minmax(cells | std::views::transform([](const engine::CellStatus& cell) { return cell.place.x; }));
+        const auto [firstZ, lastZ] = std::ranges::minmax(cells | std::views::transform([](const engine::CellStatus& cell) { return cell.place.z; }));
+        const int64_t length = std::max(int64_t{lastX} - firstX, int64_t{lastZ} - firstZ) + 1;
+        return static_cast<float>(length) * engine::CellPlace::k_size > k_smallWorld;
+    }
+
+    WorldView SceneDocument::findView(const engine::WorldStart& world)
+    {
+        if(world.camera)
+        {
+            const math::Mat4& matrix = *world.camera;
+            engine::Camera camera;
+            camera.setRotation(math::toQuat(math::Mat3(math::normalize(math::Vec3(matrix[0])), math::normalize(math::Vec3(matrix[1])), math::normalize(math::Vec3(matrix[2])))));
+            return {math::Vec3(matrix[3]), camera.getYaw(), camera.getPitch()};
+        }
+
+        constexpr float k_height = 2.0f;
+        const engine::CellStatus& closest = findClosest(world.cells, math::Vec3(0.0f));
+        const math::Vec2 middle = closest.place.getCorner() + engine::CellPlace::k_size * 0.5f;
+        const engine::Camera usual;
+        return {{middle.x, closest.info->bounds.max.y + k_height, middle.y}, usual.getYaw(), usual.getPitch()};
+    }
+
+    const engine::CellStatus& SceneDocument::findClosest(std::span<const engine::CellStatus> cells, const math::Vec3& position)
+    {
+        return *std::ranges::min_element(cells, {}, [&](const engine::CellStatus& cell) { return cell.place.getDistance(position); });
+    }
+
+    std::vector<engine::CellPlace> SceneDocument::findAround(std::span<const engine::CellStatus> cells, const math::Vec3& center, float radius)
+    {
+        std::vector<engine::CellPlace> places;
+
+        for(const engine::CellStatus& cell : cells)
+        {
+            if(cell.place.getDistance(center) <= radius)
+                places.push_back(cell.place);
+        }
+
+        return places;
+    }
+
+    std::vector<engine::CellPlace> SceneDocument::chooseCells(const engine::WorldStart& world, const std::filesystem::path& path, std::optional<WorldView>& view) const
+    {
+        if(!isBig(world.cells))
+            return findAround(world.cells, math::Vec3(0.0f), std::numeric_limits<float>::infinity());
+
+        const std::optional<engine::assets::AssetId> id = m_database.findId(path);
+
+        if(const std::optional<RememberedArea> area = id ? m_areas.find(*id) : std::nullopt)
+        {
+            view = area->view;
+            return area->cells;
+        }
+
+        view = findView(world);
+        const std::vector<engine::CellPlace> places = findAround(world.cells, view->position, k_startRadius);
+        return places.empty() ? std::vector{findClosest(world.cells, view->position).place} : places;
+    }
+
+    void SceneDocument::rememberArea() const
+    {
+        const std::optional<engine::assets::AssetId> id = m_path.empty() ? std::nullopt : m_database.findId(m_path);
+        const std::vector<engine::CellStatus> cells = m_cells.getCells();
+
+        if(!id || !m_camera || !isBig(cells))
+            return;
+
+        RememberedArea area{{}, {m_camera->getPosition(), m_camera->getYaw(), m_camera->getPitch()}};
+
+        for(const engine::CellStatus& cell : cells)
+        {
+            if(cell.state == engine::CellState::Loaded || cell.state == engine::CellState::Loading)
+                area.cells.push_back(cell.place);
+        }
+
+        m_areas.remember(*id, area);
     }
 
     bool SceneDocument::save(const std::filesystem::path& path)
@@ -328,13 +512,13 @@ namespace vlx::editor
 
         m_models.finishAdding();
 
-        if(!engine::saveScene(target, *m_scene, m_assets, m_database))
+        if(!m_cells.save(target))
             return false;
 
         setPath(target);
         m_database.scan(m_project->getAssetsDirectory());
-        rememberSaved();
         m_savedScene = findSceneId();
+        rememberArea();
 
         if(m_project->defaultScene.empty())
             setDefaultScene();
@@ -432,11 +616,6 @@ namespace vlx::editor
 
         const std::filesystem::path shown = m_project && !path.empty() ? path.lexically_proximate(m_project->getRoot()) : path;
         platform::Diagnostics::setLine("Scene", shown.empty() ? "not saved yet" : core::toUtf8(shown.generic_u8string()));
-    }
-
-    void SceneDocument::rememberSaved()
-    {
-        m_savedText = m_scene ? engine::writeScene(*m_scene, m_assets, m_database) : std::nullopt;
     }
 
     bool SceneDocument::hasChanges() const

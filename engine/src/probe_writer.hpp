@@ -4,6 +4,7 @@
 #include "probe_block.hpp"
 #include "probe_cache.hpp"
 #include "probe_file.hpp"
+#include "probe_fill_result.hpp"
 #include "probe_index.hpp"
 #include "probe_light.hpp"
 
@@ -28,6 +29,7 @@ namespace vlx::engine
         explicit ProbeWriter(core::ThreadPool& threadPool);
 
         void add(std::vector<ProbeCache::Changes> changes, const ProbeLighting& lighting);
+        void addFill(ProbeFillResult fill);
         void copyTo(const ProbeFile& file);
         void replaceEverything();
         void markSaved(const ProbeIndex& index);
@@ -69,6 +71,7 @@ namespace vlx::engine
             ProbeFile file;
             std::optional<ProbeFile> copyFrom;
             std::optional<ProbeIndex> index;
+            std::optional<ProbeFillResult> fill;
             bool removesOldBlocks{false};
             ProbeKind kind;
             ProbeLighting lighting;
@@ -92,6 +95,7 @@ namespace vlx::engine
         core::ThreadPool& m_threadPool;
 
         std::deque<Step> m_steps;
+        std::optional<ProbeFillResult> m_fill;
         bool m_replacesEverything{false};
         bool m_wantsIndex{false};
         uint64_t m_savedRevision{k_neverSaved};

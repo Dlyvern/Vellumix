@@ -29,4 +29,9 @@ namespace vlx::editor::history
         m_after = other->m_after;
         return true;
     }
+
+    bool TransformChange::hasTarget() const
+    {
+        return m_entity.isValid();
+    }
 } //namespace vlx::editor::history

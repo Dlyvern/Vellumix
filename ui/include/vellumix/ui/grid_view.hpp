@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vlx::ui
@@ -86,6 +87,7 @@ namespace vlx::ui
         size_t getItemCount() const;
         GridItem& getItem(size_t index) const;
         size_t getMatchCount();
+        std::vector<GridItem*> getVisibleItems();
         bool isFiltered() const;
         bool isMultiSelect() const;
 
@@ -118,6 +120,7 @@ namespace vlx::ui
         void updateShown();
         void updateGrid();
         size_t findShown(const GridItem* item) const;
+        std::pair<size_t, size_t> findVisible() const;
         void pick(GridItem* item, Modifiers modifiers);
         void pickShown(size_t index, bool extend);
         void reportSelection();

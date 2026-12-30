@@ -11,7 +11,8 @@ namespace vlx::engine::assets
     enum class AlphaMode : uint8_t
     {
         Opaque,
-        Mask
+        Mask,
+        Translucent
     };
 
     enum class SpecularPacking
@@ -23,6 +24,8 @@ namespace vlx::engine::assets
     struct MaterialData
     {
         static constexpr uint32_t k_noTexture = 0xFFFFFFFFu;
+        static constexpr float k_usualOpacity = 0.1f;
+        static constexpr float k_usualRefraction = 1.5f;
 
         std::string name;
         bool doubleSided{false};
@@ -46,6 +49,8 @@ namespace vlx::engine::assets
         float roughness{0.5f};
         // name, base colour factor, base colour texture index, alpha mode Opaque/Mask, alpha cutoff
 
+        AlphaMode getSurface() const;
+        float getOpacity() const;
         bool hasPackedSpecular() const;
         uint32_t findOrmTexture(SpecularPacking packing) const;
     };

@@ -25,6 +25,12 @@ namespace vlx::engine
 
     }
 
+    void SettingsFile::setDefaults(std::string owner, const Settings& defaults)
+    {
+        m_owner = std::move(owner);
+        m_defaults = defaults;
+    }
+
     void SettingsFile::load()
     {
         std::error_code error;
@@ -165,7 +171,7 @@ namespace vlx::engine
             else if(place && section.level)
                 m_problems.push_back({number, std::format("{} can not be part of a level, the line is ignored", name)});
             else if(place)
-                m_problems.push_back({number, std::format("{} works only in the settings of {}, the line is ignored", name, m_layer == SettingsLayer::Person ? "a project" : "a person")});
+                m_problems.push_back({number, std::format("{} works only in the settings of {}, the line is ignored", name, m_layer == SettingsLayer::Project ? "a person" : "a project")});
 
             return;
         }
@@ -196,7 +202,15 @@ namespace vlx::engine
 
     bool SettingsFile::isAllowed(const SettingSection& section) const
     {
-        return section.scope == SettingScope::Everywhere || (section.scope == SettingScope::Project) == (m_layer == SettingsLayer::Project);
+        switch(section.scope)
+        {
+            case SettingScope::Everywhere: return true;
+            case SettingScope::Person: return m_layer != SettingsLayer::Project;
+            case SettingScope::Project: return m_layer == SettingsLayer::Project;
+            case SettingScope::Game: return m_layer != SettingsLayer::Person;
+        }
+
+        return false;
     }
 
     std::string SettingsFile::format() const
@@ -236,7 +250,7 @@ namespace vlx::engine
     std::string SettingsFile::formatSetting(const Setting& setting) const
     {
         const SettingValue* value = find(setting.getName());
-        const std::string normal = setting.isLevel() ? "" : std::format(" Vellumix uses {}.", setting.format(setting.read({})));
+        const std::string normal = setting.isLevel() ? "" : std::format(" {} uses {}.", m_owner, setting.format(setting.read(m_defaults)));
         return std::format("\n; {}\n; Choose {}.{}\n{} = {}\n", setting.getDescription(), setting.describeAllowed(), normal, setting.getName(), value ? setting.format(*value) : k_default);
     }
 

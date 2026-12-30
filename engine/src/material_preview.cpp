@@ -1,9 +1,12 @@
 #include "engine/material_preview.hpp"
 
+#include "engine/assets/shader_plan.hpp"
+
 #include "load_budget.hpp"
 #include "model_textures.hpp"
 
 #include <cmath>
+#include <utility>
 
 namespace vlx::engine
 {
@@ -22,31 +25,58 @@ namespace vlx::engine
 
     }
 
-    MaterialPreview::~MaterialPreview() = default;
-
-    void MaterialPreview::open(const assets::MaterialFile& material)
+    MaterialPreview::~MaterialPreview()
     {
-        constexpr bool k_savesCombined = false;
+        setProgram(nullptr);
+    }
 
+    void MaterialPreview::open(const assets::MaterialFile& material, std::shared_ptr<const MaterialProgram> program)
+    {
         assets::ModelData source;
         source.materialsData.emplace_back().name = k_materialName;
 
         m_assets.clear();
         m_model = {};
-        m_textures = std::make_unique<ModelTextures>(m_device, m_assets, m_threadPool, m_database, source, assets::ImportSettings{}, assets::MaterialFiles{{k_materialName, material}}, k_savesCombined);
+
+        MaterialTextures textures(m_database, source, {}, applyProgram(material, std::move(program)), MaterialTextures::Purpose::Preview);
+        m_textures = std::make_unique<ModelTextures>(m_device, m_assets, m_threadPool, m_database, std::move(textures), nullptr);
+        m_textures->setMaximumSize(m_maximumTextureSize);
     }
 
-    void MaterialPreview::setMaterial(const assets::MaterialFile& material)
+    void MaterialPreview::setMaterial(const assets::MaterialFile& material, std::shared_ptr<const MaterialProgram> program)
     {
         if(m_model.materials.empty())
         {
-            open(material);
+            open(material, std::move(program));
             return;
         }
 
-        m_textures->setMaterials({}, {{k_materialName, material}});
+        m_textures->setMaterials({}, applyProgram(material, std::move(program)));
         m_textures->applyTo(m_model);
         m_isOutdated = true;
+    }
+
+    assets::MaterialFiles MaterialPreview::applyProgram(const assets::MaterialFile& material, std::shared_ptr<const MaterialProgram> program)
+    {
+        const bool fits = program && material.shader && assets::ShaderPlan(*material.shader).getSetup() == program->setup;
+        setProgram(fits ? std::move(program) : nullptr);
+
+        assets::MaterialFiles files{{k_materialName, material}};
+
+        if(!m_program)
+            files.at(k_materialName).shader.reset();
+
+        return files;
+    }
+
+    void MaterialPreview::setProgram(std::shared_ptr<const MaterialProgram> program)
+    {
+        const bool isReplaced = m_program && (!program || program->preview != m_program->preview);
+
+        if(isReplaced)
+            m_device.destroyPipelines(m_program->preview);
+
+        m_program = std::move(program);
     }
 
     void MaterialPreview::setLook(const PreviewLook& look)
@@ -65,6 +95,14 @@ namespace vlx::engine
 
         m_size = size;
         m_isOutdated = true;
+    }
+
+    void MaterialPreview::setMaximumTextureSize(uint32_t size)
+    {
+        m_maximumTextureSize = size;
+
+        if(m_textures)
+            m_textures->setMaximumSize(size);
     }
 
     void MaterialPreview::update()
@@ -91,6 +129,16 @@ namespace vlx::engine
         const uint64_t revision = m_assets.getRevision();
         m_textures->showArrived(m_model);
         m_isOutdated |= m_assets.getRevision() != revision;
+    }
+
+    bool MaterialPreview::isComplete() const
+    {
+        return !m_model.materials.empty() && m_textures->isComplete();
+    }
+
+    bool MaterialPreview::isDrawn() const
+    {
+        return !m_isOutdated;
     }
 
     const gpu::Texture* MaterialPreview::getPicture() const

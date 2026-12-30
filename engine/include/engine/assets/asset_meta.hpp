@@ -7,6 +7,7 @@
 #include "engine/assets/texture_data.hpp"
 #include "engine/detail_level.hpp"
 
+#include "vellumix/gpu/texture_tiling.hpp"
 #include "vellumix/math/math.hpp"
 
 #include <cstdint>
@@ -52,6 +53,8 @@ namespace vlx::engine::assets
         std::optional<bool> compressed;
         bool flipGreen{false};
         uint32_t maximumSize{k_fullSize};
+        gpu::TextureTiling tiling{gpu::TextureTiling::Repeat};
+        bool alwaysFullSize{false};
 
         bool operator==(const TextureSettings&) const = default;
     };

@@ -3,14 +3,13 @@
 #include "engine/model_loader.hpp"
 #include "engine/upload.hpp"
 
+#include "assets/dds_loader.hpp"
+#include "streamed_textures.hpp"
+
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
 
 #include <algorithm>
-#include <array>
-#include <string>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 
 namespace vlx::engine
@@ -19,32 +18,30 @@ namespace vlx::engine
     {
         constexpr uint32_t k_smallSide = 128;
         constexpr std::chrono::milliseconds k_showInterval{250};
-        constexpr float k_missingColor = 0.2f;
     } //namespace
 
-    ModelTextures::ModelTextures(gpu::Device& device, AssetStore& assets, core::ThreadPool& threadPool, const assets::AssetDatabase& database, const assets::ModelData& source, const assets::ImportSettings& settings, const assets::MaterialFiles& files, bool savesCombined)
-        : m_device(device), m_assets(assets), m_threadPool(threadPool), m_database(database), m_cache(database.getCacheDirectory(), database.getRoot()), m_savesCombined(savesCombined), m_originalMaterials(source.materialsData), m_start(Clock::now())
+    ModelTextures::ModelTextures(gpu::Device& device, AssetStore& assets, core::ThreadPool& threadPool, const assets::AssetDatabase& database, MaterialTextures materialTextures, StreamedTextures* streamedTextures)
+        : m_device(device), m_assets(assets), m_threadPool(threadPool), m_database(database), m_cache(database.getCacheDirectory(), database.getRoot()), m_streamedTextures(streamedTextures), m_materialTextures(std::move(materialTextures)), m_start(Clock::now())
     {
-        m_sources.reserve(source.texturesData.size());
+        resizeLists();
 
-        for(const assets::TextureRef& texture : source.texturesData)
-            m_sources.push_back({texture.path, {}, texture.srgb});
+        m_imports = m_materialTextures.findImports();
+        m_tilings = findTilings();
+        m_smallVersions.resize(m_imports.size());
 
-        setMaterials(settings, files);
-
-        m_imports = findImports();
-        m_smallVersions.resize(m_sources.size());
-
-        for(size_t index = 0; index < m_sources.size(); ++index)
+        for(size_t index = 0; index < m_imports.size(); ++index)
         {
             m_finished[index] = !m_imports[index].has_value();
 
             if(m_imports[index])
             {
                 m_waiting.push_back(index);
-                m_smallVersions[index] = m_threadPool.submit([&device = m_device, cache = m_cache, texture = getSource(index), settings = *m_imports[index], srgb = m_sources[index].srgb]
+                m_smallVersions[index] = m_threadPool.submit([&device = m_device, cache = m_cache, texture = m_materialTextures.getSource(index), settings = *m_imports[index], srgb = getSources()[index].srgb, canStream = m_streamedTextures != nullptr]
                 {
                     SmallVersion small = readSmallVersion(cache, texture, settings);
+
+                    if(canStream)
+                        small.file = findFile(cache, texture, settings);
 
                     if(!small.data.mipmaps.empty())
                         small.memory = gpu::TextureMemory::create(device, describeTexture(small.data, srgb));
@@ -57,7 +54,7 @@ namespace vlx::engine
 
     bool ModelTextures::addSmallVersions(Model& model, LoadBudget& budget)
     {
-        model.textures.resize(m_sources.size());
+        model.textures.resize(m_materialTextures.getTextureCount());
 
         for(; m_nextSmallVersion < m_smallVersions.size(); ++m_nextSmallVersion)
         {
@@ -79,14 +76,27 @@ namespace vlx::engine
             if(small.data.mipmaps.empty())
                 continue;
 
-            if(auto texture = uploadTexture(m_device, small.data, m_sources[index].srgb, std::move(small.memory)))
-                model.textures[index] = m_assets.add(std::move(texture), assets::makeLookChecksum(small.data));
+            auto texture = uploadTexture(m_device, small.data, getSources()[index].srgb, std::move(small.memory));
+
+            if(!texture)
+                continue;
+
+            model.textures[index] = m_assets.add(std::move(texture), assets::makeLookChecksum(small.data), m_tilings[index]);
+
+            if(!small.file || !startsSmall(index))
+                continue;
+
+            m_longerSides[index] = std::max(small.data.width, small.data.height);
+            m_readBytes += small.sourceBytes;
+            m_finished[index] = true;
+            stream(index, model.textures[index], std::move(*small.file));
         }
 
         m_smallVersions.clear();
-        model.materials.reserve(m_materials.size());
+        std::erase_if(m_waiting, [this](size_t index) { return m_streamed[index]; });
+        model.materials.reserve(getMaterials().size());
 
-        for(const UsedMaterial& material : m_materials)
+        for(const UsedMaterial& material : getMaterials())
             model.materials.push_back(m_assets.add(makeMaterial(material, model)));
 
         m_lastShown = Clock::now();
@@ -95,159 +105,38 @@ namespace vlx::engine
 
     void ModelTextures::setMaterials(const assets::ImportSettings& settings, const assets::MaterialFiles& files)
     {
-        std::array<std::unordered_map<std::filesystem::path, uint32_t>, 2> indices;
-        std::unordered_set<std::string> missing;
-
-        for(uint32_t index = 0; index < m_sources.size() && !files.empty(); ++index)
-        {
-            const assets::TextureRef& source = m_sources[index];
-
-            if(!m_combined.contains(index))
-                indices[source.srgb].emplace(m_database.findTexture(source.path).value_or(source.path.lexically_normal()), index);
-        }
-
-        const auto findTexture = [&](const std::optional<assets::AssetReference>& reference, bool srgb)
-        {
-            if(!reference)
-                return assets::MaterialData::k_noTexture;
-
-            const std::optional<std::filesystem::path> path = m_database.findPath(*reference);
-
-            if(!path)
-            {
-                missing.insert(reference->lastPath);
-                return assets::MaterialData::k_noTexture;
-            }
-
-            const auto [texture, isNew] = indices[srgb].try_emplace(*path, static_cast<uint32_t>(m_sources.size()));
-
-            if(isNew)
-                m_sources.push_back({*path, {}, srgb});
-
-            return texture->second;
-        };
-
-        m_specularPacking = settings.specularPacking;
-        m_materials.clear();
-
-        for(const assets::MaterialData& original : m_originalMaterials)
-        {
-            UsedMaterial& material = m_materials.emplace_back();
-            material.data = original;
-            material.settings = settings.getMaterial(original.name);
-
-            if(const auto file = files.find(original.name); file != files.end())
-            {
-                material.source = findSource(material.settings.file);
-                applyFile(file->second, findTexture, material);
-            }
-
-            material.orm = findOrm(material.data);
-        }
-
-        if(!missing.empty())
-            VLX_WARN("{} textures of the material files are missing, for example {}", missing.size(), *missing.begin());
-
-        m_imports.resize(m_sources.size());
-        m_sourceBytes.resize(m_sources.size());
-        m_finished.resize(m_sources.size(), true);
-        m_hasAlpha.resize(m_sources.size());
-        m_longerSides.resize(m_sources.size());
+        m_materialTextures.setMaterials(settings, files);
+        resizeLists();
     }
 
-    void ModelTextures::applyFile(const assets::MaterialFile& file, const TextureSearch& findTexture, UsedMaterial& material)
+    void ModelTextures::resizeLists()
     {
-        constexpr uint32_t k_noTexture = assets::MaterialData::k_noTexture;
-
-        assets::MaterialData& data = material.data;
-        data.transparent = file.transparent;
-        data.alphaMode = file.surface;
-        data.alphaCutoff = file.alphaCutoff;
-        data.baseColor = file.color;
-        data.baseColorTexture = findTexture(file.baseColorTexture, true);
-        data.normalTexture = findTexture(file.normalTexture, false);
-        data.specularTexture = k_noTexture;
-        data.opacityTexture = k_noTexture;
-
-        const auto findChannel = [&](const std::optional<assets::AssetReference>& own, uint32_t& texture)
-        {
-            const std::optional<assets::AssetReference>& reference = own ? own : file.occlusionRoughnessMetalTexture;
-            texture = findTexture(reference, false);
-            return !reference || texture != k_noTexture;
-        };
-
-        findChannel(file.occlusionTexture, data.occlusionTexture);
-        data.roughness = findChannel(file.roughnessTexture, data.roughnessTexture) ? file.roughness : 0.5f;
-        data.metallic = findChannel(file.metallicTexture, data.metallicTexture) ? file.metallic : 0.0f;
-
-        data.emissiveTexture = findTexture(file.glowTexture, true);
-        data.emissive = file.glowTexture && data.emissiveTexture == k_noTexture ? math::Vec3(0.0f) : file.glow;
-
-        material.settings = {.alphaMode = file.surface, .doubleSided = file.doubleSided, .subsurface = file.subsurface, .subsurfaceColor = file.subsurfaceColor, .flutter = file.flutter};
-        material.occlusion = file.occlusion;
-        material.hasFile = true;
+        const size_t count = m_materialTextures.getTextureCount();
+        m_imports.resize(count);
+        m_sourceBytes.resize(count);
+        m_finished.resize(count, true);
+        m_streamed.resize(count);
+        m_hasAlpha.resize(count);
+        m_longerSides.resize(count);
     }
 
-    uint32_t ModelTextures::findOrm(const assets::MaterialData& material)
+    bool ModelTextures::usesTexture(const UsedMaterial& material, const std::vector<bool>& textures)
     {
-        constexpr uint32_t k_noTexture = assets::MaterialData::k_noTexture;
+        const auto isPart = [&textures](uint32_t texture) { return texture < textures.size() && textures[texture]; };
+        const assets::MaterialData& data = material.data;
 
-        const uint32_t packed = material.findOrmTexture(m_specularPacking);
-        const bool hasOwnOcclusion = material.occlusionTexture != k_noTexture && material.occlusionTexture != packed;
+        if(isPart(data.baseColorTexture) || isPart(data.normalTexture) || isPart(data.emissiveTexture) || isPart(material.orm))
+            return true;
 
-        if(packed != k_noTexture && (material.hasPackedSpecular() || !hasOwnOcclusion))
-            return packed;
-
-        const Channels channels{material.occlusionTexture, material.roughnessTexture, material.metallicTexture};
-        const bool hasTexture = std::ranges::any_of(channels, [this](uint32_t texture) { return texture < m_sources.size(); });
-        return hasTexture ? combine(channels) : k_noTexture;
-    }
-
-    uint32_t ModelTextures::combine(const Channels& channels)
-    {
-        for(const auto& [index, combined] : m_combined)
-        {
-            if(combined == channels)
-                return static_cast<uint32_t>(index);
-        }
-
-        const size_t index = m_sources.size();
-        m_combined.emplace(index, channels);
-        m_sources.emplace_back();
-        return static_cast<uint32_t>(index);
-    }
-
-    assets::TextureSource ModelTextures::getSource(size_t index) const
-    {
-        const auto combined = m_combined.find(index);
-
-        if(combined == m_combined.end())
-            return {m_sources[index].path, std::nullopt};
-
-        assets::TextureSource source;
-        source.channels.emplace();
-
-        for(size_t channel = 0; channel < combined->second.size(); ++channel)
-        {
-            if(const uint32_t texture = combined->second[channel]; texture < m_sources.size())
-                (*source.channels)[channel] = m_sources[texture].path;
-        }
-
-        return source;
-    }
-
-    assets::AssetId ModelTextures::findSource(const std::optional<assets::AssetReference>& file) const
-    {
-        const std::optional<std::filesystem::path> path = file ? m_database.findPath(*file) : std::nullopt;
-        return path ? m_database.findId(*path).value_or(assets::AssetId{}) : assets::AssetId{};
+        return std::ranges::any_of(material.boxValues, [&](const BoxValue& box) { return box.texture && isPart(*box.texture); });
     }
 
     void ModelTextures::applyTo(Model& model)
     {
         restartCounting();
-        model.textures.resize(m_sources.size());
+        model.textures.resize(m_materialTextures.getTextureCount());
 
-        const std::vector<std::optional<assets::TextureImport>> previous = std::exchange(m_imports, findImports());
+        const std::vector<std::optional<assets::TextureImport>> previous = std::exchange(m_imports, m_materialTextures.findImports());
 
         for(size_t index = 0; index < m_imports.size(); ++index)
         {
@@ -256,6 +145,7 @@ namespace vlx::engine
 
             std::erase(m_waiting, index);
             m_finished[index] = !m_imports[index].has_value();
+            m_streamed[index] = false;
 
             if(!m_imports[index])
             {
@@ -264,13 +154,26 @@ namespace vlx::engine
                 continue;
             }
 
-            m_sourceBytes[index] = getSource(index).getFileBytes();
+            m_sourceBytes[index] = m_materialTextures.getSource(index).getFileBytes();
             m_totalBytes += m_sourceBytes[index];
             m_waiting.push_back(index);
         }
 
-        for(size_t index = 0; index < m_materials.size(); ++index)
-            m_assets.replace(model.materials[index], makeMaterial(m_materials[index], model));
+        m_tilings = findTilings();
+
+        for(size_t index = 0; index < m_tilings.size(); ++index)
+            m_assets.setTiling(model.textures[index], m_tilings[index]);
+
+        for(size_t index = 0; index < m_streamed.size(); ++index)
+        {
+            if(m_streamed[index])
+                m_streamedTextures->setAlwaysFullSize(model.textures[index], m_materialTextures.isAlwaysFullSize(index));
+        }
+
+        const std::vector<UsedMaterial>& materials = getMaterials();
+
+        for(size_t index = 0; index < materials.size(); ++index)
+            m_assets.replace(model.materials[index], makeMaterial(materials[index], model));
     }
 
     void ModelTextures::setMaximumSize(uint32_t size)
@@ -280,14 +183,14 @@ namespace vlx::engine
 
         restartCounting();
 
-        std::vector<bool> isWaiting(m_sources.size());
+        std::vector<bool> isWaiting(m_imports.size());
 
         for(const size_t index : m_waiting)
             isWaiting[index] = true;
 
         for(size_t index = 0; index < m_imports.size(); ++index)
         {
-            if(!m_imports[index] || isWaiting[index] || !changesWith(index, size))
+            if(!m_imports[index] || m_streamed[index] || isWaiting[index] || !changesWith(index, size))
                 continue;
 
             m_finished[index] = false;
@@ -324,21 +227,49 @@ namespace vlx::engine
         m_readBytes = 0;
     }
 
+    bool ModelTextures::startsSmall(size_t index) const
+    {
+        return m_streamedTextures && m_streamedTextures->isEnabled() && m_longerSides[index] == 0;
+    }
+
+    void ModelTextures::stream(size_t index, TextureId texture, assets::TextureFile file)
+    {
+        const bool isCutout = m_imports[index]->kind == assets::TextureKind::Cutout || m_hasAlpha[index];
+
+        m_streamed[index] = true;
+        m_streamedTextures->add({texture, std::move(file), m_longerSides[index], m_imports[index]->maximumSize, getSources()[index].srgb, isCutout, m_materialTextures.isAlwaysFullSize(index)});
+    }
+
     void ModelTextures::startReading()
     {
+        if(m_streamedTextures && m_streamedTextures->isEnabled() && !m_smallVersions.empty())
+            return;
+
         while(!m_waiting.empty() && m_reading.size() < m_threadPool.getThreadCount())
         {
             const size_t index = m_waiting.front();
             m_waiting.pop_front();
 
-            const bool saves = m_savesCombined || !m_combined.contains(index);
+            const bool saves = m_materialTextures.getPurpose() == MaterialTextures::Purpose::Scene || !m_materialTextures.isCombined(index);
 
             assets::TextureImport settings = *m_imports[index];
             settings.maximumSize = std::min(settings.maximumSize, m_maximumSize);
 
-            auto texture = m_threadPool.submit([&device = m_device, cache = m_cache, source = getSource(index), settings, srgb = m_sources[index].srgb, saves]
+            assets::TextureImport firstSettings = settings;
+
+            if(startsSmall(index))
+                firstSettings.maximumSize = std::min(settings.maximumSize, k_smallSide);
+
+            auto texture = m_threadPool.submit([&device = m_device, cache = m_cache, source = m_materialTextures.getSource(index), settings, firstSettings, srgb = getSources()[index].srgb, saves, canStream = m_streamedTextures != nullptr]
             {
-                ReadTexture read{assets::ImportedTexture::load(cache, source, settings, saves), nullptr};
+                ReadTexture read;
+                read.imported = assets::ImportedTexture::load(cache, source, firstSettings, saves);
+
+                if(canStream)
+                    read.file = findFile(cache, source, settings);
+
+                if(!read.file && firstSettings != settings)
+                    read.imported = assets::ImportedTexture::load(cache, source, settings, saves);
 
                 if(read.imported)
                     read.memory = gpu::TextureMemory::create(device, describeTexture(read.imported->data, srgb));
@@ -390,6 +321,7 @@ namespace vlx::engine
         ArrivedTexture& arrived = m_arrived.emplace_back();
         arrived.index = m_taken->index;
         arrived.texture = std::move(m_taken->texture);
+        arrived.file = std::move(m_taken->read.file);
 
         if(imported)
             arrived.look = assets::makeLookChecksum(imported->data);
@@ -404,7 +336,7 @@ namespace vlx::engine
         }
         else if(imported)
         {
-            VLX_ERROR("Failed to upload texture {}", core::toUtf8(getSource(arrived.index).getFiles().front()));
+            VLX_ERROR("Failed to upload texture {}", core::toUtf8(m_materialTextures.getSource(arrived.index).getFiles().front()));
         }
 
         m_threadPool.submit([unneeded = std::move(imported)] {});
@@ -415,7 +347,7 @@ namespace vlx::engine
     {
         if(!taken.texture)
         {
-            gpu::TextureDesc desc = describeTexture(data, m_sources[taken.index].srgb);
+            gpu::TextureDesc desc = describeTexture(data, getSources()[taken.index].srgb);
             desc.data = nullptr;
             taken.texture = gpu::Texture::create(m_device, desc, std::move(taken.read.memory));
         }
@@ -440,7 +372,7 @@ namespace vlx::engine
         if(m_arrived.empty() || (!isAllRead() && Clock::now() - m_lastShown < k_showInterval))
             return;
 
-        std::vector<bool> changed(m_sources.size());
+        std::vector<bool> changed(m_materialTextures.getTextureCount());
 
         for(ArrivedTexture& arrived : m_arrived)
         {
@@ -450,24 +382,21 @@ namespace vlx::engine
             if(arrived.texture && m_imports[arrived.index])
             {
                 m_assets.remove(model.textures[arrived.index]);
-                model.textures[arrived.index] = m_assets.add(std::move(arrived.texture), arrived.look);
+                model.textures[arrived.index] = m_assets.add(std::move(arrived.texture), arrived.look, m_tilings[arrived.index]);
+
+                if(arrived.file)
+                    stream(arrived.index, model.textures[arrived.index], std::move(*arrived.file));
             }
         }
 
         m_arrived.clear();
 
-        for(size_t index = 0; index < m_materials.size(); ++index)
-        {
-            const assets::MaterialData& data = m_materials[index].data;
+        const std::vector<UsedMaterial>& materials = getMaterials();
 
-            for(const uint32_t texture : {data.baseColorTexture, data.normalTexture, data.emissiveTexture, m_materials[index].orm})
-            {
-                if(texture < changed.size() && changed[texture])
-                {
-                    m_assets.replace(model.materials[index], makeMaterial(m_materials[index], model));
-                    break;
-                }
-            }
+        for(size_t index = 0; index < materials.size(); ++index)
+        {
+            if(usesTexture(materials[index], changed))
+                m_assets.replace(model.materials[index], makeMaterial(materials[index], model));
         }
 
         m_lastShown = Clock::now();
@@ -480,7 +409,7 @@ namespace vlx::engine
 
     bool ModelTextures::hasMissing(const Model& model) const
     {
-        for(uint32_t index = 0; index < m_sources.size(); ++index)
+        for(uint32_t index = 0; index < m_materialTextures.getTextureCount(); ++index)
         {
             if(isMissing(index, model))
                 return true;
@@ -514,10 +443,22 @@ namespace vlx::engine
 
     std::optional<assets::TextureImport> ModelTextures::findImport(const std::filesystem::path& texture) const
     {
-        for(size_t index = 0; index < m_sources.size(); ++index)
+        const std::optional<size_t> index = findIndex(texture);
+        return index ? m_imports[*index] : std::nullopt;
+    }
+
+    TextureId ModelTextures::findTexture(const std::filesystem::path& texture, const Model& model) const
+    {
+        const std::optional<size_t> index = findIndex(texture);
+        return index && *index < model.textures.size() ? model.textures[*index] : TextureId{};
+    }
+
+    std::optional<size_t> ModelTextures::findIndex(const std::filesystem::path& texture) const
+    {
+        for(size_t index = 0; index < m_imports.size(); ++index)
         {
-            if(m_imports[index] && std::ranges::any_of(getSource(index).getFiles(), [&](const std::filesystem::path& file) { return m_database.findTexture(file) == texture; }))
-                return m_imports[index];
+            if(m_imports[index] && std::ranges::any_of(m_materialTextures.getSource(index).getFiles(), [&](const std::filesystem::path& file) { return m_database.findTexture(file) == texture; }))
+                return index;
         }
 
         return std::nullopt;
@@ -525,73 +466,32 @@ namespace vlx::engine
 
     const std::vector<ModelTextures::UsedMaterial>& ModelTextures::getMaterials() const
     {
-        return m_materials;
+        return m_materialTextures.getMaterials();
     }
 
     const std::vector<assets::TextureRef>& ModelTextures::getSources() const
     {
-        return m_sources;
+        return m_materialTextures.getTextures();
     }
 
     assets::AlphaMode ModelTextures::guessAlphaMode(const assets::MaterialData& material) const
     {
-        const bool hasAlpha = material.baseColorTexture < m_sources.size() && m_hasAlpha[material.baseColorTexture];
-        return hasAlpha ? assets::AlphaMode::Mask : material.alphaMode;
+        const assets::AlphaMode surface = material.getSurface();
+        const bool hasAlpha = material.baseColorTexture < m_hasAlpha.size() && m_hasAlpha[material.baseColorTexture];
+        return hasAlpha && surface == assets::AlphaMode::Opaque ? assets::AlphaMode::Mask : surface;
     }
 
-    std::vector<std::optional<assets::TextureImport>> ModelTextures::findImports() const
+    std::vector<gpu::TextureTiling> ModelTextures::findTilings() const
     {
-        std::vector<std::optional<assets::TextureImport>> imports(m_sources.size());
+        std::vector<gpu::TextureTiling> tilings(m_materialTextures.getTextureCount());
 
-        const auto use = [&imports](uint32_t texture, const assets::TextureImport& wanted)
+        for(size_t index = 0; index < tilings.size(); ++index)
         {
-            if(texture >= imports.size())
-                return;
-
-            std::optional<assets::TextureImport>& import = imports[texture];
-            const bool compressed = wanted.compressed && (!import || import->compressed);
-
-            if(!import || import->kind < wanted.kind)
-                import = wanted;
-
-            import->compressed = compressed;
-        };
-
-        for(const UsedMaterial& used : m_materials)
-        {
-            const assets::MaterialData& material = used.data;
-            const bool compressed = used.settings.compressTextures;
-
-            if(used.settings.alphaMode.value_or(material.alphaMode) == assets::AlphaMode::Mask)
-                use(material.baseColorTexture, {assets::TextureKind::Cutout, material.alphaCutoff, compressed});
-            else
-                use(material.baseColorTexture, {.kind = assets::TextureKind::Color, .compressed = compressed});
-
-            use(material.emissiveTexture, {.kind = assets::TextureKind::Color, .compressed = compressed});
-            use(material.normalTexture, {.kind = assets::TextureKind::Normal, .compressed = compressed});
-            use(used.orm, {.kind = assets::TextureKind::Data, .compressed = compressed});
+            if(m_imports[index])
+                tilings[index] = m_materialTextures.findTiling(index);
         }
 
-        for(size_t index = 0; index < imports.size(); ++index)
-        {
-            if(!imports[index])
-                continue;
-
-            const assets::TextureSource source = getSource(index);
-            const bool wanted = imports[index]->compressed;
-
-            imports[index]->compressed = std::ranges::all_of(source.getFiles(), [&](const std::filesystem::path& file)
-            {
-                return assets::isImage(file) ? m_database.getTextureSettings(file).compressed.value_or(wanted) : wanted;
-            });
-
-            imports[index]->maximumSize = source.findMaximumSize(m_database);
-
-            if(imports[index]->kind == assets::TextureKind::Normal && assets::isImage(m_sources[index].path))
-                imports[index]->flipGreen = m_database.getTextureSettings(m_sources[index].path).flipGreen;
-        }
-
-        return imports;
+        return tilings;
     }
 
     ModelTextures::SmallVersion ModelTextures::readSmallVersion(const assets::TextureCache& cache, const assets::TextureSource& source, const assets::TextureImport& settings)
@@ -600,6 +500,13 @@ namespace vlx::engine
         small.sourceBytes = source.getFileBytes();
 
         const uint32_t side = std::min(k_smallSide, settings.maximumSize);
+
+        if(source.ready)
+        {
+            small.data = source.ready->load(source.ready->findLevel(side)).value_or(assets::TextureData{});
+            return small;
+        }
+
         const std::optional<assets::TextureCacheKey> key = cache.makeKey(source, settings);
         const bool isCached = key && cache.loadSmall(*key, side, small.data);
 
@@ -609,6 +516,19 @@ namespace vlx::engine
         return small;
     }
 
+    std::optional<assets::TextureFile> ModelTextures::findFile(const assets::TextureCache& cache, const assets::TextureSource& source, const assets::TextureImport& settings)
+    {
+        if(source.ready)
+            return source.ready;
+
+        const std::optional<assets::TextureCacheKey> key = cache.makeKey(source, settings);
+
+        if(std::optional<assets::TextureFile> file = key ? cache.find(*key) : std::nullopt)
+            return file;
+
+        return source.channels ? std::nullopt : assets::findDds(source.path);
+    }
+
     bool ModelTextures::isAllRead() const
     {
         return m_waiting.empty() && m_reading.empty() && !m_taken;
@@ -616,12 +536,12 @@ namespace vlx::engine
 
     bool ModelTextures::isMissing(uint32_t texture, const Model& model) const
     {
-        return texture < m_sources.size() && !m_finished[texture] && !model.textures[texture].valid();
+        return texture < m_materialTextures.getTextureCount() && !m_finished[texture] && !model.textures[texture].valid();
     }
 
     Material ModelTextures::makeMaterial(const UsedMaterial& used, const Model& model) const
     {
-        const size_t textureCount = m_sources.size();
+        const size_t textureCount = m_materialTextures.getTextureCount();
         const assets::MaterialData& data = used.data;
         const assets::MaterialSettings& settings = used.settings;
 
@@ -629,13 +549,17 @@ namespace vlx::engine
         material.name = data.name;
         material.source = used.source;
         material.baseColorFactor = data.baseColor;
-        material.transparent = data.transparent;
         material.alphaMode = settings.alphaMode.value_or(guessAlphaMode(data));
         material.alphaCutoff = data.alphaCutoff;
-        material.doubleSided = settings.doubleSided.value_or(material.alphaMode == assets::AlphaMode::Mask);
+        material.doubleSided = settings.doubleSided.value_or(material.alphaMode != assets::AlphaMode::Opaque);
+        material.opacity = used.opacity;
+        material.tint = used.tint;
+        material.refraction = used.refraction;
+        material.thickness = used.thickness;
         material.subsurface = settings.subsurface;
         material.subsurfaceColor = settings.subsurfaceColor;
         material.flutter = settings.flutter;
+        material.repeat = used.repeat;
 
         if(data.baseColorTexture < textureCount)
         {
@@ -644,7 +568,7 @@ namespace vlx::engine
             if(isMissing(data.baseColorTexture, model))
             {
                 const float alpha = material.alphaMode == assets::AlphaMode::Mask ? 0.0f : data.baseColor.a;
-                material.baseColorFactor = math::Vec4(math::Vec3(data.baseColor) * k_missingColor, alpha);
+                material.baseColorFactor = math::Vec4(math::Vec3(data.baseColor) * MaterialTextures::k_missingColor, alpha);
             }
         }
 
@@ -659,7 +583,7 @@ namespace vlx::engine
 
         if(used.orm < textureCount && model.textures[used.orm].valid())
         {
-            const bool isSpecular = data.hasPackedSpecular() && !m_combined.contains(used.orm);
+            const bool isSpecular = data.hasPackedSpecular() && !m_materialTextures.isCombined(used.orm);
             const bool hasOcclusion = !isSpecular && data.occlusionTexture != assets::MaterialData::k_noTexture;
 
             material.orm = model.textures[used.orm];
@@ -671,6 +595,17 @@ namespace vlx::engine
         {
             material.metallic = data.metallicTexture != assets::MaterialData::k_noTexture ? 0.0f : data.metallic;
             material.roughness = data.roughnessTexture != assets::MaterialData::k_noTexture ? 0.5f : data.roughness;
+        }
+
+        material.shader = used.shader;
+
+        for(const BoxValue& box : used.boxValues)
+        {
+            ShaderValue& value = material.shaderValues.emplace_back();
+            value.value = box.value;
+
+            if(box.texture)
+                value.texture = *box.texture < textureCount ? model.textures[*box.texture] : TextureId{};
         }
 
         return material;

@@ -27,6 +27,7 @@ namespace vlx::engine
     {
     public:
         static std::unique_ptr<ShadowReceivers> create(gpu::Device& device);
+        void preparePipelines(gpu::Device& device) const;
 
         ShadowReceivers(const ShadowReceivers&) = delete;
         ShadowReceivers& operator=(const ShadowReceivers&) = delete;

@@ -1,7 +1,5 @@
 #include "texture_pictures.hpp"
 
-#include "material_graph.hpp"
-
 #include "vellumix/core/path.hpp"
 #include "vellumix/ui/node_view.hpp"
 
@@ -27,10 +25,9 @@ namespace vlx::editor
 
     void TexturePictures::request(const engine::assets::MaterialFile& material)
     {
-        for(const MaterialNode node : k_textureNodes)
+        for(const engine::assets::AssetReference& texture : material.getTextures())
         {
-            const std::optional<engine::assets::AssetReference> texture = MaterialGraph::findTexture(material, node);
-            const std::optional<std::filesystem::path> file = texture ? m_database.findPath(*texture) : std::nullopt;
+            const std::optional<std::filesystem::path> file = m_database.findPath(texture);
 
             if(!file || m_pictures.contains(*file) || m_loading.contains(*file))
                 continue;

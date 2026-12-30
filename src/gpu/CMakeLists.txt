@@ -1,4 +1,7 @@
-add_library(vellumix_gpu STATIC
+vlx_add_engine_library(vellumix_gpu
+    pipeline.cpp
+    pipeline_file.cpp
+    shader.cpp
     shader_file.cpp
     vk/context.cpp
     vk/device.cpp
@@ -8,6 +11,8 @@ add_library(vellumix_gpu STATIC
     vk/texture_pool.cpp
     vk/command_list.cpp
     vk/command_queue.cpp
+    vk/pipeline_builder.cpp
+    vk/pipeline_cache.cpp
     vk/pipeline_pool.cpp
     vk/buffer_pool.cpp
     vk/buffer.cpp

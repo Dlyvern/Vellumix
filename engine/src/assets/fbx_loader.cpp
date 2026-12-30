@@ -116,7 +116,9 @@ namespace
 
         const std::string name = vlx::core::toLower(toString(material.name));
 
-        if(name.find("glass") != std::string::npos)
+        const size_t glass = name.find("glass");
+
+        if(glass != std::string::npos && name.find("sign", glass) == std::string::npos)
             return true;
 
         if(material.shader_type == UFBX_SHADER_FBX_LAMBERT || material.shader_type == UFBX_SHADER_FBX_PHONG)

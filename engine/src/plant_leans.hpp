@@ -24,6 +24,7 @@ namespace vlx::engine
         };
 
         static std::unique_ptr<PlantLeans> create(gpu::Device& device);
+        void preparePipelines(gpu::Device& device) const;
 
         PlantLeans(const PlantLeans&) = delete;
         PlantLeans& operator=(const PlantLeans&) = delete;

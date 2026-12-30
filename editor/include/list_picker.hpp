@@ -26,6 +26,7 @@ namespace vlx::editor
         virtual void pick(size_t index) = 0;
 
         ui::TreeItem& addItem(std::string text, bool isSelected);
+        ui::TreeView& getList();
 
         void onOpened() override;
         bool onKeyPress(const ui::KeyEvent& event) override;

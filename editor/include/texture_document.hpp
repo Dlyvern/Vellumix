@@ -10,6 +10,7 @@
 
 #include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/format.hpp"
+#include "vellumix/gpu/texture_tiling.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -57,7 +58,9 @@ namespace vlx::editor
 
         void setCompressed(bool compressed);
         void setGreenFlipped(bool flipped);
+        void setTiling(gpu::TextureTiling tiling);
         void chooseSize(size_t index);
+        void setAlwaysFullSize(bool alwaysFullSize);
         void endFrame(bool interacting);
 
         const std::filesystem::path& getPath() const;
@@ -70,6 +73,7 @@ namespace vlx::editor
         std::optional<engine::assets::TextureKind> getKind() const;
         bool isCompressed() const;
         bool isGreenFlipped() const;
+        gpu::TextureTiling getTiling() const;
         bool canCompress() const;
         bool canFlipGreen() const;
         uint64_t getMemoryBytes(bool compressed) const;
@@ -77,6 +81,7 @@ namespace vlx::editor
         std::vector<TextureSize> getSizes() const;
         size_t getChosenSize() const;
         bool canChooseSize() const;
+        bool isAlwaysFullSize() const;
 
         std::function<void(const std::filesystem::path&)> onChanged;
 

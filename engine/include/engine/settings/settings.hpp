@@ -9,12 +9,16 @@
 #include "engine/contact_shadow_settings.hpp"
 #include "engine/detail_level.hpp"
 #include "engine/fog_settings.hpp"
+#include "engine/local_exposure_settings.hpp"
 #include "engine/probe_settings.hpp"
 #include "engine/reflection_settings.hpp"
+#include "engine/shader_settings.hpp"
 #include "engine/shadow_settings.hpp"
 #include "engine/sky_renderer.hpp"
+#include "engine/texture_streaming.hpp"
 #include "engine/tonemapper.hpp"
 #include "engine/upscaler.hpp"
+#include "engine/window_settings.hpp"
 
 #include <string>
 
@@ -22,11 +26,13 @@ namespace vlx::engine
 {
     struct Settings
     {
+        WindowSettings window;
         bool vsync{true};
         int maxFps{0};
         std::string gpu;
         float exposure{15.0f};
         AutoExposureSettings autoExposure;
+        LocalExposureSettings localExposure;
         float ambient{0.0f};
         float emissiveStrength{1.0f};
         TonemapCurve tonemapCurve{TonemapCurve::AgX};
@@ -37,6 +43,7 @@ namespace vlx::engine
         float sharpness{0.3f};
         DetailLevel modelDetail{DetailLevel::Normal};
         DetailLevel textureQuality{DetailLevel::Full};
+        TextureStreamingSettings textureStreaming;
         ShadowSettings shadows;
         ContactShadowSettings contactShadows;
         ProbeSettings probes;
@@ -46,6 +53,7 @@ namespace vlx::engine
         FogSettings fog;
         SkySettings sky;
         BloomSettings bloom;
+        ShaderSettings shaders;
     };
 } //namespace vlx::engine
 

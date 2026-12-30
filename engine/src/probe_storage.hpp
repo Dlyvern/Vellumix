@@ -4,6 +4,7 @@
 #include "probe_block.hpp"
 #include "probe_cache.hpp"
 #include "probe_file.hpp"
+#include "probe_fill_result.hpp"
 #include "probe_index.hpp"
 #include "probe_light.hpp"
 #include "probe_loader.hpp"
@@ -40,6 +41,7 @@ namespace vlx::engine
 
         void setScene(const SceneLook& scene);
         void save(const ProbeKind& kind, const ProbeLighting& lighting, const SceneLook& scene, ProbeCache& cache, double changedBefore);
+        void saveFill(ProbeFillResult fill);
         void moveTo(const ProbeFile& file);
 
         bool isWriting() const;

@@ -7,6 +7,7 @@
 #include "engine/scene_renderer.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/pipeline.hpp"
 #include "vellumix/math/aabb.hpp"
 #include "vellumix/math/math.hpp"
@@ -35,6 +36,7 @@ namespace vlx::editor
         EntityDrawer(const EntityDrawer&) = delete;
         EntityDrawer& operator=(const EntityDrawer&) = delete;
 
+        void preparePipelines(gpu::Device& device) const;
         std::optional<Shape> findShape(engine::Entity entity) const;
         void draw(gpu::CommandList& commands, const math::Mat4& viewProjection, const Shape& shape, uint32_t entityValue = 0);
 

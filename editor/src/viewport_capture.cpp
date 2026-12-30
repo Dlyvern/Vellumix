@@ -29,17 +29,17 @@ namespace vlx::editor
 
     }
 
-    void ViewportCapture::addPasses(graph::RenderGraph& graph, graph::TargetHandle viewport)
+    void ViewportCapture::addPasses(graph::RenderGraph& graph, graph::TargetHandle picture, std::string name)
     {
         auto pass = std::make_unique<graph::RenderGraphPass>();
-        pass->name = "Viewport capture";
-        pass->execute = [this, &graph, viewport](gpu::CommandList& commands)
+        pass->name = std::move(name);
+        pass->execute = [this, &graph, picture](gpu::CommandList& commands)
         {
             ++m_frame;
             collect();
 
             if(m_requested && !m_copied)
-                copy(commands, graph.getTexture(viewport), graph.getExtent(viewport));
+                copy(commands, graph.getTexture(picture), graph.getExtent(picture));
         };
 
         graph.addPass(std::move(pass));

@@ -56,6 +56,11 @@ namespace vlx::editor
         return item;
     }
 
+    ui::TreeView& ListPicker::getList()
+    {
+        return *m_list;
+    }
+
     void ListPicker::onOpened()
     {
         m_search->setText("");

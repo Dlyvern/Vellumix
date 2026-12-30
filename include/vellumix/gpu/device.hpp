@@ -1,9 +1,11 @@
 #ifndef VLX_GPU_DEVICE_HPP
 #define VLX_GPU_DEVICE_HPP
 
+#include "pipeline.hpp"
 #include "stats.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -16,6 +18,7 @@ namespace vlx::gpu
         bool useValidation{false};
         bool useDlss{false};
         std::string gpuName;
+        std::filesystem::path savedPipelines;
     };
 
     class Device
@@ -27,6 +30,16 @@ namespace vlx::gpu
         Device& operator=(const Device&) = delete;
 
         void waitIdle();
+
+        void preparePipeline(const GraphicsPipelineDesc& desc, PipelinePriority priority = PipelinePriority::Normal);
+        void preparePipeline(const ComputePipelineDesc& desc, PipelinePriority priority = PipelinePriority::Normal);
+        bool isPipelineReady(const GraphicsPipelineDesc& desc);
+        bool isPipelineReady(const ComputePipelineDesc& desc);
+        uint32_t getWaitingPipelineCount() const;
+        void destroyPipelines(const Shader& shader);
+
+        uint32_t getPipelineCoreLimit() const;
+        void setPipelineCoreLimit(uint32_t limit);
 
         MemoryStats getMemoryStats() const;
         void reserveUploadRoom();

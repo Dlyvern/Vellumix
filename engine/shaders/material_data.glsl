@@ -17,6 +17,13 @@ struct MaterialData
     vec3 subsurfaceColor;
     float subsurface;
     float flutter;
+    float opacity;
+    vec2 repeat;
+    vec3 tint;
+    float refraction;
+    float thickness;
+    float glowBrightness;
+    uint firstBoxValue;
 };
 
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Materials

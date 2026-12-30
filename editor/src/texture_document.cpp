@@ -136,6 +136,16 @@ namespace vlx::editor
         change(settings, "Flip Green");
     }
 
+    void TextureDocument::setTiling(gpu::TextureTiling tiling)
+    {
+        if(tiling == getTiling())
+            return;
+
+        TextureSettings settings = m_settings;
+        settings.tiling = tiling;
+        change(settings, "Change Tiling");
+    }
+
     void TextureDocument::chooseSize(size_t index)
     {
         const std::vector<TextureSize> sizes = getSizes();
@@ -146,6 +156,16 @@ namespace vlx::editor
         TextureSettings settings = m_settings;
         settings.maximumSize = index == 0 ? engine::assets::k_fullSize : sizes[index].side;
         change(settings, "Change Maximum Size");
+    }
+
+    void TextureDocument::setAlwaysFullSize(bool alwaysFullSize)
+    {
+        if(alwaysFullSize == isAlwaysFullSize())
+            return;
+
+        TextureSettings settings = m_settings;
+        settings.alwaysFullSize = alwaysFullSize;
+        change(settings, "Change Always Full Size");
     }
 
     void TextureDocument::endFrame(bool interacting)
@@ -198,6 +218,11 @@ namespace vlx::editor
         return m_settings.flipGreen;
     }
 
+    gpu::TextureTiling TextureDocument::getTiling() const
+    {
+        return m_settings.tiling;
+    }
+
     bool TextureDocument::canCompress() const
     {
         return engine::assets::isImage(m_path);
@@ -233,6 +258,11 @@ namespace vlx::editor
     bool TextureDocument::canChooseSize() const
     {
         return getSizes().size() > 1;
+    }
+
+    bool TextureDocument::isAlwaysFullSize() const
+    {
+        return m_settings.alwaysFullSize;
     }
 
     std::vector<TextureSize> TextureDocument::findSizes(bool compressed) const

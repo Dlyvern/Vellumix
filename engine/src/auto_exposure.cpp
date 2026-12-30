@@ -48,8 +48,8 @@ namespace vlx::engine
     std::unique_ptr<AutoExposure> AutoExposure::create(gpu::Device& device)
     {
         gpu::GraphicsPipelineDesc pipeline;
-        pipeline.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
-        pipeline.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/exposure_meter.frag.spv");
+        pipeline.vertexShader = gpu::loadShader("fullscreen.vert");
+        pipeline.fragmentShader = gpu::loadShader("exposure_meter.frag");
         pipeline.colorFormat = k_meterFormat;
         pipeline.depthTest = false;
         pipeline.depthWrite = false;
@@ -69,6 +69,11 @@ namespace vlx::engine
         }
 
         return exposure;
+    }
+
+    void AutoExposure::preparePipelines(gpu::Device& device) const
+    {
+        device.preparePipeline(m_pipeline);
     }
 
     void AutoExposure::addPasses(graph::RenderGraph& graph, graph::TargetHandle color)

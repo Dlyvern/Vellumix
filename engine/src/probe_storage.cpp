@@ -99,6 +99,11 @@ namespace vlx::engine
         m_writer.add(std::move(changes), lighting);
     }
 
+    void ProbeStorage::saveFill(ProbeFillResult fill)
+    {
+        m_writer.addFill(std::move(fill));
+    }
+
     void ProbeStorage::moveTo(const ProbeFile& file)
     {
         if(m_wantedFile == file)

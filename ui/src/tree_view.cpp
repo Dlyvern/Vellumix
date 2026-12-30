@@ -19,10 +19,10 @@ namespace vlx::ui
 {
     namespace
     {
-        constexpr float k_rowHeight = 24.0f;
         constexpr float k_indent = 16.0f;
         constexpr float k_left = 4.0f;
         constexpr float k_iconSize = 14.0f;
+        constexpr float k_iconSpace = 5.0f;
         constexpr float k_iconGap = 6.0f;
         constexpr float k_countGap = 8.0f;
         constexpr float k_minRenameWidth = 80.0f;
@@ -99,6 +99,15 @@ namespace vlx::ui
         m_view.requestRedraw();
     }
 
+    void TreeItem::setBitmap(std::shared_ptr<const Bitmap> bitmap)
+    {
+        if(bitmap == m_bitmap)
+            return;
+
+        m_bitmap = std::move(bitmap);
+        m_view.requestRedraw();
+    }
+
     void TreeItem::setDim(bool dim)
     {
         if(dim == m_dim)
@@ -147,6 +156,11 @@ namespace vlx::ui
     IconFunction TreeItem::getIcon() const
     {
         return m_icon;
+    }
+
+    const Bitmap* TreeItem::getBitmap() const
+    {
+        return m_bitmap.get();
     }
 
     uint64_t TreeItem::getId() const
@@ -215,7 +229,7 @@ namespace vlx::ui
         {
             m_tree.updateRows();
             const size_t rows = m_tree.m_rows.size() + (m_tree.m_hasDropRow ? 1 : 0);
-            return {0.0f, static_cast<float>(rows) * k_rowHeight};
+            return {0.0f, static_cast<float>(rows) * m_tree.m_rowHeight};
         }
 
         void onLayout() override
@@ -230,7 +244,7 @@ namespace vlx::ui
 
             const float left = getTextLeft(m_tree.m_rows[index]) - RenameField::k_padding;
             const float width = std::max(getSize().x - left, k_minRenameWidth);
-            place(*m_tree.m_renameField, {getSize().x - width, static_cast<float>(index) * k_rowHeight}, {width, k_rowHeight});
+            place(*m_tree.m_renameField, {getSize().x - width, static_cast<float>(index) * m_tree.m_rowHeight}, {width, m_tree.m_rowHeight});
         }
 
         void onDraw(Canvas& canvas) override
@@ -240,12 +254,10 @@ namespace vlx::ui
             if(!font)
                 return;
 
-            const auto first = static_cast<size_t>(m_tree.m_area->getScroll() / k_rowHeight);
-            const auto visible = static_cast<size_t>(m_tree.m_area->getSize().y / k_rowHeight) + 2;
-            const size_t last = std::min(first + visible, m_tree.m_rows.size());
+            const auto [first, end] = m_tree.findVisible();
             const std::optional<size_t> hovered = m_hovered ? findRowAt(m_mouse) : std::nullopt;
 
-            for(size_t i = first; i < last; ++i)
+            for(size_t i = first; i < end; ++i)
                 drawRow(canvas, *font, i, i == hovered);
 
             if(m_dropPosition)
@@ -425,10 +437,15 @@ namespace vlx::ui
             return k_left + static_cast<float>(row.depth) * k_indent;
         }
 
-        static float getTextLeft(const Row& row)
+        float getIconBox() const
         {
-            const float iconSpace = row.item->getIcon() ? k_iconSize + k_iconGap : 0.0f;
-            return getArrowLeft(row) + k_indent + k_iconGap + iconSpace;
+            return std::max(m_tree.m_rowHeight - k_iconSpace * 2.0f, k_iconSize);
+        }
+
+        float getTextLeft(const Row& row) const
+        {
+            const bool hasIcon = row.item->getIcon() || row.item->getBitmap();
+            return getArrowLeft(row) + k_indent + k_iconGap + (hasIcon ? getIconBox() + k_iconGap : 0.0f);
         }
 
         bool isDragged(const TreeItem& item) const
@@ -461,7 +478,7 @@ namespace vlx::ui
             if(position.x < 0.0f || position.x >= getSize().x || position.y < 0.0f)
                 return std::nullopt;
 
-            const auto index = static_cast<size_t>(position.y / k_rowHeight);
+            const auto index = static_cast<size_t>(position.y / m_tree.m_rowHeight);
             return index < m_tree.m_rows.size() ? std::optional(index) : std::nullopt;
         }
 
@@ -480,18 +497,19 @@ namespace vlx::ui
             const bool selected = m_tree.isSelected(item);
             const bool active = m_tree.m_focused || m_tree.m_renamed;
 
-            const float top = static_cast<float>(index) * k_rowHeight;
-            const float center = top + k_rowHeight * 0.5f;
+            const float height = m_tree.m_rowHeight;
+            const float top = static_cast<float>(index) * height;
+            const float center = top + height * 0.5f;
             const float width = getSize().x;
             const float textTop = center - font.getLineHeight() * 0.5f;
 
             if(selected)
-                canvas.drawRect({0.0f, top}, {width, k_rowHeight}, active ? theme.framePressed : theme.frameHovered, theme.fieldRadius);
+                canvas.drawRect({0.0f, top}, {width, height}, active ? theme.framePressed : theme.frameHovered, theme.fieldRadius);
             else if(hovered)
-                canvas.drawRect({0.0f, top}, {width, k_rowHeight}, theme.frame, theme.fieldRadius);
+                canvas.drawRect({0.0f, top}, {width, height}, theme.frame, theme.fieldRadius);
 
             for(int level = 0; level < row.depth; ++level)
-                canvas.drawRect({k_left + (static_cast<float>(level) + 0.5f) * k_indent - 0.5f, top}, {1.0f, k_rowHeight}, theme.border);
+                canvas.drawRect({k_left + (static_cast<float>(level) + 0.5f) * k_indent - 0.5f, top}, {1.0f, height}, theme.border);
 
             const float arrowLeft = getArrowLeft(row);
 
@@ -508,8 +526,13 @@ namespace vlx::ui
 
             float x = getTextLeft(row);
 
-            if(item.getIcon())
-                item.getIcon()(canvas, {x - k_iconGap - k_iconSize * 0.5f, center}, k_iconSize, selected ? theme.text : theme.textDim);
+            const float box = getIconBox();
+            const math::Vec2 iconCenter(x - k_iconGap - box * 0.5f, center);
+
+            if(item.getBitmap())
+                canvas.drawBitmapFitted(*item.getBitmap(), iconCenter - box * 0.5f, math::Vec2(box), theme.fieldRadius);
+            else if(item.getIcon())
+                item.getIcon()(canvas, iconCenter, k_iconSize, selected ? theme.text : theme.textDim);
 
             const bool dim = item.isDim() || !row.isMatch || !isEnabled();
             canvas.drawText(font, {x, textTop}, item.getText(), dim ? theme.textDim : theme.text);
@@ -529,8 +552,8 @@ namespace vlx::ui
 
             if(index)
             {
-                position.y = static_cast<float>(*index) * k_rowHeight;
-                size.y = k_rowHeight;
+                position.y = static_cast<float>(*index) * m_tree.m_rowHeight;
+                size.y = m_tree.m_rowHeight;
             }
 
             canvas.drawBorder(position, size, theme.accent, 1.0f, theme.fieldRadius);
@@ -687,6 +710,18 @@ namespace vlx::ui
         requestRedraw();
     }
 
+    void TreeView::setRowHeight(float height)
+    {
+        height = std::max(height, k_defaultRowHeight);
+
+        if(height == m_rowHeight)
+            return;
+
+        m_rowHeight = height;
+        m_reveal = getSelected();
+        m_list->requestLayout();
+    }
+
     TreeItem* TreeView::getSelected() const
     {
         if(m_selection.contains(m_selection.getCurrent()))
@@ -729,6 +764,25 @@ namespace vlx::ui
     {
         updateRows();
         return m_matchCount;
+    }
+
+    std::vector<TreeItem*> TreeView::getVisibleItems()
+    {
+        updateRows();
+
+        const auto [first, end] = findVisible();
+        std::vector<TreeItem*> items;
+        items.reserve(end - first);
+
+        for(size_t i = first; i < end; ++i)
+            items.push_back(m_rows[i].item);
+
+        return items;
+    }
+
+    float TreeView::getRowHeight() const
+    {
+        return m_rowHeight;
     }
 
     bool TreeView::isFiltered() const
@@ -817,7 +871,7 @@ namespace vlx::ui
 
         const bool found = current <= last;
         TreeItem* item = found ? m_rows[current].item : nullptr;
-        const size_t page = std::max<size_t>(static_cast<size_t>(getSize().y / k_rowHeight), 2) - 1;
+        const size_t page = std::max<size_t>(static_cast<size_t>(getSize().y / m_rowHeight), 2) - 1;
 
         switch(event.key)
         {
@@ -950,6 +1004,14 @@ namespace vlx::ui
         return static_cast<size_t>(row - m_rows.begin());
     }
 
+    std::pair<size_t, size_t> TreeView::findVisible() const
+    {
+        const auto first = static_cast<size_t>(m_area->getScroll() / m_rowHeight);
+        const auto count = static_cast<size_t>(m_area->getSize().y / m_rowHeight) + 2;
+        const size_t end = std::min(first + count, m_rows.size());
+        return {std::min(first, end), end};
+    }
+
     std::vector<TreeItem*> TreeView::getMatches(const TreeItem* extra) const
     {
         std::vector<TreeItem*> result;
@@ -1051,12 +1113,12 @@ namespace vlx::ui
             return;
 
         const float view = getSize().y;
-        const float top = static_cast<float>(index) * k_rowHeight;
+        const float top = static_cast<float>(index) * m_rowHeight;
         const float above = m_area->getScroll() - top;
-        const float below = top + k_rowHeight - m_area->getScroll() - view;
+        const float below = top + m_rowHeight - m_area->getScroll() - view;
 
-        if(std::max(above, below) > k_rowHeight * 2.0f)
-            m_area->setScroll(top - (view - k_rowHeight) * 0.5f);
+        if(std::max(above, below) > m_rowHeight * 2.0f)
+            m_area->setScroll(top - (view - m_rowHeight) * 0.5f);
         else if(above > 0.0f)
             m_area->setScroll(top);
         else if(below > 0.0f)

@@ -1,9 +1,12 @@
 #include "engine/model_loader.hpp"
 
+#include "engine/assets/picture_cache.hpp"
+#include "engine/assets/shader_cache.hpp"
 #include "engine/components/missing_mesh.hpp"
 #include "engine/components/name.hpp"
 #include "engine/components/own_materials.hpp"
 #include "engine/components/static_mesh.hpp"
+#include "engine/game_pack.hpp"
 #include "engine/model_importer.hpp"
 #include "engine/primitives.hpp"
 #include "engine/upload.hpp"
@@ -13,10 +16,15 @@
 #include "assets/mesh_packer.hpp"
 #include "assets/model_cache.hpp"
 #include "assets/texture_cache.hpp"
+#include "assets/texture_density.hpp"
 #include "load_budget.hpp"
 #include "model_reader.hpp"
+#include "model_settings.hpp"
 #include "model_textures.hpp"
+#include "pack/pack_file.hpp"
+#include "pack/pack_names.hpp"
 #include "probe_file.hpp"
+#include "streamed_textures.hpp"
 
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
@@ -89,9 +97,15 @@ namespace vlx::engine
         }
     };
 
-    ModelLoader::ModelLoader(gpu::Device& device, AssetStore& assets, const assets::AssetDatabase& database, core::ThreadPool& threadPool) : m_device(device), m_assets(assets), m_database(database), m_threadPool(threadPool)
+    ModelLoader::ModelLoader(gpu::Device& device, AssetStore& assets, const assets::AssetDatabase& database, FileStreamer& streamer, core::ThreadPool& threadPool)
+        : m_device(device), m_assets(assets), m_database(database), m_threadPool(threadPool), m_streamedTextures(std::make_unique<StreamedTextures>(device, assets, streamer, threadPool))
     {
         m_device.reserveUploadRoom();
+    }
+
+    ModelLoader::ModelLoader(gpu::Device& device, AssetStore& assets, const GamePack& pack, FileStreamer& streamer, core::ThreadPool& threadPool) : ModelLoader(device, assets, pack.getDatabase(), streamer, threadPool)
+    {
+        m_pack = pack.getFile();
     }
 
     ModelLoader::~ModelLoader() = default;
@@ -171,7 +185,9 @@ namespace vlx::engine
         loading.path = key;
         loading.source = m_database.findId(key).value_or(assets::AssetId{});
 
-        if(const std::optional<assets::FileStamp> stamp = assets::readFileStamp(key))
+        if(const std::optional<FilePlace> place = m_pack ? m_pack->find(pack::getModelName(loading.source)) : std::nullopt)
+            loading.sourceBytes = place->size;
+        else if(const std::optional<assets::FileStamp> stamp = assets::readFileStamp(key))
             loading.sourceBytes = stamp->size;
 
         if(!loading.source.isValid())
@@ -204,46 +220,12 @@ namespace vlx::engine
         if(loading.isStarted())
             return;
 
-        loading.reader = std::make_unique<ModelReader>(m_threadPool, ModelReader::Source{loading.path, loading.source, m_database.getCacheDirectory(), findMaterials(loading.path, readSettings(loading.path))});
-    }
+        ModelReader::Source source{loading.path, loading.source, m_database.getCacheDirectory(), {}, m_pack};
 
-    assets::ImportSettings ModelLoader::readSettings(const std::filesystem::path& path) const
-    {
-        if(path.extension() == assets::k_materialExtension)
-        {
-            assets::ImportSettings settings;
-            settings.materials[core::toUtf8(path.stem())].file = m_database.makeReference(path);
-            return settings;
-        }
+        if(!m_pack)
+            source.materials = findModelMaterials(m_database, loading.path, readModelSettings(m_database, loading.path));
 
-        assets::AssetMeta meta;
-
-        if(m_database.findId(path))
-            assets::loadAssetMeta(assets::getMetaPath(path), meta);
-
-        return std::move(meta.importSettings);
-    }
-
-    assets::MaterialPaths ModelLoader::findMaterials(const std::filesystem::path& model, const assets::ImportSettings& settings) const
-    {
-        assets::MaterialPaths paths;
-        size_t missing = 0;
-
-        for(const auto& [name, material] : settings.materials)
-        {
-            if(!material.file)
-                continue;
-
-            if(const std::optional<std::filesystem::path> path = m_database.findPath(*material.file))
-                paths.emplace(name, *path);
-            else
-                ++missing;
-        }
-
-        if(missing > 0)
-            VLX_WARN("Missing material files of {}: {}. These materials look like in the model file", core::toUtf8(model.filename()), missing);
-
-        return paths;
+        loading.reader = std::make_unique<ModelReader>(m_threadPool, std::move(source));
     }
 
     void ModelLoader::loadModels(LoadBudget& budget)
@@ -338,8 +320,11 @@ namespace vlx::engine
         if(!waits && !meshes.empty() && !findPlace(GeometrySize::of(meshes.front()), loading.upload.waiting, m_modelGeometry))
             prepareGeometry(GeometrySize::of(meshes.front()), loading.upload);
 
-        loading.settings = readSettings(loading.path);
-        loading.loaded.textures = std::make_unique<ModelTextures>(m_device, m_assets, m_threadPool, m_database, loading.read->model, loading.settings, loading.read->materials);
+        std::optional<ModelReader::Packed>& packed = loading.read->packed;
+        loading.settings = packed ? std::move(packed->settings) : readModelSettings(m_database, loading.path);
+
+        MaterialTextures materials = packed ? MaterialTextures(m_database, std::move(packed->materials)) : MaterialTextures(m_database, loading.read->model, loading.settings, loading.read->materials);
+        loading.loaded.textures = std::make_unique<ModelTextures>(m_device, m_assets, m_threadPool, m_database, std::move(materials), m_streamedTextures.get());
         loading.loaded.textures->setMaximumSize(getLargestTextureSide(m_textureQuality));
 
         if(m_loadingTextures.empty())
@@ -422,8 +407,10 @@ namespace vlx::engine
             }
         }
 
+        const char* origin = loading.read->cached ? "the import cache" : "its source";
+
         VLX_INFO("Loaded {} from {}: {} meshes, {} instances, {} tris, load {:.1f} ms, upload {:.1f} ms",
-            core::toUtf8(loading.path.filename()), loading.read->cached ? "the import cache" : "its source", source.packedMeshes.size(), source.instances.size(), source.getTriangleCount(), source.loadMs, std::chrono::duration<double, std::milli>(loading.uploadTime).count());
+            core::toUtf8(loading.path.filename()), loading.read->packed ? "the game data" : origin, source.packedMeshes.size(), source.instances.size(), source.getTriangleCount(), source.loadMs, std::chrono::duration<double, std::milli>(loading.uploadTime).count());
         VLX_INFO("Meshes: {:.1f} MB, {:.1f} MB of it for detail levels, {} triangle groups, made in {:.1f} ms",
             geometry.getBytes() / (1024.0 * 1024.0), levelBytes / (1024.0 * 1024.0), geometry.groups, loading.read->levelMs);
     }
@@ -621,6 +608,7 @@ namespace vlx::engine
 
         assets::MeshOptimizer optimizer(data);
         optimizer.addLevels();
+        assets::TextureDensity::measure(data);
         optimizer.reorder();
 
         const assets::PackedMesh packed = packer.pack();
@@ -694,7 +682,7 @@ namespace vlx::engine
         assets::CreatedFiles created;
         assets::MaterialUnpacker unpacker(m_database.getRoot(), key, folder, settings, created);
 
-        const assets::MaterialPaths existing = findMaterials(key, settings);
+        const assets::MaterialPaths existing = findModelMaterials(m_database, key, settings);
 
         for(const auto& [name, file] : existing)
             unpacker.skip(file);
@@ -744,7 +732,7 @@ namespace vlx::engine
         for(const MeshId mesh : loaded.model.meshes)
             m_assets.setSettings(mesh, settings.getMesh(m_assets.get(mesh)->name));
 
-        loaded.textures->setMaterials(settings, assets::loadMaterials(findMaterials(key, settings)));
+        loaded.textures->setMaterials(settings, assets::loadMaterials(findModelMaterials(m_database, key, settings)));
         reloadTextures(key, loaded);
         m_loadsOwnMaterials = true;
         return true;
@@ -791,13 +779,40 @@ namespace vlx::engine
         return std::nullopt;
     }
 
+    TextureId ModelLoader::findTexture(const std::filesystem::path& texture) const
+    {
+        const std::optional<std::filesystem::path> path = m_database.findTexture(texture);
+
+        if(!path)
+            return {};
+
+        for(const auto& [model, loaded] : m_models)
+        {
+            if(const TextureId id = loaded.textures->findTexture(*path, loaded.model); id.valid())
+                return id;
+        }
+
+        return {};
+    }
+
+    uint32_t ModelLoader::getLoadedSide(TextureId texture) const
+    {
+        return m_streamedTextures->getLoadedSide(texture);
+    }
+
+    uint64_t ModelLoader::findMeshBytes(assets::AssetId model) const
+    {
+        const LoadedModel* loaded = findLoaded(model);
+        return loaded ? loaded->meshBytes : assets::ModelCache(m_database.getCacheDirectory()).findFileSize(model);
+    }
+
     void ModelLoader::reloadMaterial(const std::filesystem::path& material)
     {
         const std::filesystem::path path = material.lexically_normal();
 
         const auto findSettings = [this, &path](const std::filesystem::path& model) -> std::optional<assets::ImportSettings>
         {
-            assets::ImportSettings settings = readSettings(model);
+            assets::ImportSettings settings = readModelSettings(m_database, model);
             const bool isUsed = std::ranges::any_of(settings.materials, [&](const auto& used) { return used.second.file && m_database.findPath(*used.second.file) == path; });
             return isUsed ? std::optional(std::move(settings)) : std::nullopt;
         };
@@ -820,7 +835,7 @@ namespace vlx::engine
             if(!settings)
                 continue;
 
-            loaded.textures->setMaterials(*settings, assets::loadMaterials(findMaterials(model, *settings)));
+            loaded.textures->setMaterials(*settings, assets::loadMaterials(findModelMaterials(m_database, model, *settings)));
             reloadTextures(model, loaded);
         }
     }
@@ -833,6 +848,9 @@ namespace vlx::engine
         m_textureQuality = quality;
         const uint32_t largestSide = getLargestTextureSide(quality);
 
+        m_streamedTextures->setMaximumSide(largestSide);
+        sharpenTextures();
+
         for(const std::unique_ptr<LoadingModel>& loading : m_loadingModels)
         {
             if(loading->loaded.textures)
@@ -844,6 +862,28 @@ namespace vlx::engine
             loaded.textures->setMaximumSize(largestSide);
             readMissingTextures(model, loaded);
         }
+    }
+
+    void ModelLoader::setTextureStreaming(const TextureStreamingSettings& settings)
+    {
+        if(m_streamedTextures->setSettings(settings))
+            sharpenTextures();
+    }
+
+    void ModelLoader::sharpenTextures()
+    {
+        m_sharpensTextures = true;
+        m_streamedTextures->restartSettling();
+    }
+
+    bool ModelLoader::isSharpening() const
+    {
+        return m_sharpensTextures;
+    }
+
+    const TextureStreamingStats& ModelLoader::getTextureStreamingStats() const
+    {
+        return m_streamedTextures->getStats();
     }
 
     void ModelLoader::reloadTextures(const std::filesystem::path& path, LoadedModel& loaded)
@@ -863,17 +903,33 @@ namespace vlx::engine
         m_loadingTextures.push_back(path);
     }
 
-    void ModelLoader::update()
+    void ModelLoader::update(const TextureNeeds& needs)
     {
         std::erase_if(m_cancelledReaders, [](const std::unique_ptr<ModelReader>& reader) { return reader->waitFor(std::chrono::milliseconds(0)); });
         removeLeaving(Clock::now() + k_removeTime);
 
+        LoadBudget budget = LoadBudget::ofOneFrame(m_device.getUploadRoom());
+        const bool wasBusy = isLoading() || m_sharpensTextures || m_times;
+
+        countFrame();
+        loadNewParts(budget);
+        streamTextures(needs, budget);
+
+        if(!wasBusy)
+            return;
+
+        if(m_loadingModels.empty())
+            reportTextures();
+        else
+            reportModels();
+    }
+
+    void ModelLoader::loadNewParts(LoadBudget& budget)
+    {
         if(!isLoading())
             return;
 
-        countFrame();
-
-        LoadBudget budget = LoadBudget::ofOneFrame(m_device.getUploadRoom());
+        sharpenTextures();
         loadModels(budget);
 
         const Clock::time_point addEnd = Clock::now() + k_addTime;
@@ -887,16 +943,20 @@ namespace vlx::engine
             if(!loadNextTexture(budget))
                 break;
         }
+    }
 
-        if(m_loadingModels.empty())
-            reportTextures();
-        else
-            reportModels();
+    void ModelLoader::streamTextures(const TextureNeeds& needs, LoadBudget& budget)
+    {
+        if(m_streamedTextures->wantsChoice(needs))
+            m_streamedTextures->chooseLevels(needs, getFreeMemory());
+
+        m_streamedTextures->update(budget);
+        m_sharpensTextures = m_sharpensTextures && (isLoading() || !m_streamedTextures->isSettled());
     }
 
     bool ModelLoader::isLoading() const
     {
-        return !m_loadingModels.empty() || !m_loadingTextures.empty() || isAdding() || m_loadsOwnMaterials || m_reportsMissing || m_times;
+        return !m_loadingModels.empty() || !m_loadingTextures.empty() || isAdding() || m_loadsOwnMaterials || m_reportsMissing;
     }
 
     const LoadProgress& ModelLoader::getProgress() const
@@ -992,7 +1052,9 @@ namespace vlx::engine
 
         if(!m_times)
         {
-            m_times = LoadTimes{now, now};
+            if(isLoading())
+                m_times = LoadTimes{now, now};
+
             return;
         }
 
@@ -1000,7 +1062,7 @@ namespace vlx::engine
         m_times->lastFrame = now;
         ++m_times->frameCount;
 
-        if(!m_loadingModels.empty() || !m_loadingTextures.empty() || isAdding() || m_loadsOwnMaterials)
+        if(isLoading() || m_sharpensTextures)
             return;
 
         VLX_INFO("Everything is loaded after {:.2f} s and {} frames, the longest frame took {:.1f} ms",
@@ -1078,7 +1140,7 @@ namespace vlx::engine
         if(m_loadingTextures.empty())
         {
             m_finishedTextureBytes = 0;
-            report(1.0f);
+            reportSharpening();
             return;
         }
 
@@ -1094,6 +1156,25 @@ namespace vlx::engine
 
         m_progress.step = "Textures of " + core::toUtf8(m_loadingTextures.front().stem());
         report(totalBytes > 0 ? static_cast<float>(static_cast<double>(readBytes) / static_cast<double>(totalBytes)) : 0.0f);
+    }
+
+    void ModelLoader::reportSharpening()
+    {
+        constexpr float k_unfinished = 0.99f;
+
+        if(!m_sharpensTextures)
+        {
+            report(1.0f);
+            return;
+        }
+
+        const TextureStreamingStats& stats = m_streamedTextures->getStats();
+
+        if(stats.waiting == 0)
+            return;
+
+        m_progress.step = "Sharpening textures";
+        report(std::min(static_cast<float>(static_cast<double>(stats.loadedBytes) / static_cast<double>(stats.wantedBytes)), k_unfinished));
     }
 
     void ModelLoader::report(float fraction)
@@ -1127,6 +1208,7 @@ namespace vlx::engine
         m_leavingModels.clear();
         m_models.clear();
         m_primitives.clear();
+        m_streamedTextures->clear();
         m_assets.clear();
 
         m_device.waitIdle();
@@ -1145,10 +1227,12 @@ namespace vlx::engine
 
         const assets::ModelCache models(m_database.getCacheDirectory());
         const assets::TextureCache textures(m_database.getCacheDirectory(), m_database.getRoot());
+        const assets::PictureCache pictures(m_database.getCacheDirectory(), m_database.getRoot());
+        const assets::ShaderCache shaders(m_database.getCacheDirectory());
 
-        m_threadPool.submit([models, textures, cache = m_database.getCacheDirectory(), existing = std::move(existing)]
+        m_threadPool.submit([models, textures, pictures, shaders, cache = m_database.getCacheDirectory(), existing = std::move(existing)]
         {
-            const size_t removed = models.removeOutdated(existing) + textures.removeOutdated() + ProbeFile::removeOutdated(cache, existing);
+            const size_t removed = models.removeOutdated(existing) + textures.removeOutdated() + pictures.removeOutdated() + shaders.removeOutdated() + ProbeFile::removeOutdated(cache, existing);
 
             if(removed > 0)
                 VLX_INFO("Import cache: removed {} files that nothing needs any more", removed);
@@ -1156,6 +1240,11 @@ namespace vlx::engine
     }
 
     bool ModelLoader::fitsInMemory(uint64_t bytes, bool rightNow) const
+    {
+        return static_cast<int64_t>(bytes) <= getFreeMemory(rightNow);
+    }
+
+    int64_t ModelLoader::getFreeMemory(bool rightNow) const
     {
         constexpr double k_usableShare = 0.8;
 
@@ -1173,7 +1262,8 @@ namespace vlx::engine
         for(const LeavingModel& leaving : m_leavingModels)
             freeing += rightNow ? 0 : leaving.meshBytes;
 
-        return memory.usage + bytes <= memory.budget * k_usableShare + memory.spare + freeing;
+        const auto usable = static_cast<uint64_t>(static_cast<double>(memory.budget) * k_usableShare);
+        return static_cast<int64_t>(usable + memory.spare + freeing) - static_cast<int64_t>(memory.usage);
     }
 
     void ModelLoader::warnIfFull() const

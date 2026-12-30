@@ -40,6 +40,7 @@ namespace vlx::graph
 
         TargetHandle getBackbuffer() const;
         gpu::Extent2D getExtent(TargetHandle target) const;
+        gpu::Format getFormat(TargetHandle target) const;
         uint32_t getTextureIndex(TargetHandle target) const;
         gpu::TextureHandle getTexture(TargetHandle target) const;
 
@@ -69,7 +70,8 @@ namespace vlx::graph
         void recreateTarget(Target& target, gpu::Extent2D extent);
         void resizeFollowers(TargetHandle source, gpu::Extent2D extent);
         void updateBackbuffer();
-        gpu::TextureHandle resolve(TargetHandle target, gpu::TextureHandle backbuffer) const;
+        uint32_t recordPasses(gpu::CommandList& commands, core::CpuProfiler* profiler);
+        gpu::TextureHandle resolve(TargetHandle target) const;
 
         gpu::Device& m_device;
         std::unique_ptr<gpu::CommandQueue> m_queue;
@@ -83,6 +85,7 @@ namespace vlx::graph
 
         core::Pool<Target, TargetHandle> m_targets;
         TargetHandle m_backbuffer;
+        gpu::TextureHandle m_backbufferTexture;
     };
 } //namespace vlx::graph
 

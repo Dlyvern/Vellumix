@@ -2,10 +2,12 @@
 #define VLX_ENGINE_MODEL_READER_HPP
 
 #include "engine/assets/asset_id.hpp"
+#include "engine/assets/asset_meta.hpp"
 #include "engine/assets/material_file.hpp"
 #include "engine/assets/model_data.hpp"
 
 #include "assets/model_cache.hpp"
+#include "material_textures.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
 
@@ -14,11 +16,14 @@
 #include <cstdint>
 #include <filesystem>
 #include <future>
+#include <memory>
 #include <optional>
 #include <vector>
 
 namespace vlx::engine
 {
+    class PackFile;
+
     class ModelReader
     {
     public:
@@ -35,11 +40,19 @@ namespace vlx::engine
             assets::AssetId id;
             std::filesystem::path cacheDirectory;
             assets::MaterialPaths materials;
+            std::shared_ptr<const PackFile> pack;
+        };
+
+        struct Packed
+        {
+            assets::ImportSettings settings;
+            MaterialTextures::ReadyMaterials materials;
         };
 
         struct Result
         {
             assets::ModelData model;
+            std::optional<Packed> packed;
             assets::MaterialFiles materials;
             std::optional<assets::ModelCacheKey> cacheKey;
             bool cached{false};
@@ -69,6 +82,7 @@ namespace vlx::engine
         static void makeNamesUnique(std::vector<T>& items);
 
         std::optional<Result> read();
+        std::optional<Result> readPacked() const;
         std::vector<std::vector<uint32_t>> findSharedCorners(const assets::ModelData& model);
         std::vector<std::future<PreparedMesh>> prepareMeshes(assets::ModelData& model);
         std::vector<assets::PackedMesh> collectMeshes(std::vector<std::future<PreparedMesh>> preparing);

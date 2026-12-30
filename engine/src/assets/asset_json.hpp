@@ -22,7 +22,7 @@ namespace vlx::engine::assets
     template<typename T, size_t Count>
     using JsonOptions = std::array<std::pair<std::string_view, T>, Count>;
 
-    inline constexpr JsonOptions<AlphaMode, 2> k_surfaceOptions{{{"solid", AlphaMode::Opaque}, {"cutout", AlphaMode::Mask}}};
+    inline constexpr JsonOptions<AlphaMode, 3> k_surfaceOptions{{{"solid", AlphaMode::Opaque}, {"cutout", AlphaMode::Mask}, {"translucent", AlphaMode::Translucent}}};
 
     template<typename T, size_t Count>
     std::optional<T> readOption(const nlohmann::json& json, const char* key, const JsonOptions<T, Count>& options)
@@ -62,6 +62,7 @@ namespace vlx::engine::assets
     std::optional<AssetReference> readReference(const nlohmann::json& json);
     void writeReference(const AssetReference& reference, nlohmann::json& json);
 
+    bool replaceFile(const std::filesystem::path& source, const std::filesystem::path& target);
     bool saveJson(const std::filesystem::path& path, const nlohmann::json& json);
 } //namespace vlx::engine::assets
 

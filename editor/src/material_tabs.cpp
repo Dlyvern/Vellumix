@@ -2,7 +2,6 @@
 
 #include "vellumix/platform/input.hpp"
 #include "vellumix/ui/action.hpp"
-#include "vellumix/ui/button.hpp"
 
 #include <algorithm>
 #include <format>
@@ -32,6 +31,23 @@ namespace vlx::editor
         m_message = &m_desc.root.add<ui::Dialog>("Vellumix");
         m_message->onCancelled = [this] { m_message->close(); };
         m_message->addButton("OK").onClicked = m_message->onCancelled;
+
+        m_turnNormal = &m_desc.root.add<ui::Dialog>("Back to normal material?");
+        m_turnNormal->onCancelled = [this] { m_turnNormal->close(); };
+        m_turnNormal->addButton("Cancel").onClicked = m_turnNormal->onCancelled;
+        m_turnNormalButton = &m_turnNormal->addButton("Back to Normal");
+    }
+
+    void MaterialTabs::askToTurnNormal(MaterialView& view)
+    {
+        m_turnNormal->setText(std::format("All boxes and lines of {} go away. The material looks like it did before you turned it into a custom shader. Ctrl+Z brings the boxes back.", view.getDocument().getName()));
+        m_turnNormalButton->onClicked = [this, &view]
+        {
+            m_turnNormal->close();
+            view.turnIntoNormal();
+        };
+
+        m_turnNormal->open();
     }
 
     void MaterialTabs::open(const std::filesystem::path& material)
@@ -128,7 +144,7 @@ namespace vlx::editor
 
     bool MaterialTabs::isAsking() const
     {
-        return m_changes->isOpen() || m_message->isOpen();
+        return m_changes->isOpen() || m_message->isOpen() || m_turnNormal->isOpen();
     }
 
     void MaterialTabs::addTab()
@@ -138,8 +154,9 @@ namespace vlx::editor
         panel.canClose = [this, &panel] { return requestClose(panel); };
         panel.onClosed = [this, &panel] { remove(panel); };
 
-        MaterialView& view = panel.getContent().add<MaterialView>(m_desc.preview);
+        MaterialView& view = panel.getContent().add<MaterialView>(m_desc.preview, m_desc.pictures, m_desc.compiler);
         view.setStretch(1.0f);
+        view.onNormalRequested = [this, &view] { askToTurnNormal(view); };
         panel.addAction("Show All Nodes", {platform::Key::Home}).onTriggered = [&view] { view.showAllNodes(); };
         view.onSaveRequested = [this, &view]
         {
@@ -236,6 +253,8 @@ namespace vlx::editor
         if(!document.hasChanges())
             return true;
 
+        view.compile();
+
         if(!document.save())
         {
             m_message->setText(std::format("The material {} could not be saved. The log says why.", document.getName()));
@@ -243,7 +262,11 @@ namespace vlx::editor
             return false;
         }
 
-        m_desc.models.reloadMaterial(document.getPath());
+        m_desc.sceneShaders.showSaved(document.getPath());
+
+        if(onSaved)
+            onSaved();
+
         return true;
     }
 

@@ -345,6 +345,79 @@ namespace vlx::tests
         CHECK_FALSE(document.isLoading());
     }
 
+    TEST_CASE("Texture window: the tiling works for every texture without reading it again")
+    {
+        using gpu::TextureTiling;
+
+        TextureProject project;
+        TextureDocument& document = project.document;
+
+        for(const char* name : {"wood.tga", "flat.dds"})
+        {
+            CAPTURE(name);
+            const std::filesystem::path texture = project.assets / name;
+            const engine::assets::TextureSettings before{.maximumSize = 2};
+            project.changed.clear();
+
+            REQUIRE(project.database.setTextureSettings(texture, before));
+            REQUIRE(project.open(name));
+            const std::ptrdiff_t cached = project.countCachedTextures();
+            CHECK(document.getTiling() == TextureTiling::Repeat);
+
+            document.setTiling(TextureTiling::Repeat);
+            CHECK(project.changed.empty());
+
+            document.setTiling(TextureTiling::OnlySideways);
+            document.endFrame(false);
+            document.setTiling(TextureTiling::Off);
+            document.endFrame(false);
+            CHECK(project.changed == std::vector{texture, texture});
+            CHECK(document.getTiling() == TextureTiling::Off);
+            CHECK(project.database.getTextureSettings(texture) == engine::assets::TextureSettings{.maximumSize = 2, .tiling = TextureTiling::Off});
+            CHECK_FALSE(document.isLoading());
+
+            document.getHistory().undo();
+            CHECK(document.getTiling() == TextureTiling::OnlySideways);
+            document.getHistory().undo();
+            CHECK(project.database.getTextureSettings(texture) == before);
+            document.getHistory().redo();
+            CHECK(project.database.getTextureSettings(texture).tiling == TextureTiling::OnlySideways);
+            CHECK_FALSE(document.isLoading());
+            CHECK(project.countCachedTextures() == cached);
+
+            REQUIRE(project.open(name));
+            CHECK(document.getTiling() == TextureTiling::OnlySideways);
+        }
+    }
+
+    TEST_CASE("Texture window: \"Always full size\" is saved and undone without reading the texture again")
+    {
+        TextureProject project;
+        TextureDocument& document = project.document;
+
+        const std::filesystem::path texture = project.assets / "wood.tga";
+        REQUIRE(project.open("wood.tga"));
+        CHECK_FALSE(document.isAlwaysFullSize());
+
+        document.setAlwaysFullSize(false);
+        CHECK(project.changed.empty());
+
+        document.setAlwaysFullSize(true);
+        document.endFrame(false);
+        CHECK(project.changed == std::vector{texture});
+        CHECK(document.isAlwaysFullSize());
+        CHECK(project.database.getTextureSettings(texture) == engine::assets::TextureSettings{.alwaysFullSize = true});
+        CHECK_FALSE(document.isLoading());
+
+        document.getHistory().undo();
+        CHECK_FALSE(document.isAlwaysFullSize());
+        CHECK(project.database.getTextureSettings(texture) == engine::assets::TextureSettings{});
+
+        document.getHistory().redo();
+        REQUIRE(project.open("wood.tga"));
+        CHECK(document.isAlwaysFullSize());
+    }
+
     TEST_CASE("Texture window: a DDS file is used as it is")
     {
         TextureProject project;

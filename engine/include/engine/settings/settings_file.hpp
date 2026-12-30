@@ -17,7 +17,8 @@ namespace vlx::engine
     enum class SettingsLayer
     {
         Project,
-        Person
+        Person,
+        Player
     };
 
     class SettingsFile
@@ -30,6 +31,8 @@ namespace vlx::engine
         };
 
         SettingsFile(SettingsLayer layer, std::filesystem::path path, std::string explanation);
+
+        void setDefaults(std::string owner, const Settings& defaults);
 
         void load();
         void create();
@@ -77,6 +80,8 @@ namespace vlx::engine
         SettingsLayer m_layer;
         std::filesystem::path m_path;
         std::string m_explanation;
+        std::string m_owner{"Vellumix"};
+        Settings m_defaults;
         SettingValues m_values;
         SettingLevels m_levels;
         std::vector<UnknownLine> m_unknownLines;

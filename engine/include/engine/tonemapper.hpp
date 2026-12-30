@@ -2,6 +2,7 @@
 #define VLX_ENGINE_TONEMAPPER_HPP
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/format.hpp"
 #include "vellumix/gpu/pipeline.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
@@ -16,6 +17,8 @@ namespace vlx::graph
 
 namespace vlx::engine
 {
+    class LocalExposure;
+
     enum class TonemapCurve : uint32_t
     {
         AgX = 0,
@@ -27,6 +30,7 @@ namespace vlx::engine
     {
     public:
         static std::unique_ptr<Tonemapper> create(gpu::Format outputFormat);
+        void preparePipelines(gpu::Device& device) const;
 
         Tonemapper(const Tonemapper&) = delete;
         Tonemapper& operator=(const Tonemapper&) = delete;
@@ -42,6 +46,8 @@ namespace vlx::engine
         void setFxaa(bool enabled);
         bool isFxaa() const;
 
+        void setLocalExposure(const LocalExposure* localExposure);
+
     private:
         Tonemapper() = default;
 
@@ -56,6 +62,7 @@ namespace vlx::engine
         graph::TargetHandle m_output;
         graph::TargetHandle m_fxaaInput;
         graph::TargetHandle m_stretchInput;
+        const LocalExposure* m_localExposure{nullptr};
         TonemapCurve m_curve{TonemapCurve::AgX};
         bool m_fxaa{false};
     };

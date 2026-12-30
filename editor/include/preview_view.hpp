@@ -8,6 +8,7 @@
 #include "engine/assets/material_file.hpp"
 #include "engine/material_preview.hpp"
 #include "engine/material_preview_renderer.hpp"
+#include "engine/material_program.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/command_list.hpp"
@@ -32,8 +33,8 @@ namespace vlx::editor
     public:
         explicit PreviewView(const PreviewDesc& desc);
 
-        void open(const engine::assets::MaterialFile& material);
-        void setMaterial(const engine::assets::MaterialFile& material);
+        void open(const engine::assets::MaterialFile& material, std::shared_ptr<const engine::MaterialProgram> program);
+        void setMaterial(const engine::assets::MaterialFile& material, std::shared_ptr<const engine::MaterialProgram> program);
         void setRunning(bool running);
         bool isRunning() const;
 
@@ -45,6 +46,7 @@ namespace vlx::editor
 
         PreviewDesc m_desc;
         engine::assets::MaterialFile m_material;
+        std::shared_ptr<const engine::MaterialProgram> m_program;
         engine::PreviewLight m_light;
         std::unique_ptr<engine::MaterialPreview> m_preview;
 

@@ -24,6 +24,12 @@ namespace vlx::engine
         return shadows;
     }
 
+    void ContactShadows::preparePipelines(gpu::Device& device) const
+    {
+        device.preparePipeline(m_tracePipeline);
+        device.preparePipeline(m_blurPipeline);
+    }
+
     void ContactShadows::createTargets(graph::RenderGraph& graph, const ScreenRays& rays)
     {
         m_graph = &graph;

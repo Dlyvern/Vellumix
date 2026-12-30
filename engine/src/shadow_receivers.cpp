@@ -39,13 +39,19 @@ namespace vlx::engine
     std::unique_ptr<ShadowReceivers> ShadowReceivers::create(gpu::Device& device)
     {
         auto receivers = std::unique_ptr<ShadowReceivers>(new ShadowReceivers(device));
-        receivers->m_findPipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/shadow_receivers.comp.spv");
-        receivers->m_levelPipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/shadow_receiver_levels.comp.spv");
+        receivers->m_findPipeline.shader = gpu::loadShader("shadow_receivers.comp");
+        receivers->m_levelPipeline.shader = gpu::loadShader("shadow_receiver_levels.comp");
 
         if(receivers->m_findPipeline.shader.empty() || receivers->m_levelPipeline.shader.empty())
             return nullptr;
 
         return receivers;
+    }
+
+    void ShadowReceivers::preparePipelines(gpu::Device& device) const
+    {
+        device.preparePipeline(m_findPipeline);
+        device.preparePipeline(m_levelPipeline);
     }
 
     ShadowReceivers::ShadowReceivers(gpu::Device& device) : m_device(device)

@@ -28,6 +28,8 @@ namespace vlx::platform
         bool focusOnShow{true};
         bool resizable{true};
         bool scaleToMonitor{false};
+        bool fullscreen{false};
+        bool centered{false};
         bool customTitleBar{false};
         bool darkFrame{false};
     };

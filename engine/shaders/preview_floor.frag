@@ -15,11 +15,8 @@ layout(push_constant) uniform PushConstants
     vec3 up;
     float texelY;
     SceneData scene;
+    uint tiled;
 } pc;
-
-const vec3 k_background = vec3(0.024);
-const float k_fadeStart = 0.5;
-const float k_fadeEnd = 4.0;
 
 void main()
 {
@@ -27,10 +24,14 @@ void main()
     vec3 ray = pc.scene.cameraForward + pc.right * place.x - pc.up * place.y;
     vec3 color = k_background;
 
-    if(ray.y < 0.0)
+    if(pc.tiled != 0u)
+    {
+        color = lookIntoStudio(pc.scene.cameraPosition, normalize(ray), 2.0 * pc.texelY * length(pc.up), floorIlluminance(pc.scene, 1.0, 1.0), pc.scene.exposure);
+    }
+    else if(ray.y < 0.0)
     {
         vec3 position = pc.scene.cameraPosition + ray * (pc.scene.cameraPosition.y / -ray.y);
-        float share = 1.0 - smoothstep(k_fadeStart, k_fadeEnd, length(position.xz));
+        float share = floorShare(position);
 
         if(share > 0.0)
             color = mix(k_background, k_floorAlbedo / k_pi * floorIlluminanceAt(pc.scene, position) * pc.scene.exposure, share);

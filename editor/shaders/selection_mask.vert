@@ -23,6 +23,7 @@ layout(push_constant) uniform PushConstants
     Objects objects;
     Wind wind;
     uint object;
+    vec2 repeat;
 } pc;
 
 vec4 getMovingPosition()
@@ -40,5 +41,5 @@ vec4 getMovingPosition()
 void main()
 {
     gl_Position = pc.matrix *(k_sway ? getMovingPosition() : vec4(getGridPosition(inPositionAndNormal), 1.0));
-    outUv = inUv;
+    outUv = inUv * pc.repeat;
 }

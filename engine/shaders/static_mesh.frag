@@ -18,6 +18,7 @@ const uint k_debugCascades = 6u;
 const uint k_debugLightCount = 7u;
 const uint k_debugEmissive = 8u;
 const uint k_debugContactShadows = 13u;
+const uint k_debugTextureDetail = 14u;
 
 const float k_maxHeatLights = 16.0;
 const float k_debugEmissiveWhite = 1000.0;
@@ -42,6 +43,40 @@ vec3 lightCountColor(uint count)
         return vec3(0.05);
 
     return clamp(vec3(heat * 2.0 - 0.5, 1.5 - abs(heat * 4.0 - 2.0), 1.0 - heat * 2.5), 0.0, 1.0);
+}
+
+const float k_mostAnisotropy = 16.0;
+
+float findMissingDetail(uint tiledTexture, vec2 uv)
+{
+    if(tiledTexture == k_noTexture)
+        return 0.0;
+
+    vec2 size = vec2(textureSize(sampler2D(textures[nonuniformEXT(tiledTexture & k_textureMask)], samplers[k_samplerNearestClamp]), 0));
+    vec2 sideways = dFdx(uv) * size;
+    vec2 upwards = dFdy(uv) * size;
+
+    float both = dot(sideways, sideways) + dot(upwards, upwards);
+    float area = abs(sideways.x * upwards.y - sideways.y * upwards.x);
+    float longSide = sqrt(0.5 * (both + sqrt(max(both * both - 4.0 * area * area, 0.0))));
+    float shortSide = max(area / max(longSide, 1e-8), longSide / k_mostAnisotropy);
+
+    float level = log2(max(shortSide, 1e-8)) + pc.scene.textureBias;
+    return clamp(-level, 0.0, float(getMissingLevels(tiledTexture)));
+}
+
+vec3 textureDetailColor(Surface surface)
+{
+    MaterialData material = pc.materials.items[inMaterialIndex];
+    vec2 uv = inUv * material.repeat;
+
+    float missing = findMissingDetail(material.baseColorTexture, uv);
+    missing = max(missing, findMissingDetail(material.normalTexture, uv));
+    missing = max(missing, findMissingDetail(material.ormTexture, uv));
+    missing = max(missing, findMissingDetail(material.emissiveTexture, uv));
+
+    vec3 color = missing > 0.0 ? mix(vec3(0.9, 0.7, 0.1), vec3(0.9, 0.05, 0.05), clamp(missing * 0.5, 0.0, 1.0)) : vec3(0.1, 0.6, 0.15);
+    return color * (0.4 + 0.6 * abs(dot(surface.normal, normalize(pc.scene.cameraPosition - inWorldPosition))));
 }
 
 void applyScreenOcclusion(inout Surface surface)
@@ -88,6 +123,7 @@ vec3 shadeMesh()
         case k_debugOcclusion: return vec3(mesh.surface.occlusion);
         case k_debugEmissive: return min(mesh.emissive / k_debugEmissiveWhite, vec3(1.0));
         case k_debugContactShadows: return vec3(contactShadow());
+        case k_debugTextureDetail: return textureDetailColor(mesh.surface);
     }
 
     return shadeLit(mesh);

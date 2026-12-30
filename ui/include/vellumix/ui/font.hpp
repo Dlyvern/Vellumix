@@ -25,6 +25,7 @@ namespace vlx::ui
     {
     public:
         static std::unique_ptr<Font> load(const std::filesystem::path& path, float size, float scale = 1.0f, std::string_view characters = {});
+        static std::filesystem::path getDefaultPath();
         Font(const Font&) = delete;
         Font& operator=(const Font&) = delete;
 

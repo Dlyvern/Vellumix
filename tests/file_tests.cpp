@@ -26,6 +26,8 @@ namespace vlx::tests
         created.name = "Test";
         created.engineVersion = "0.0.1";
         created.defaultScene = "scenes/start.vlxscene";
+        created.icon = "test";
+        created.libraries = {"plugin", "game"};
         created.file = folder.getPath() / "created.vlxproject";
         REQUIRE(project::saveProject(created));
 
@@ -34,12 +36,21 @@ namespace vlx::tests
         CHECK(loaded.name == "Test");
         CHECK(loaded.engineVersion == "0.0.1");
         CHECK(loaded.defaultScene == "scenes/start.vlxscene");
+        CHECK(loaded.icon == "test");
+        CHECK(loaded.libraries == created.libraries);
         CHECK(loaded.file == created.file);
         CHECK(loaded.getAssetsDirectory() == folder.getPath() / "assets");
+
+        loaded.icon.clear();
+        REQUIRE(project::saveProject(loaded));
+        REQUIRE(project::loadProject(created.file, loaded));
+        CHECK(loaded.icon == "");
+        CHECK(loaded.defaultScene == "scenes/start.vlxscene");
 
         const std::filesystem::path newer = folder.write("newer.vlxproject", R"({"formatVersion": 1, "name": "Old name", "engineVersion": "9.0.0", "newSetting": {"value": 42}})");
         REQUIRE(project::loadProject(newer, loaded));
         CHECK(loaded.defaultScene == "");
+        CHECK(loaded.libraries.empty());
 
         loaded.name = "New name";
         REQUIRE(project::saveProject(loaded));
@@ -148,7 +159,7 @@ namespace vlx::tests
         if(value.is_number())
             return {value.get<double>() * 0.5, value.get<double>() * 2.0, value.get<double>() + 1.0};
 
-        return {"off", "low", "medium", "high", "full", "normal", "quality", "fsr", "dlss", "fxaa", "taa", "agx", "clamp", "lit", "roughness"};
+        return {"off", "low", "medium", "high", "full", "normal", "quality", "fsr", "dlss", "fxaa", "taa", "agx", "clamp", "lit", "roughness", "wait", "show_later"};
     }
 
     TEST_CASE("Files: every value written to settings.json is read back")

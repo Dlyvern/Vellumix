@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 namespace vlx::graph
 {
@@ -41,7 +42,7 @@ namespace vlx::editor
         ViewportCapture(const ViewportCapture&) = delete;
         ViewportCapture& operator=(const ViewportCapture&) = delete;
 
-        void addPasses(graph::RenderGraph& graph, graph::TargetHandle viewport);
+        void addPasses(graph::RenderGraph& graph, graph::TargetHandle picture, std::string name);
 
         std::shared_ptr<const Capture> request();
 

@@ -29,6 +29,7 @@ namespace vlx::ui
 
         void open();
         void close();
+        void cancel();
         bool isOpen() const;
 
         std::function<void()> onCancelled;

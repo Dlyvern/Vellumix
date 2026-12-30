@@ -38,6 +38,7 @@ namespace vlx::engine
     {
     public:
         static std::unique_ptr<AutoExposure> create(gpu::Device& device);
+        void preparePipelines(gpu::Device& device) const;
 
         AutoExposure(const AutoExposure&) = delete;
         AutoExposure& operator=(const AutoExposure&) = delete;

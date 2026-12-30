@@ -1,6 +1,7 @@
 #ifndef VLX_EDITOR_MATERIAL_SLOTS_HPP
 #define VLX_EDITOR_MATERIAL_SLOTS_HPP
 
+#include "asset_pictures.hpp"
 #include "property_list.hpp"
 #include "scene_selection.hpp"
 
@@ -22,7 +23,7 @@ namespace vlx::editor
     class MaterialSlots : public ui::Widget
     {
     public:
-        MaterialSlots(SceneSelection& selection, const engine::AssetStore& assets, engine::ModelLoader& models, const engine::assets::AssetDatabase& database);
+        MaterialSlots(SceneSelection& selection, const engine::AssetStore& assets, engine::ModelLoader& models, const engine::assets::AssetDatabase& database, AssetPictures& pictures);
 
         void update();
         bool isEmpty() const;
@@ -46,6 +47,7 @@ namespace vlx::editor
         const engine::AssetStore& m_assets;
         engine::ModelLoader& m_models;
         const engine::assets::AssetDatabase& m_database;
+        AssetPictures& m_pictures;
 
         const engine::Entity m_entity;
         engine::MeshId m_mesh;

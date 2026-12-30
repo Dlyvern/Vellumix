@@ -307,6 +307,8 @@ namespace vlx::editor
         m_budgetNote->setStyle(ui::TextStyle::Dim);
         m_budgetNote->setTooltip("This driver has no VK_EXT_memory_budget.");
         m_allocations = &addValue(content, "Allocations");
+        m_modelTextures = &addValue(content, "Model textures");
+        m_modelTextures->setTooltip("In video memory now, and what they would take with Texture streaming off.");
     }
 
     void StatsView::addRendering(ui::Widget& parent)
@@ -386,6 +388,7 @@ namespace vlx::editor
 
         m_budgetNote->setVisible(!values.memory.hasBudget);
         m_allocations->setText(std::format("{}   {}", values.memory.allocationCount, formatBytes(values.memory.allocatedBytes)));
+        m_modelTextures->setText(std::format("{} of {}", formatBytes(values.textures.loadedBytes), formatBytes(values.textures.fullBytes)));
     }
 
     void StatsView::showRendering()

@@ -2,6 +2,9 @@
 #define VLX_PLATFORM_PROCESS_HPP
 
 #include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
 
 namespace vlx::platform
 {
@@ -12,6 +15,11 @@ namespace vlx::platform
     };
 
     ProcessMemory getProcessMemory();
+
+    std::filesystem::path getExecutablePath();
+    std::filesystem::path getExecutableDirectory();
+
+    std::vector<std::string> getArguments(int argc, char** argv);
 
 } //namespace vlx::platform
 

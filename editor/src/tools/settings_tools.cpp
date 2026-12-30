@@ -17,19 +17,24 @@ namespace vlx::editor::tools
     {
         static const std::map<std::string, std::string> k_notes
         {
-            {"view", "What the viewport shows. occlusion is the darker one of the material's own occlusion and ambient_occlusion. motion is how far every pixel moved since the last frame, red sideways, green up and down, black while the camera stands still. reflections is only the light that surfaces mirror. mirror_rays is what the mirrored rays found in the picture, at full brightness, black where nothing was found or the surface is too rough. bounced_light is the light that comes from other things in the picture, without the colour of the surface it falls on. contact_shadows is only the contact shadows, black on white"},
+            {"view", "What the viewport shows. occlusion is the darker one of the material's own occlusion and ambient_occlusion. motion is how far every pixel moved since the last frame, red sideways, green up and down, black while the camera stands still. reflections is only the light that surfaces mirror. mirror_rays is what the mirrored rays found in the picture, at full brightness, black where nothing was found or the surface is too rough. bounced_light is the light that comes from other things in the picture, without the colour of the surface it falls on. contact_shadows is only the contact shadows, black on white. texture_detail is green where the textures are as sharp as the picture can show, yellow one level and red two or more levels too blurry because texture_streaming has not loaded them yet or texture_memory is too small. local_exposure is how bright the area around every pixel is, orange where local exposure makes it darker, blue where it makes it brighter"},
             {"anti_aliasing", "Smooths the stairs on edges, only in views that show lighting. Default fxaa. taa mixes about 20 frames, so wait 30 frames after a change before a capture. Turn it off to compare with pictures from before it existed"},
             {"sharpness", "Only with anti_aliasing taa or with upscaling. Makes the picture crisp again, 0 is off, default 0.3"},
             {"upscaling", "Draws the scene with fewer pixels, 1.5, 1.7 or 2 times fewer per side, and builds the full picture from the last frames. upscaler picks how. Only in views that show lighting and with a perspective camera. It mixes many frames, so wait 60 frames after a change before a capture. While it is on, anti_aliasing is not used. Default off, keep it off to compare with older pictures"},
             {"upscaler", "Only with upscaling. fsr is AMD FSR 3.1 and works on every card, the default. dlss is NVIDIA DLSS and needs an RTX card. If dlss can not start, this goes back to fsr after one frame, so read it again with settings_get"},
             {"render_scale", "Percent of the viewport size per side, 50 draws a quarter of the pixels and stretches the finished picture. With upscaling, the picture that upscaling builds gets smaller. Only in views that show lighting. A capture keeps the size of the viewport. Default 100, keep it there to compare pictures"},
             {"texture_quality", "The longer side of a model texture is at most 2048 (high), 1024 (normal) or 512 pixels (low), full is no limit and the default. A change reads the textures again, the next tool call waits until they are there"},
+            {"texture_streaming", "Loads only the mipmaps that can be seen from the distance of the camera, in all directions. Standing still the picture is the same as with everything loaded. viewport_capture and viewport_capture_views wait until the textures are sharp. Off keeps everything in video memory"},
+            {"texture_memory", "Only with texture_streaming. MB of video memory for model textures, 0 takes what is free. When it is full, textures outside the picture get softer first, then all others step by step"},
             {"exposure", "EV100. Setting it turns auto_exposure off. Sunny day about 15, sunset about 12, dusk about 8, room with a few lamps 2 to 4. Higher is darker"},
             {"auto_exposure", "The camera adapts to the brightness of the picture, default true. After a change of light or view call frames_wait with until_ready before viewport_capture. Off keeps the exposure of that moment"},
             {"exposure_compensation", "Auto exposure only. +1 is twice as bright"},
             {"exposure_min", "Auto exposure only, EV100. Keeps dark places dark, default 0"},
             {"exposure_max", "Auto exposure only, EV100, default 18"},
             {"exposure_speed", "Auto exposure only. At 3 the camera has adapted after about a second"},
+            {"local_exposure_highlight_contrast", "Below 1, bright areas get darker while the rest of the picture stays, like the street behind a window. Only in the lit view. Default 0.8, 1 is off, below 0.5 looks painted. Set it to 1 to compare with pictures from before it existed"},
+            {"local_exposure_shadow_contrast", "Below 1, dark areas get brighter while the rest of the picture stays, like a room beside a sunny street. Only in the lit view. Default 0.8, 1 is off, below 0.5 looks painted. Set it to 1 to compare with pictures from before it existed"},
+            {"local_exposure_detail_strength", "How strong small differences inside an area are. Above 1 is crisper, below 1 softer, default 1 is off"},
             {"ambient", "Even ambient light in lux, added to the light of the sky. Default 0, so a scene without lights is black. Without a Sky in the scene it is the only ambient light, day about 15000"},
             {"emissive_strength", "Multiplies the glow of every emissive material. Default 1, imported materials glow at 500 cd/m2"},
             {"bloom", "Glow around bright things"},
@@ -75,7 +80,9 @@ namespace vlx::editor::tools
             {"probe_rest", "Probes stop taking pictures once all are up to date and start again when an object or material changes. Light is still worked out every frame. Default true"},
             {"probe_many_bounces", "Light goes on from wall to wall. Default true. Off means sun, lamps and glow bounce once"},
             {"probe_reflections", "Shiny things softly reflect the room around them. Default true. Off means they reflect only the sky, so metal is black in rooms"},
-            {"show_probes", "Draws every probe as a ball in its own light. Red is inside a wall and off, blue has not looked yet"}
+            {"show_probes", "Draws every probe as a ball in its own light. Red is inside a wall and off, blue has not looked yet"},
+            {"compile_shaders_at_start", "Only for the finished game, the editor does not change. true makes the shaders of the first scene while it loads, the default. false makes every shader when it is needed for the first time"},
+            {"shader_not_ready", "What happens in Play and in the finished game when an object needs a shader that is not ready. wait stops the picture until it is ready, the default. show_later goes on and the object appears when it is ready. In both cases log_read shows a warning with the name of the material. Counts from the next Play. While editing the editor always shows objects later"}
         };
 
         tools.add({

@@ -2,6 +2,7 @@
 
 #include "tools/json_convert.hpp"
 
+#include "editor.hpp"
 #include "editor_camera.hpp"
 #include "image.hpp"
 
@@ -18,8 +19,8 @@
 
 namespace vlx::editor::tools
 {
-    ViewCaptureRun::ViewCaptureRun(Desc desc, std::unique_ptr<TestMode::Session> session, EditorCamera& camera, ViewportCapture& capture, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const platform::Window& window, core::ThreadPool& threadPool) :
-    m_desc(std::move(desc)), m_session(std::move(session)), m_camera(camera), m_capture(capture), m_renderGraph(renderGraph), m_sceneRenderer(sceneRenderer), m_window(window), m_threadPool(threadPool)
+    ViewCaptureRun::ViewCaptureRun(Desc desc, std::unique_ptr<TestMode::Session> session, Editor& editor, EditorCamera& camera, ViewportCapture& capture, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const platform::Window& window, core::ThreadPool& threadPool) :
+    m_desc(std::move(desc)), m_session(std::move(session)), m_editor(editor), m_camera(camera), m_capture(capture), m_renderGraph(renderGraph), m_sceneRenderer(sceneRenderer), m_window(window), m_threadPool(threadPool)
     {
 
     }
@@ -89,11 +90,23 @@ namespace vlx::editor::tools
         m_requested.reset();
         m_firstFrame = m_capture.getDrawnFrames();
         m_camera.getCamera() = m_desc.views[m_view].camera;
+
+        m_waitsForTextures = m_desc.settleFrames > 0;
+
+        if(m_waitsForTextures)
+            m_editor.sharpenTextures();
+
         requestWhenSettled();
     }
 
     void ViewCaptureRun::requestWhenSettled()
     {
+        if(m_editor.isSharpeningTextures())
+            return;
+
+        if(std::exchange(m_waitsForTextures, false))
+            m_firstFrame = m_capture.getDrawnFrames();
+
         if(m_capture.getDrawnFrames() >= m_firstFrame + m_desc.settleFrames)
             m_requested = m_capture.request();
     }

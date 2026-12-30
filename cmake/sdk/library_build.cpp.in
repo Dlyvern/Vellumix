@@ -1,0 +1,4 @@
+extern "C" const char* getVellumixBuild()
+{
+    return "VellumixGameLibrary:@configuration@:@headers@;";
+}

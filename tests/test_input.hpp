@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <string_view>
 
 namespace vlx::platform
 {
@@ -24,6 +25,12 @@ namespace vlx::platform
         void release(Key key)
         {
             m_input.onKey(key, false);
+        }
+
+        void type(std::u32string_view text)
+        {
+            for(const char32_t character : text)
+                m_input.onText(character);
         }
 
         void moveMouse(math::Vec2 position)

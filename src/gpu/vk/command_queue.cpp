@@ -40,6 +40,7 @@ namespace vlx::gpu
         vk::BufferPool* bufferPool{nullptr};
         vk::Uploader* uploader{nullptr};
         vk::DeletionQueue* deletions{nullptr};
+        vk::PipelinePool* pipelinePool{nullptr};
         std::array<FrameSlot, k_framesInFlight> slots;
         uint32_t current{0};
         static constexpr uint64_t k_frameMemorySize = 8 * 1024 * 1024;
@@ -142,6 +143,7 @@ namespace vlx::gpu
         impl->bufferPool = device.impl().bufferPool.get();
         impl->uploader = device.impl().uploader.get();
         impl->deletions = device.impl().deletions.get();
+        impl->pipelinePool = device.impl().pipelinePool.get();
 
         try
         {
@@ -249,6 +251,7 @@ namespace vlx::gpu
             m_impl->slots[m_impl->current].runDeletions();
 
         m_impl->fenceWaitMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - waitStart).count();
+        m_impl->pipelinePool->saveWhenQuiet();
 
         CommandList::Impl& commands = m_impl->slots[m_impl->current].commands->impl();
         commands.frameMemoryOffset = 0;

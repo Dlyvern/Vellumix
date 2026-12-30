@@ -1,0 +1,50 @@
+#version 460
+
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "local_exposure.glsl"
+#include "bindless_images.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform PushConstants
+{
+    uint source;
+    uint target;
+    ivec2 cellCount;
+} pc;
+
+const float k_cellWeights[3] = float[](6.0, 4.0, 1.0);
+const float k_sliceWeights[2] = float[](2.0, 1.0);
+
+void main()
+{
+    ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+
+    if(any(greaterThanEqual(texel, pc.cellCount * k_sliceTiles)))
+        return;
+
+    ivec2 tile = texel / pc.cellCount;
+    ivec2 cell = texel - tile * pc.cellCount;
+    int slice = tile.y * k_sliceTiles.x + tile.x;
+    vec2 sum = vec2(0.0);
+    float total = 0.0;
+
+    for(int z = max(slice - 1, 0); z <= min(slice + 1, k_sliceCount - 1); ++z)
+    {
+        for(int y = -2; y <= 2; ++y)
+        {
+            for(int x = -2; x <= 2; ++x)
+            {
+                ivec2 other = clamp(cell + ivec2(x, y), ivec2(0), pc.cellCount - 1);
+                float weight = k_cellWeights[abs(x)] * k_cellWeights[abs(y)] * k_sliceWeights[abs(z - slice)];
+
+                sum += weight * texelFetch(sampler2D(textures[pc.source], samplers[k_samplerNearestClamp]), sliceCorner(pc.cellCount, z) + other, 0).rg;
+                total += weight;
+            }
+        }
+    }
+
+    imageStore(imagesRg16f[pc.target], texel, vec4(sum / total, 0.0, 0.0));
+}

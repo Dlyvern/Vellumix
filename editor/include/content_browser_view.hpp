@@ -2,8 +2,10 @@
 #define VLX_EDITOR_CONTENT_BROWSER_VIEW_HPP
 
 #include "asset_folders.hpp"
+#include "asset_pictures.hpp"
 #include "path_bar.hpp"
 #include "scene_document.hpp"
+#include "shown_pictures.hpp"
 
 #include "engine/assets/asset_database.hpp"
 #include "engine/model_loader.hpp"
@@ -31,7 +33,7 @@ namespace vlx::editor
     class ContentBrowserView : public ui::Widget
     {
     public:
-        ContentBrowserView(engine::assets::AssetDatabase& database, const engine::ModelLoader& models, SceneDocument& document);
+        ContentBrowserView(engine::assets::AssetDatabase& database, const engine::ModelLoader& models, SceneDocument& document, AssetPictures& pictures);
 
         void setProject(const project::Project* project);
         void showItem(const std::filesystem::path& path);
@@ -61,6 +63,7 @@ namespace vlx::editor
         void showFolders();
         void addFolderItem(const std::string& key, ui::TreeItem* parent);
         void showItems();
+        void showPictures();
         void showMarks();
         void showFooter();
         void showPath();
@@ -77,11 +80,13 @@ namespace vlx::editor
         engine::assets::AssetDatabase& m_database;
         const engine::ModelLoader& m_models;
         SceneDocument& m_document;
+        AssetPictures& m_pictures;
         const project::Project* m_project{nullptr};
 
         AssetFolders m_folders;
         std::optional<uint64_t> m_revision;
         std::vector<AssetFolders::Item> m_items;
+        ShownPictures m_shownPictures;
         std::vector<std::string> m_folderKeys;
         std::unordered_map<std::string, ui::TreeItem*> m_folderItems;
 

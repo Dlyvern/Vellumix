@@ -93,6 +93,9 @@ namespace vlx::engine::assets
 
     uint64_t TextureSource::getFileBytes() const
     {
+        if(ready)
+            return ready->getBytes(0);
+
         uint64_t bytes = 0;
 
         for(const std::filesystem::path& file : getFiles())
@@ -126,6 +129,26 @@ namespace vlx::engine::assets
         }
 
         return largest;
+    }
+
+    gpu::TextureTiling TextureSource::findTiling(const AssetDatabase& database) const
+    {
+        bool sideways = false;
+        bool upDown = false;
+
+        for(const std::filesystem::path& file : getFiles())
+        {
+            const gpu::TextureTiling tiling = database.getTextureSettings(file).tiling;
+            sideways |= gpu::repeatsSideways(tiling);
+            upDown |= gpu::repeatsUpDown(tiling);
+        }
+
+        return gpu::makeTiling(sideways, upDown);
+    }
+
+    bool TextureSource::isAlwaysFullSize(const AssetDatabase& database) const
+    {
+        return std::ranges::any_of(getFiles(), [&database](const std::filesystem::path& file) { return database.getTextureSettings(file).alwaysFullSize; });
     }
 
     bool TextureSource::load(TextureData& out) const

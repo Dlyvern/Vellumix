@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 namespace vlx::editor
 {
@@ -105,20 +106,22 @@ namespace vlx::editor
             .describe("How bright the light is. 0 = only the soft light of the room.");
     }
 
-    void PreviewView::open(const engine::assets::MaterialFile& material)
+    void PreviewView::open(const engine::assets::MaterialFile& material, std::shared_ptr<const engine::MaterialProgram> program)
     {
         m_material = material;
+        m_program = std::move(program);
 
         if(m_preview)
-            m_preview->open(m_material);
+            m_preview->open(m_material, m_program);
     }
 
-    void PreviewView::setMaterial(const engine::assets::MaterialFile& material)
+    void PreviewView::setMaterial(const engine::assets::MaterialFile& material, std::shared_ptr<const engine::MaterialProgram> program)
     {
         m_material = material;
+        m_program = std::move(program);
 
         if(m_preview)
-            m_preview->setMaterial(m_material);
+            m_preview->setMaterial(m_material, m_program);
     }
 
     void PreviewView::setRunning(bool running)
@@ -134,7 +137,7 @@ namespace vlx::editor
         }
 
         m_preview = std::make_unique<engine::MaterialPreview>(m_desc.device, m_desc.threadPool, m_desc.database);
-        m_preview->open(m_material);
+        m_preview->open(m_material, m_program);
     }
 
     bool PreviewView::isRunning() const

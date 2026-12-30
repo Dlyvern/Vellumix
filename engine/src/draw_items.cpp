@@ -6,9 +6,24 @@
 
 namespace vlx::engine
 {
+    SectionLevel DrawItem::chooseLevel(float scale, float allowedError) const
+    {
+        SectionLevel chosen{firstIndex, indexCount, 0.0f, groups};
+
+        for(const SectionLevel& level : getLevels())
+        {
+            if(level.error * errorScale * scale > allowedError)
+                break;
+
+            chosen = level;
+        }
+
+        return chosen;
+    }
+
     DrawBatch DrawItems::makeBatch(const DrawItem& item)
     {
-        return {item.geometry, item.isMasked(), item.isMirrored(), item.isDoubleSided(), item.getIndexType(), item.hasSubsurface(), item.sways()};
+        return {item.geometry, item.isMasked(), item.isMirrored(), item.isDoubleSided(), item.getIndexType(), item.hasSubsurface(), item.sways(), item.program};
     }
 
     uint32_t DrawItems::roundToGroups(uint32_t itemCount)
@@ -28,7 +43,10 @@ namespace vlx::engine
 
         std::sort(m_order.begin(), m_order.end(), [items](uint32_t a, uint32_t b)
         {
-            return std::tie(items[a].sortKey, items[a].firstIndex, a) < std::tie(items[b].sortKey, items[b].firstIndex, b);
+            const ProgramId& programA = items[a].program;
+            const ProgramId& programB = items[b].program;
+
+            return std::tie(programA.index, programA.generation, items[a].sortKey, items[a].firstIndex, a) < std::tie(programB.index, programB.generation, items[b].sortKey, items[b].firstIndex, b);
         });
 
         m_batches.clear();
@@ -137,6 +155,12 @@ namespace vlx::engine
         return m_items.size() > k_smallTable + 2 * needed || m_levels.size() > k_fewLevels + 2 * m_neededLevels;
     }
 
+    uint32_t DrawItems::getSlot(uint32_t item) const
+    {
+        const Place& place = m_places[item];
+        return m_batches[place.batch].firstItem + place.slot;
+    }
+
     uint32_t DrawItems::findBatch(const DrawItem& item)
     {
         const DrawBatch wanted = makeBatch(item);
@@ -222,13 +246,13 @@ namespace vlx::engine
     void DrawItems::write(const DrawItem& item, const Place& place)
     {
         constexpr uint32_t k_startsObject = 1;
-        constexpr uint32_t k_transparent = 2;
+        constexpr uint32_t k_translucent = 2;
         constexpr uint32_t k_doubleSided = 4;
         constexpr uint32_t k_sways = 8;
 
         DrawBatch& batch = m_batches[place.batch];
         const uint32_t slot = batch.firstItem + place.slot;
-        const uint32_t flags = (item.section == 0 ? k_startsObject : 0) | (item.isTransparent() ? k_transparent : 0) | (item.isDoubleSided() ? k_doubleSided : 0) | (item.sways() ? k_sways : 0);
+        const uint32_t flags = (item.section == 0 ? k_startsObject : 0) | (item.isTranslucent() ? k_translucent : 0) | (item.isDoubleSided() ? k_doubleSided : 0) | (item.sways() ? k_sways : 0);
 
         m_items[slot] = {item.firstVertex, flags, findFirstLevel(item), item.levelCount + 1};
         m_instances[slot] = {item.objectIndex, item.materialIndex};

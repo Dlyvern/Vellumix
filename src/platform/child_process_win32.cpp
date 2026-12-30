@@ -184,7 +184,7 @@ namespace vlx::platform
 
         if(!input || !log)
         {
-            VLX_ERROR("Failed to open {}, error {}", desc.logFile.string(), GetLastError());
+            VLX_ERROR("Failed to open {}, error {}", core::toUtf8(desc.logFile), GetLastError());
             return nullptr;
         }
 
@@ -209,7 +209,7 @@ namespace vlx::platform
 
         if(!CreateProcessW(desc.executable.c_str(), commandLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, desc.workingDirectory.c_str(), &startup.StartupInfo, &information))
         {
-            VLX_ERROR("Failed to start {}, error {}", desc.executable.string(), GetLastError());
+            VLX_ERROR("Failed to start {}, error {}", core::toUtf8(desc.executable), GetLastError());
             return nullptr;
         }
 

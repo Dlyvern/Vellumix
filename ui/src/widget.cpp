@@ -22,6 +22,11 @@ namespace vlx::ui
         std::erase_if(m_actions, [&action](const std::unique_ptr<Action>& owned) { return owned.get() == &action; });
     }
 
+    const std::vector<std::unique_ptr<Action>>& Widget::getActions() const
+    {
+        return m_actions;
+    }
+
     void Widget::deleteLater()
     {
         m_deleteLater = true;

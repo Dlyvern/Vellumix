@@ -137,4 +137,55 @@ namespace vlx::tests
             CHECK(added.getTransform().position.x == 7.0f);
         }
     }
+
+    TEST_CASE("Undo: steps of objects that are gone are removed, all others stay")
+    {
+        Scene scene("Test");
+        Entity box = scene.createEntity();
+        Entity gone = scene.createEntity();
+        Entity folder = scene.createEntity();
+        History history;
+
+        moveTo(history, box, 1.0f);
+        history.endFrame(false);
+
+        moveTo(history, box, 2.0f);
+        moveTo(history, gone, 2.0f);
+        history.endFrame(false);
+
+        history.setParent(box, folder, "Change Parent");
+        history.endFrame(false);
+
+        SUBCASE("Object and parent")
+        {
+            const uint64_t revision = history.getRevision();
+            gone.destroy();
+            box.setParent({});
+            folder.destroy();
+            history.removeLost();
+            CHECK(history.getRevision() != revision);
+            CHECK(history.getUndoLabel() == "Move");
+
+            history.undo();
+            CHECK(box.getTransform().position.x == 1.0f);
+
+            history.undo();
+            CHECK(box.getTransform().position.x == 0.0f);
+            CHECK_FALSE(history.canUndo());
+        }
+
+        SUBCASE("The step that is still open")
+        {
+            moveTo(history, gone, 3.0f);
+            gone.destroy();
+            history.removeLost();
+            CHECK(history.canUndo());
+
+            moveTo(history, box, 5.0f);
+            history.endFrame(false);
+            history.undo();
+            CHECK(box.getParent() == folder);
+            CHECK(box.getTransform().position.x == 2.0f);
+        }
+    }
 } //namespace vlx::tests

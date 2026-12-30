@@ -1,7 +1,6 @@
 #include "tools/capture_tools.hpp"
 
 #include "tools/camera_view.hpp"
-#include "tools/folder_comparison.hpp"
 #include "tools/json_convert.hpp"
 #include "tools/test_mode.hpp"
 #include "tools/tool_registry.hpp"
@@ -40,7 +39,7 @@ namespace vlx::editor::tools
     {
         tools.add({
             .name = "viewport_capture",
-            .description = "Screenshot of the 3D viewport as PNG, including the selection outline but no panels or gizmo. Works while the editor is in the background, but not while it is minimized.",
+            .description = "Screenshot of the 3D viewport as PNG, including the selection outline but no panels or gizmo. Waits until the textures are sharp. Works while the editor is in the background, but not while it is minimized.",
             .inputSchema = R"({
                 "type": "object",
                 "properties": {
@@ -53,8 +52,16 @@ namespace vlx::editor::tools
                 read(arguments, "max_width", maxWidth);
                 maxWidth = std::max(maxWidth, k_minWidth);
 
-                return ToolResult::deferred([&window, maxWidth, requested = capture.request()]() -> std::optional<ToolResult>
+                editor.sharpenTextures();
+
+                return ToolResult::deferred([&editor, &capture, &window, maxWidth, requested = std::shared_ptr<const ViewportCapture::Capture>()]() mutable -> std::optional<ToolResult>
                 {
+                    if(editor.isSharpeningTextures())
+                        return std::nullopt;
+
+                    if(!requested)
+                        requested = capture.request();
+
                     if(requested->status == ViewportCapture::Status::Pending)
                     {
                         if(window.isMinimized())
@@ -111,7 +118,7 @@ namespace vlx::editor::tools
 
         tools.add({
             .name = "viewport_capture_views",
-            .description = "Save lossless pictures of up to 200 camera views as <name>.png into a folder, for comparing two versions with viewport_compare. They are as large as the viewport, see viewport_set_size. Returns draw calls and visible objects of each captured frame, no picture data. While it runs, time stands still for clouds, wind and scripts, auto exposure, vsync and the frame cap are off, and other clients get a busy error. Camera and settings are put back at the end. Clouds still start at another place after every editor start and light probes depend on the frames before, so turn both off for an exact comparison.",
+            .description = "Save lossless pictures of up to 200 camera views as <name>.png into a folder, for example to compare a level before and after a change. They are as large as the viewport, see viewport_set_size. Returns draw calls and visible objects of each captured frame, no picture data. While it runs, time stands still for clouds, wind and scripts, auto exposure, vsync and the frame cap are off, and other clients get a busy error. Camera and settings are put back at the end. Clouds still start at another place after every editor start and light probes depend on the frames before, so turn both off for an exact comparison.",
             .inputSchema = std::string(R"({
                 "type": "object",
                 "properties": {
@@ -119,7 +126,7 @@ namespace vlx::editor::tools
                     "views": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"type": "object", "properties": {
                         "name": {"type": "string", "description": "File name without .png, letters, digits, _ and -. Default view_000, view_001 and so on"},)") + k_cameraProperties + R"(
                     }}, "description": "What a view leaves out comes from the current camera"},
-                    "settle_frames": {"type": "integer", "minimum": 0, "maximum": 10000, "description": "Frames drawn with the new camera before the captured one, default 6. 0 captures the very first frame after the jump, which shows data that is a frame old"},
+                    "settle_frames": {"type": "integer", "minimum": 0, "maximum": 10000, "description": "Frames drawn with the new camera before the captured one, default 6, counted from when the textures are sharp. 0 captures the very first frame after the jump, which shows data that is a frame old and textures that may still be soft"},
                     "exposure": {"type": "number", "minimum": -6, "maximum": 18, "description": "Fixed EV100 for all views. Required while auto exposure is on, because the pictures could not be repeated otherwise. Sunny day about 15"}
                 },
                 "required": ["folder", "views"]
@@ -148,26 +155,8 @@ namespace vlx::editor::tools
                 options.freezeTime = true;
                 options.exposure = std::clamp(exposure, -6.0f, 18.0f);
 
-                auto run = std::make_shared<ViewCaptureRun>(std::move(desc), testMode.start(options), camera, capture, renderGraph, sceneRenderer, window, threadPool);
+                auto run = std::make_shared<ViewCaptureRun>(std::move(desc), testMode.start(options), editor, camera, capture, renderGraph, sceneRenderer, window, threadPool);
                 return ToolResult::deferred([run = std::move(run)] { return run->update(); });
-            }
-        });
-
-        tools.add({
-            .name = "viewport_compare",
-            .description = "Compare the PNG files of two folders that have the same name, usually from viewport_capture_views of two editor builds. Works on the files only. Returns how many are identical, and for each different one the number of different pixels and the largest difference of a colour channel (1 to 255). Missing files and different sizes are listed as problems.",
-            .inputSchema = R"({
-                "type": "object",
-                "properties": {
-                    "folder_a": {"type": "string", "description": "Absolute path"},
-                    "folder_b": {"type": "string", "description": "Absolute path"}
-                },
-                "required": ["folder_a", "folder_b"]
-            })",
-            .run = [&threadPool](const nlohmann::json& arguments)
-            {
-                auto comparison = std::make_shared<FolderComparison>(readPath(arguments, "folder_a"), readPath(arguments, "folder_b"), threadPool);
-                return ToolResult::deferred([comparison = std::move(comparison)] { return comparison->update(); });
             }
         });
     }

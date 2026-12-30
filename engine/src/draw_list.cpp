@@ -28,6 +28,15 @@ namespace vlx::engine
         swayingMaskedSubsurface = makeSwaying(maskedSubsurface);
     }
 
+    void MeshPipelines::setFragmentShader(const gpu::Shader& shader)
+    {
+        for(gpu::GraphicsPipelineDesc* pipeline : {&opaque, &masked, &subsurface, &maskedSubsurface, &swayingOpaque, &swayingMasked, &swayingSubsurface, &swayingMaskedSubsurface})
+        {
+            if(!pipeline->vertexShader.empty())
+                pipeline->fragmentShader = shader;
+        }
+    }
+
     const gpu::GraphicsPipelineDesc& MeshPipelines::get(bool isMasked, bool hasSubsurface, bool sways) const
     {
         const bool usesSubsurface = hasSubsurface && !subsurface.vertexShader.empty();
@@ -50,7 +59,7 @@ namespace vlx::engine
         using Vertex = assets::PackedVertex;
 
         gpu::GraphicsPipelineDesc desc;
-        desc.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/static_mesh.vert.spv");
+        desc.vertexShader = gpu::loadShader("static_mesh.vert");
         desc.cullMode = gpu::CullMode::Back;
         desc.vertexStride = sizeof(Vertex);
         desc.vertexAttributes =

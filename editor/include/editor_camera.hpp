@@ -16,6 +16,7 @@ namespace vlx::editor
 
         void focus(const math::Vec3& center, float radius);
         void frame(engine::Entity entity, const engine::AssetStore& assets);
+        void visit(const math::Vec3& center, float radius);
         void cancelFocus();
 
         engine::Camera& getCamera();

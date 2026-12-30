@@ -81,10 +81,10 @@ namespace vlx::engine
         const ProbeBlock block = wish.block;
 
         Request request;
-        request.photos = m_streamer.load<Places>({file.getPhotoPath(kind, block)}, priority, [kind, block](std::span<const std::byte> bytes) { return ProbeFile::unpackPhotos(kind, block, bytes); });
+        request.photos = m_streamer.load<Places>(file.getPhotoPlace(kind, block), priority, [kind, block](std::span<const std::byte> bytes) { return ProbeFile::unpackPhotos(kind, block, bytes); });
 
         if(hasLights)
-            request.lights = m_streamer.load<Places>({file.getLightPath(kind, block)}, priority, [kind, block](std::span<const std::byte> bytes) { return ProbeFile::unpackLights(kind, block, bytes); });
+            request.lights = m_streamer.load<Places>(file.getLightPlace(kind, block), priority, [kind, block](std::span<const std::byte> bytes) { return ProbeFile::unpackLights(kind, block, bytes); });
 
         return request;
     }

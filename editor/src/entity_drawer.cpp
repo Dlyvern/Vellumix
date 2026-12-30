@@ -17,7 +17,7 @@ namespace vlx::editor
         constexpr uint32_t k_alphaMaskConstant = 0;
         constexpr uint32_t k_swayConstant = 2;
 
-        pipeline.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/selection_mask.vert.spv");
+        pipeline.vertexShader = gpu::loadShader("selection_mask.vert");
 
         if(pipeline.vertexShader.empty() || pipeline.fragmentShader.empty())
             return nullptr;
@@ -49,6 +49,12 @@ namespace vlx::editor
 
     }
 
+    void EntityDrawer::preparePipelines(gpu::Device& device) const
+    {
+        for(const gpu::GraphicsPipelineDesc& pipeline : m_pipelines)
+            device.preparePipeline(pipeline);
+    }
+
     std::optional<EntityDrawer::Shape> EntityDrawer::findShape(engine::Entity entity) const
     {
         const auto* staticMesh = entity.isValid() ? entity.get<engine::components::StaticMesh>() : nullptr;
@@ -68,8 +74,6 @@ namespace vlx::editor
 
     void EntityDrawer::draw(gpu::CommandList& commands, const math::Mat4& viewProjection, const Shape& shape, uint32_t entityValue)
     {
-        constexpr uint32_t k_noTexture = 0xFFFFFFFFu;
-
         struct PushConstants
         {
             math::Mat4 matrix;
@@ -80,9 +84,11 @@ namespace vlx::editor
             uint64_t objects;
             uint64_t wind;
             uint32_t object;
+            uint32_t padding;
+            math::Vec2 repeat;
         };
 
-        static_assert(offsetof(PushConstants, objects) == 80 && offsetof(PushConstants, object) == 96, "PushConstants must match selection_mask.vert");
+        static_assert(offsetof(PushConstants, objects) == 80 && offsetof(PushConstants, object) == 96 && offsetof(PushConstants, repeat) == 104, "PushConstants must match selection_mask.vert");
 
         const engine::Mesh& mesh = *shape.mesh;
 
@@ -115,11 +121,10 @@ namespace vlx::editor
 
             commands.setCullMode(material && material->doubleSided ? gpu::CullMode::None : gpu::CullMode::Back);
 
-            const gpu::Texture* baseColor = isMasked ? m_assets.get(material->baseColor) : nullptr;
-
-            push.baseColorTexture = baseColor ? baseColor->getIndex() : k_noTexture;
+            push.baseColorTexture = isMasked ? m_assets.getShaderIndex(material->baseColor) : engine::assets::MaterialData::k_noTexture;
             push.alphaCutoff = material ? material->alphaCutoff : 0.5f;
             push.flutter = material ? material->flutter : 0.0f;
+            push.repeat = material ? material->repeat : math::Vec2(1.0f);
 
             commands.pushConstants(&push, sizeof(push));
             commands.drawIndexed(section.indexCount, section.firstIndex, static_cast<int32_t>(mesh.firstVertex));

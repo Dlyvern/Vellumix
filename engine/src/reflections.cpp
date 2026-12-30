@@ -42,6 +42,12 @@ namespace vlx::engine
         return reflections;
     }
 
+    void Reflections::preparePipelines(gpu::Device& device) const
+    {
+        for(const gpu::GraphicsPipelineDesc* pipeline : {&m_tracePipeline, &m_resolvePipeline, &m_blendPipeline, &m_blurPipeline, &m_applyPipeline, &m_viewPipeline})
+            device.preparePipeline(*pipeline);
+    }
+
     void Reflections::createTargets(graph::RenderGraph& graph, const ScreenRays& rays)
     {
         m_graph = &graph;

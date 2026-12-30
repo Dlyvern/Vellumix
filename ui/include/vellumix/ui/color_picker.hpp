@@ -18,6 +18,7 @@ namespace vlx::ui
         explicit ColorPicker(Color color = {});
 
         void setColor(Color color);
+        void open();
 
         Color getColor() const;
         bool isOpen() const;
@@ -42,7 +43,6 @@ namespace vlx::ui
         class HueBar;
         class HexField;
 
-        void open();
         void createPopup();
         void showColor();
         void updateHsv();

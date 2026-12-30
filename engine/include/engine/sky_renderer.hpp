@@ -6,6 +6,7 @@
 #include "engine/scene.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/format.hpp"
 #include "vellumix/gpu/pipeline.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
@@ -54,6 +55,7 @@ namespace vlx::engine
     {
     public:
         static std::unique_ptr<SkyRenderer> create(gpu::Format colorFormat);
+        void preparePipelines(gpu::Device& device) const;
 
         SkyRenderer(const SkyRenderer&) = delete;
         SkyRenderer& operator=(const SkyRenderer&) = delete;
@@ -79,6 +81,7 @@ namespace vlx::engine
 
         void setHazeSaving(bool enabled);
         uint32_t getHazeTexture() const;
+        uint64_t getHazeData() const;
 
         static constexpr uint32_t k_environmentLevels = 5;
 
@@ -167,6 +170,7 @@ namespace vlx::engine
         bool m_visible{true};
         bool m_savesHaze{false};
         bool m_hazeSaved{false};
+        bool m_hazeDrawn{false};
         bool m_warnedExtraSkies{false};
     };
 } //namespace vlx::engine

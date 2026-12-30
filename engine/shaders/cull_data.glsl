@@ -10,14 +10,13 @@ const uint k_itemsPerGroup = 64u;
 const uint k_maxPlanes = 12u;
 
 const uint k_startsObject = 1u;
-const uint k_transparent = 2u;
+const uint k_translucent = 2u;
 const uint k_doubleSided = 4u;
 const uint k_sways = 8u;
 
 const uint k_slotsPerGroup = 64u;
 
-const uint k_onlyLightBlockers = 1u;
-const uint k_onlyMovedObjects = 2u;
+const uint k_onlyMovedObjects = 1u;
 
 struct Bounds
 {

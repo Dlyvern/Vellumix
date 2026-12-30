@@ -18,8 +18,6 @@ namespace vlx::ui
 
     private:
         static math::Vec4 toVector(Color color);
-        static math::Vec3 toLinear(math::Vec3 color);
-        static math::Vec3 toSrgb(math::Vec3 color);
 
         static math::Vec4 sampleSource(const DrawSource& source, math::Vec2 uv);
         static float getCoverage(float pixels);

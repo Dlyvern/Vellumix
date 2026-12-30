@@ -1,0 +1,82 @@
+#version 460
+
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "local_exposure.glsl"
+#include "bindless_images.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform PushConstants
+{
+    uint source;
+    uint target;
+    ivec2 cellCount;
+    uint averages;
+} pc;
+
+const uint k_looksPerSide = 4u;
+const float k_looksPerCellSide = 32.0;
+const float k_weightSteps = 256.0;
+const float k_brightnessSteps = 8191.0;
+const float k_mostColor = 65000.0;
+
+shared uint weights[k_sliceCount];
+shared uint brightnessSums[k_sliceCount];
+
+void main()
+{
+    ivec2 cell = ivec2(gl_WorkGroupID.xy);
+    uint index = gl_LocalInvocationIndex;
+
+    if(index < uint(k_sliceCount))
+    {
+        weights[index] = 0u;
+        brightnessSums[index] = 0u;
+    }
+
+    barrier();
+
+    for(uint y = 0u; y < k_looksPerSide; ++y)
+    {
+        for(uint x = 0u; x < k_looksPerSide; ++x)
+        {
+            vec2 look = vec2(gl_LocalInvocationID.xy * k_looksPerSide + uvec2(x, y)) + 0.5;
+            vec2 uv = (vec2(cell) + look / k_looksPerCellSide) / vec2(pc.cellCount);
+            vec3 color = textureLod(sampler2D(textures[pc.source], samplers[k_samplerLinearClamp]), uv, 0.0).rgb;
+
+            float brightness = findBrightness(min(max(color, vec3(0.0)), vec3(k_mostColor)));
+            float slice = brightness * float(k_sliceCount - 1);
+            int lower = min(int(slice), k_sliceCount - 2);
+            uint upperWeight = uint((slice - float(lower)) * k_weightSteps + 0.5);
+            uint lowerWeight = uint(k_weightSteps) - upperWeight;
+            uint steps = uint(brightness * k_brightnessSteps + 0.5);
+
+            atomicAdd(weights[lower], lowerWeight);
+            atomicAdd(brightnessSums[lower], lowerWeight * steps);
+            atomicAdd(weights[lower + 1], upperWeight);
+            atomicAdd(brightnessSums[lower + 1], upperWeight * steps);
+        }
+    }
+
+    barrier();
+
+    const float k_allWeight = k_looksPerCellSide * k_looksPerCellSide * k_weightSteps;
+
+    if(index < uint(k_sliceCount))
+    {
+        vec2 value = vec2(float(brightnessSums[index]) / k_brightnessSteps, float(weights[index])) / k_allWeight;
+        imageStore(imagesRg16f[pc.target], sliceCorner(pc.cellCount, int(index)) + cell, vec4(value, 0.0, 0.0));
+    }
+
+    if(index == 0u)
+    {
+        float sum = 0.0;
+
+        for(int slice = 0; slice < k_sliceCount; ++slice)
+            sum += float(brightnessSums[slice]);
+
+        imageStore(imagesR16f[pc.averages], cell, vec4(sum / k_brightnessSteps / k_allWeight, 0.0, 0.0, 0.0));
+    }
+}

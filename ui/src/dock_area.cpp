@@ -388,7 +388,9 @@ namespace vlx::ui
         {
             if(panel.isVisible())
             {
-                closeByUser(panel);
+                if(panel.isClosable())
+                    closeByUser(panel);
+
                 return;
             }
 

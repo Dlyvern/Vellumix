@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <format>
 #include <utility>
 
@@ -35,7 +36,6 @@ namespace vlx::editor
 
     void LoadingCard::run(const std::stop_token& stop)
     {
-        constexpr const char* k_fontPath = VLX_EDITOR_FONT_DIR "/Roboto-Medium.ttf";
         constexpr const char* k_ellipsis = "\xE2\x80\xA6";
         constexpr uint32_t k_width = 480;
         constexpr uint32_t k_height = 180;
@@ -64,9 +64,10 @@ namespace vlx::editor
         picture.setSize(math::Vec2(k_pictureSize));
         picture.setPlaceholder(m_desc.title);
 
-        const auto font = ui::Font::load(k_fontPath, k_fontSize, scale);
-        const auto titleFont = ui::Font::load(k_fontPath, k_titleFontSize, scale, m_desc.title + k_ellipsis);
-        const auto letterFont = ui::Font::load(k_fontPath, k_letterFontSize, scale, picture.getPlaceholderLetter());
+        const std::filesystem::path fontPath = ui::Font::getDefaultPath();
+        const auto font = ui::Font::load(fontPath, k_fontSize, scale);
+        const auto titleFont = ui::Font::load(fontPath, k_titleFontSize, scale, m_desc.title + k_ellipsis);
+        const auto letterFont = ui::Font::load(fontPath, k_letterFontSize, scale, picture.getPlaceholderLetter());
 
         if(!font || !titleFont || !letterFont)
             return;

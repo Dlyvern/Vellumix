@@ -2,6 +2,7 @@
 #define VLX_ENGINE_ASSETS_TEXTURE_CACHE_HPP
 
 #include "assets/binary_file.hpp"
+#include "assets/texture_file.hpp"
 #include "assets/texture_compressor.hpp"
 #include "assets/texture_source.hpp"
 
@@ -35,6 +36,7 @@ namespace vlx::engine::assets
         bool load(const TextureCacheKey& key, TextureData& out) const;
         bool loadSmall(const TextureCacheKey& key, uint32_t largestSide, TextureData& out) const;
         bool save(const TextureCacheKey& key, const TextureData& texture) const;
+        std::optional<TextureFile> find(const TextureCacheKey& key) const;
         size_t removeOutdated() const;
 
     private:

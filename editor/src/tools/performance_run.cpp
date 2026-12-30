@@ -17,7 +17,7 @@
 
 namespace vlx::editor::tools
 {
-    PerformanceRun::PerformanceRun(Desc desc, std::unique_ptr<TestMode::Session> session, const Editor& editor, EditorCamera& camera, const ViewportCapture& capture, const graph::RenderGraph& renderGraph, const core::CpuProfiler& profiler, const platform::Window& window) :
+    PerformanceRun::PerformanceRun(Desc desc, std::unique_ptr<TestMode::Session> session, Editor& editor, EditorCamera& camera, const ViewportCapture& capture, const graph::RenderGraph& renderGraph, const core::CpuProfiler& profiler, const platform::Window& window) :
     m_desc(std::move(desc)), m_session(std::move(session)), m_editor(editor), m_camera(camera), m_capture(capture), m_renderGraph(renderGraph), m_profiler(profiler), m_window(window)
     {
 
@@ -35,7 +35,17 @@ namespace vlx::editor::tools
             return std::nullopt;
         }
 
+        if(m_editor.isSharpeningTextures())
+            return std::nullopt;
+
         const uint64_t drawn = m_capture.getDrawnFrames();
+
+        if(std::exchange(m_waitsForTextures, false))
+        {
+            m_firstFrame = drawn;
+            m_lastFrame = drawn;
+            return std::nullopt;
+        }
 
         if(drawn == m_lastFrame)
             return std::nullopt;
@@ -78,6 +88,8 @@ namespace vlx::editor::tools
         m_firstFrame = m_capture.getDrawnFrames();
         m_lastFrame = m_firstFrame;
         placeCamera(0);
+        m_editor.sharpenTextures();
+        m_waitsForTextures = true;
     }
 
     void PerformanceRun::placeCamera(int64_t frame)

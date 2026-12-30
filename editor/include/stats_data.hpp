@@ -6,6 +6,7 @@
 
 #include "engine/scene.hpp"
 #include "engine/scene_renderer.hpp"
+#include "engine/texture_streaming.hpp"
 #include "vellumix/core/profiler.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/stats.hpp"
@@ -14,6 +15,11 @@
 
 #include <chrono>
 #include <cstdint>
+
+namespace vlx::engine
+{
+    class ModelLoader;
+}
 
 namespace vlx::editor
 {
@@ -26,13 +32,14 @@ namespace vlx::editor
             gpu::MemoryStats memory;
             platform::ProcessMemory process;
             engine::SceneRenderer::Stats rendering;
+            engine::TextureStreamingStats textures;
             float cpuWorkMs{0.0f};
             float waitMs{0.0f};
             uint32_t entityCount{0};
             uint32_t staticMeshCount{0};
         };
 
-        StatsData(const gpu::Device& device, const graph::RenderGraph& renderGraph, const core::CpuProfiler& profiler);
+        StatsData(const gpu::Device& device, const graph::RenderGraph& renderGraph, const core::CpuProfiler& profiler, const engine::ModelLoader& models);
 
         void setScene(engine::Scene* scene);
         void setSceneRenderer(const engine::SceneRenderer* sceneRenderer);
@@ -52,6 +59,7 @@ namespace vlx::editor
         const gpu::Device& m_device;
         const graph::RenderGraph& m_renderGraph;
         const core::CpuProfiler& m_profiler;
+        const engine::ModelLoader& m_models;
         engine::Scene* m_scene{nullptr};
         const engine::SceneRenderer* m_sceneRenderer{nullptr};
 

@@ -1,5 +1,7 @@
 #include "engine/motion_vectors.hpp"
 
+#include "screen_motion.hpp"
+
 #include "vellumix/gpu/shader_file.hpp"
 #include "vellumix/graph/render_graph.hpp"
 
@@ -18,15 +20,15 @@ namespace vlx::engine
     std::unique_ptr<MotionVectors> MotionVectors::create(gpu::Format outputFormat)
     {
         gpu::GraphicsPipelineDesc pipeline;
-        pipeline.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
-        pipeline.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/motion_vectors.frag.spv");
+        pipeline.vertexShader = gpu::loadShader("fullscreen.vert");
+        pipeline.fragmentShader = gpu::loadShader("motion_vectors.frag");
 
         pipeline.colorFormat = gpu::Format::RG16Sfloat;
         pipeline.depthTest = false;
         pipeline.depthWrite = false;
 
         gpu::GraphicsPipelineDesc view = pipeline;
-        view.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/motion_view.frag.spv");
+        view.fragmentShader = gpu::loadShader("motion_view.frag");
         view.colorFormat = outputFormat;
 
         if(pipeline.vertexShader.empty() || pipeline.fragmentShader.empty() || view.fragmentShader.empty())
@@ -36,6 +38,12 @@ namespace vlx::engine
         motionVectors->m_pipeline = std::move(pipeline);
         motionVectors->m_viewPipeline = std::move(view);
         return motionVectors;
+    }
+
+    void MotionVectors::preparePipelines(gpu::Device& device) const
+    {
+        device.preparePipeline(m_pipeline);
+        device.preparePipeline(m_viewPipeline);
     }
 
     void MotionVectors::addPasses(graph::RenderGraph& graph, graph::TargetHandle depth)
@@ -51,12 +59,14 @@ namespace vlx::engine
         graph.addPass(std::move(pass));
     }
 
-    void MotionVectors::addViewPass(graph::RenderGraph& graph, graph::TargetHandle output)
+    void MotionVectors::addViewPass(graph::RenderGraph& graph, graph::TargetHandle output, const ScreenMotion& screenMotion)
     {
+        m_screenMotion = &screenMotion;
+
         auto pass = std::make_unique<graph::RenderGraphPass>();
         pass->name = "Motion view";
         pass->color = output;
-        pass->reads = {m_motion};
+        pass->reads = screenMotion.getReadTargets();
         pass->execute = [this](gpu::CommandList& commands) { renderView(commands); };
         graph.addPass(std::move(pass));
     }
@@ -123,7 +133,7 @@ namespace vlx::engine
         if(!m_camera || !m_visible)
             return;
 
-        const uint32_t motionTexture = m_graph->getTextureIndex(m_motion);
+        const uint32_t motionTexture = m_graph->getTextureIndex(m_screenMotion->getMotion());
 
         commands.bindPipeline(m_viewPipeline);
         commands.pushConstants(&motionTexture, sizeof(motionTexture));

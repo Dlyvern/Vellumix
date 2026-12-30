@@ -172,6 +172,64 @@ namespace vlx::tests
         CHECK(loaded.textureSettings.maximumSize == 1);
     }
 
+    TEST_CASE("Assets: the tiling of a texture comes back and is only written when it is not the ordinary one")
+    {
+        using gpu::TextureTiling;
+
+        const TestFolder folder;
+        const std::filesystem::path wood = folder.write("assets/wood.png", "wood");
+        const std::filesystem::path meta = engine::assets::getMetaPath(wood);
+
+        AssetDatabase database;
+        REQUIRE(database.scan(folder.getPath() / "assets"));
+
+        const auto writesTiling = [&meta]
+        {
+            std::ifstream file(meta);
+            return std::string(std::istreambuf_iterator<char>(file), {}).find("tiling") != std::string::npos;
+        };
+
+        for(const TextureTiling tiling : {TextureTiling::OnlySideways, TextureTiling::OnlyUpDown, TextureTiling::Off, TextureTiling::Repeat})
+        {
+            CAPTURE(static_cast<int>(tiling));
+            REQUIRE(database.setTextureSettings(wood, {.maximumSize = 512, .tiling = tiling}));
+            CHECK(writesTiling() == (tiling != TextureTiling::Repeat));
+
+            AssetMeta loaded;
+            REQUIRE(engine::assets::loadAssetMeta(meta, loaded));
+            CHECK(loaded.textureSettings == TextureSettings{.maximumSize = 512, .tiling = tiling});
+        }
+
+        AssetMeta loaded;
+        folder.write("assets/wood.png.vlxmeta", R"({"formatVersion": 1, "id": "0000000000000001", "flipGreen": true, "tiling": "diagonal"})");
+        REQUIRE(engine::assets::loadAssetMeta(meta, loaded));
+        CHECK(loaded.textureSettings == TextureSettings{.flipGreen = true});
+    }
+
+    TEST_CASE("Assets: a texture that always has its full size comes back and is only written when it is set")
+    {
+        const TestFolder folder;
+        const std::filesystem::path sign = folder.write("assets/sign.png", "sign");
+        const std::filesystem::path meta = engine::assets::getMetaPath(sign);
+
+        AssetDatabase database;
+        REQUIRE(database.scan(folder.getPath() / "assets"));
+
+        for(const bool alwaysFullSize : {true, false})
+        {
+            CAPTURE(alwaysFullSize);
+            REQUIRE(database.setTextureSettings(sign, {.maximumSize = 512, .alwaysFullSize = alwaysFullSize}));
+
+            std::ifstream file(meta);
+            const std::string text(std::istreambuf_iterator<char>(file), {});
+            CHECK((text.find("alwaysFullSize") != std::string::npos) == alwaysFullSize);
+
+            AssetMeta loaded;
+            REQUIRE(engine::assets::loadAssetMeta(meta, loaded));
+            CHECK(loaded.textureSettings == TextureSettings{.maximumSize = 512, .alwaysFullSize = alwaysFullSize});
+        }
+    }
+
     TEST_CASE("Assets: a texture outside of the project gets no ID")
     {
         const TestFolder folder;

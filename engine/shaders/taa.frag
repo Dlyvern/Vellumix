@@ -17,9 +17,11 @@ layout(push_constant) uniform PushConstants
     uint historyTexture;
     vec2 jitter;
     float historyScale;
+    uint doubtTexture;
 } pc;
 
 const float k_maxFrames = 20.0;
+const float k_fewestFrames = 4.0;
 const float k_filterFalloff = 2.29;
 const float k_allowedSpread = 1.25;
 const float k_stillTrust = 0.5;
@@ -91,8 +93,16 @@ void main()
         vec3 spread = sqrt(max(meanSquare - mean * mean, vec3(0.0))) * k_allowedSpread;
         vec3 clipped = clipToBox(history.rgb, max(lowest, mean - spread), min(highest, mean + spread));
         float still = 1.0 - clamp(length(motion) / k_stillPixels, 0.0, 1.0);
+        float mostFrames = k_maxFrames;
 
-        frames = min(round(history.a * k_maxFrames), k_maxFrames - 1.0);
+        if(pc.doubtTexture != k_noTexture)
+        {
+            float doubt = max(texelFetch(textures[pc.doubtTexture], pixel, 0).r, texelFetch(textures[pc.doubtTexture], closestPixel, 0).r);
+            mostFrames = mix(k_maxFrames, k_fewestFrames, doubt);
+            still *= 1.0 - doubt;
+        }
+
+        frames = min(round(history.a * k_maxFrames), mostFrames - 1.0);
         blended = mix(mix(clipped, history.rgb, still * k_stillTrust), current, 1.0 / (frames + 1.0));
     }
 

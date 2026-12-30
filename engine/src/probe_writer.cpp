@@ -23,6 +23,11 @@ namespace vlx::engine
             m_steps.push_back({std::move(changes), lighting});
     }
 
+    void ProbeWriter::addFill(ProbeFillResult fill)
+    {
+        m_fill = std::move(fill);
+    }
+
     void ProbeWriter::copyTo(const ProbeFile& file)
     {
         m_steps.push_back({.copyTo = file});
@@ -74,7 +79,7 @@ namespace vlx::engine
 
     bool ProbeWriter::isBusy() const
     {
-        return m_job || !m_steps.empty() || m_wantsIndex;
+        return m_job || !m_steps.empty() || m_wantsIndex || m_fill;
     }
 
     void ProbeWriter::forgetFailure()
@@ -148,6 +153,7 @@ namespace vlx::engine
         }
 
         m_steps.clear();
+        m_fill.reset();
         m_wantsIndex = false;
     }
 
@@ -155,7 +161,7 @@ namespace vlx::engine
     {
         const bool isIndexOld = index.getRevision() != m_savedRevision;
 
-        if(m_steps.empty() && !(m_wantsIndex && isIndexOld))
+        if(m_steps.empty() && !(m_wantsIndex && isIndexOld) && !m_fill)
         {
             m_wantsIndex = false;
             return;
@@ -178,6 +184,10 @@ namespace vlx::engine
 
                 if(job.blocks.empty())
                     return;
+            }
+            else
+            {
+                job.fill = std::exchange(m_fill, std::nullopt);
             }
 
             job.removesOldBlocks = std::exchange(m_replacesEverything, false);
@@ -232,7 +242,7 @@ namespace vlx::engine
         if(job.copyFrom && !job.copyFrom->copyTo(job.file))
             return {Result::Failed};
 
-        if(job.index && !job.file.writeIndex(*job.index))
+        if((job.index && !job.file.writeIndex(*job.index)) || (job.fill && !job.file.writeFill(*job.fill)))
             return {job.file.hasRoom() ? Result::Failed : Result::DiskFull};
 
         if(job.removesOldBlocks)

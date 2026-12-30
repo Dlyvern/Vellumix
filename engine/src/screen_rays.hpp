@@ -4,6 +4,7 @@
 #include "engine/camera.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/format.hpp"
 #include "vellumix/gpu/pipeline.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
@@ -72,6 +73,7 @@ namespace vlx::engine
 
         static std::unique_ptr<ScreenRays> create();
         static gpu::GraphicsPipelineDesc makePipeline(const char* fragmentShader, gpu::Format colorFormat);
+        void preparePipelines(gpu::Device& device) const;
 
         void createTargets(graph::RenderGraph& graph, graph::TargetHandle color, graph::TargetHandle depth, const SceneSurface& surface);
         void setMotion(graph::TargetHandle motion);

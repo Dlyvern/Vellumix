@@ -18,16 +18,16 @@
 
 namespace vlx::editor::tools
 {
-    void addFrameTools(ToolRegistry& tools, TestMode& testMode, const Editor& editor, EditorCamera& camera, const ViewportCapture& capture, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const core::CpuProfiler& profiler, const platform::Window& window)
+    void addFrameTools(ToolRegistry& tools, TestMode& testMode, Editor& editor, EditorCamera& camera, const ViewportCapture& capture, const graph::RenderGraph& renderGraph, const engine::SceneRenderer& sceneRenderer, const core::CpuProfiler& profiler, const platform::Window& window)
     {
         tools.add({
             .name = "frames_wait",
-            .description = "Wait until a number of frames is drawn, or until the picture has settled: all light probes are ready, light_probes_fill is done and auto exposure has adapted. Models and pipelines need no waiting, they are finished when their call returns. Frames are drawn at full speed while it waits.",
+            .description = "Wait until a number of frames is drawn, or until the picture has settled: all textures are as sharp as this camera needs them, the shaders of all materials are compiled, all light probes are ready, light_probes_fill is done and auto exposure has adapted. Models and pipelines need no waiting, they are finished when their call returns. Frames are drawn at full speed while it waits.",
             .inputSchema = R"({
                 "type": "object",
                 "properties": {
                     "frames": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "Frames to draw at least, default 1"},
-                    "until_ready": {"type": "boolean", "description": "Also wait for light probes and auto exposure, default false"},
+                    "until_ready": {"type": "boolean", "description": "Also wait for textures, material shaders, light probes and auto exposure, default false"},
                     "timeout_seconds": {"type": "number", "minimum": 0.1, "maximum": 600, "description": "Default 60. When it runs out the answer has timed_out true and names what is unfinished"}
                 }
             })",

@@ -1,6 +1,7 @@
 #include "vellumix/ui/root.hpp"
 
 #include "vellumix/ui/canvas.hpp"
+#include "vellumix/ui/dialog.hpp"
 #include "vellumix/ui/font.hpp"
 #include "vellumix/ui/key_event.hpp"
 #include "vellumix/ui/popup.hpp"
@@ -73,17 +74,19 @@ namespace vlx::ui
         if(m_pressed && m_canStartDrag && isFurther(mouse, m_lastClickPosition, k_dragDistance))
             startDrag(*m_pressed);
 
-        Widget* hovered = m_drag ? nullptr : target;
+        Widget* hovered = m_drag || m_middlePressed ? nullptr : target;
         const bool hoverChanged = hovered != m_hovered;
         setHovered(hovered);
 
         if(m_drag)
             dragOver(target);
+        else if(m_middlePressed && mouseMoved)
+            m_middlePressed->onMiddleMove(toLocal(*m_middlePressed, mouse));
         else if(mouseMoved || hoverChanged || scrolled)
             if(Widget* receiver = m_pressed ? m_pressed : m_hovered)
                 receiver->onMouseMove(toLocal(*receiver, mouse));
 
-        if(input.wasPressed(platform::MouseButton::Left))
+        if(input.wasPressed(platform::MouseButton::Left) && !m_middlePressed)
         {
             const bool dismisses = !target && !m_popups.empty();
             const bool hitsHost = target && !m_popups.empty() && !findPopup(target);
@@ -112,7 +115,7 @@ namespace vlx::ui
             pressed->onMouseRelease(pressed == target);
         }
 
-        if(input.wasPressed(platform::MouseButton::Right) && !m_drag)
+        if(input.wasPressed(platform::MouseButton::Right) && !m_drag && !m_middlePressed)
         {
             hideTooltip();
             closePopupsAbove(target);
@@ -127,6 +130,12 @@ namespace vlx::ui
 
             m_rightPressed = nullptr;
         }
+
+        if(input.wasPressed(platform::MouseButton::Middle) && !isHolding())
+            pressMiddle(input);
+
+        if(input.wasReleased(platform::MouseButton::Middle) && m_middlePressed)
+            std::exchange(m_middlePressed, nullptr)->onMiddleRelease();
 
         if(!input.getTypedText().empty())
             findKeyReceiver().onText(input.getTypedText());
@@ -157,6 +166,11 @@ namespace vlx::ui
     void Root::closePopups()
     {
         closePopupsAbove(nullptr);
+    }
+
+    Dialog* Root::findOpenDialog()
+    {
+        return dynamic_cast<Dialog*>(findFocusTrap(*this));
     }
 
     void Root::requestRedraw()
@@ -438,6 +452,24 @@ namespace vlx::ui
                 return;
     }
 
+    void Root::pressMiddle(const platform::Input& input)
+    {
+        hideTooltip();
+        closePopupsAbove(findTarget(input));
+
+        Widget* widget = findTarget(input);
+
+        while(widget && !widget->onMiddlePress(toLocal(*widget, m_mouse)))
+            widget = widget->isPopup() ? nullptr : widget->m_parent;
+
+        m_middlePressed = widget;
+    }
+
+    bool Root::isHolding() const
+    {
+        return m_pressed || m_rightPressed || m_middlePressed || m_drag;
+    }
+
     void Root::collectFocusable(Widget& widget, std::vector<Widget*>& result)
     {
         if(!widget.m_visible || !widget.m_enabled || widget.m_deleteLater)
@@ -705,7 +737,7 @@ namespace vlx::ui
 
     bool Root::sendKey(const KeyEvent& event)
     {
-        const bool canAct = !m_pressed && !m_rightPressed && !m_drag;
+        const bool canAct = !isHolding();
         const Shortcut shortcut{event.key, m_modifiers};
 
         for(Widget* widget = &findKeyReceiver(); widget; widget = widget->m_parent)
@@ -767,6 +799,9 @@ namespace vlx::ui
 
         if(m_rightPressed == &widget)
             m_rightPressed = nullptr;
+
+        if(m_middlePressed == &widget)
+            m_middlePressed = nullptr;
 
         if(m_lastClicked == &widget)
             m_lastClicked = nullptr;

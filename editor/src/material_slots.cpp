@@ -16,7 +16,7 @@ namespace vlx::editor
     using engine::components::OwnMaterials;
     using engine::components::StaticMesh;
 
-    MaterialSlots::MaterialSlots(SceneSelection& selection, const engine::AssetStore& assets, engine::ModelLoader& models, const engine::assets::AssetDatabase& database) : m_selection(selection), m_assets(assets), m_models(models), m_database(database), m_entity(selection.getEntity())
+    MaterialSlots::MaterialSlots(SceneSelection& selection, const engine::AssetStore& assets, engine::ModelLoader& models, const engine::assets::AssetDatabase& database, AssetPictures& pictures) : m_selection(selection), m_assets(assets), m_models(models), m_database(database), m_pictures(pictures), m_entity(selection.getEntity())
     {
         setLayout({ui::Direction::Column});
     }
@@ -78,7 +78,7 @@ namespace vlx::editor
         auto& choice = content.add<ui::Button>("");
         choice.setStretch(1.0f);
 
-        auto& picker = choice.add<MaterialPicker>(m_database);
+        auto& picker = choice.add<MaterialPicker>(m_database, m_pictures);
         picker.onPicked = [this, modelMaterial, name](const std::filesystem::path& file) { choose(modelMaterial, name, file); };
 
         choice.onClicked = [this, modelMaterial, name, &picker]
@@ -102,9 +102,10 @@ namespace vlx::editor
         back.setTooltip(isPrimitive ? "Back to the default material" : "Back to the material of the model");
         back.onClicked = [this, name] { reset(name); };
 
-        row.onUpdate = [this, modelMaterial, name, isPrimitive, &choice, &open, &back]
+        row.onUpdate = [this, modelMaterial, name, isPrimitive, &choice, &picker, &open, &back]
         {
             const bool hasFile = findFile(modelMaterial, name).has_value();
+            picker.update();
 
             choice.setText(getText(modelMaterial, name, isPrimitive));
             choice.setTooltip(choice.getText() + "\nClick to use another material for this object only");

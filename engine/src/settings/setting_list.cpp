@@ -13,12 +13,18 @@ namespace vlx::engine
         using Occlusion = AmbientOcclusionSettings;
         using Contact = ContactShadowSettings;
         using Mirrors = ReflectionSettings;
+        using Local = LocalExposureSettings;
 
         static const std::vector<std::string> k_qualities{"low", "medium", "high"};
         static const std::vector<std::string> k_details{"full", "high", "normal", "low"};
 
         static const std::vector<SettingSection> k_sections
         {
+            {"Window", SettingScope::Game, "",
+            {
+                Setting::options("window_mode", {"fullscreen", "window"}, [](auto& s) -> auto& { return s.window.mode; }, "How the game opens. fullscreen fills the whole screen in the resolution of the screen."),
+                Setting::size("resolution", 320, 16384, [](auto& s) -> auto& { return s.window.resolution; }, "Size of the window in pixels, only for window_mode = window. Never larger than the screen. For fewer pixels in fullscreen use render_scale or upscaling.")
+            }},
             {"Display", SettingScope::Everywhere, "",
             {
                 Setting::toggle("vsync", [](auto& s) -> auto& { return s.vsync; }, "Waits for the monitor before a picture is shown: no tearing."),
@@ -49,7 +55,9 @@ namespace vlx::engine
             {"Detail", SettingScope::Everywhere, "detail_level",
             {
                 Setting::options("model_detail", k_details, [](auto& s) -> auto& { return s.modelDetail; }, "When far away models switch to simpler versions. full = never, slow in big scenes."),
-                Setting::options("texture_quality", k_details, [](auto& s) -> auto& { return s.textureQuality; }, "Largest textures: high = 2048 pixels, normal = 1024, low = 512, full = no limit. Lower needs less video memory.")
+                Setting::options("texture_quality", k_details, [](auto& s) -> auto& { return s.textureQuality; }, "Largest textures: high = 2048 pixels, normal = 1024, low = 512, full = no limit. Lower needs less video memory."),
+                Setting::toggle("texture_streaming", [](auto& s) -> auto& { return s.textureStreaming.enabled; }, "Loads only the detail of a texture that can be seen from where the camera is. off = everything stays loaded."),
+                Setting::range("texture_memory", 0.0f, 65536.0f, [](auto& s) -> auto& { return s.textureStreaming.memoryMegabytes; }, "Most MB of video memory for textures with texture_streaming, 0 = as much as is free.")
             }},
             {"Shadows", SettingScope::Everywhere, "shadow_level",
             {
@@ -106,6 +114,9 @@ namespace vlx::engine
                 Setting::range("exposure_min", -6.0f, 18.0f, [](auto& s) -> auto& { return s.autoExposure.minimum; }, "auto_exposure does not go below this, so dark places stay dark."),
                 Setting::range("exposure_max", -6.0f, 18.0f, [](auto& s) -> auto& { return s.autoExposure.maximum; }, "auto_exposure does not go above this. Never below exposure_min."),
                 Setting::range("exposure_speed", 0.1f, 20.0f, [](auto& s) -> auto& { return s.autoExposure.speed; }, "How fast auto_exposure adapts, 3 = about a second."),
+                Setting::range("local_exposure_highlight_contrast", 0.0f, 1.0f, [](auto& s) -> auto& { return s.localExposure.highlightContrast; }, "Below 1, bright areas get calmer, like the street behind a window. 1 = off."),
+                Setting::range("local_exposure_shadow_contrast", 0.0f, 1.0f, [](auto& s) -> auto& { return s.localExposure.shadowContrast; }, "Below 1, dark areas get brighter, like a room beside a sunny street. 1 = off."),
+                Setting::range("local_exposure_detail_strength", 0.0f, Local::k_mostDetail, [](auto& s) -> auto& { return s.localExposure.detailStrength; }, "How strong small differences are, above 1 = crisper, below 1 = softer. 1 = off."),
                 Setting::options("tonemap", {"agx", "pbr_neutral", "clamp"}, [](auto& s) -> auto& { return s.tonemapCurve; }, "How very bright colours are brought onto the screen."),
                 Setting::range("ambient", 0.0f, 100000.0f, [](auto& s) -> auto& { return s.ambient; }, "Even light on every surface, in lux. Fake light, 0 = off."),
                 Setting::range("emissive_strength", 0.0f, 100.0f, [](auto& s) -> auto& { return s.emissiveStrength; }, "Multiplies the glow of every glowing material."),
@@ -117,6 +128,11 @@ namespace vlx::engine
                 Setting::range("shadow_normal_bias", 0.0f, 10.0f, [](auto& s) -> auto& { return s.shadows.normalBias; }, "Lifts shadows off the surface so that no stripes appear."),
                 Setting::range("shadow_filter_radius", 0.0f, 4.0f, [](auto& s) -> auto& { return s.shadows.filterRadius; }, "How wide the edge of a shadow is blurred."),
                 Setting::range("contact_shadow_length", Contact::k_minLength, Contact::k_maxLength, [](auto& s) -> auto& { return s.contactShadows.length; }, "Metres, how long a contact shadow can get.")
+            }},
+            {"Shaders", SettingScope::Project, "",
+            {
+                Setting::toggle("compile_shaders_at_start", [](auto& s) -> auto& { return s.shaders.compileAtStart; }, "The finished game makes the shaders of its first scene while it loads and keeps them on the computer. off = every shader is made when it is needed for the first time."),
+                Setting::options("shader_not_ready", {"wait", "show_later"}, [](auto& s) -> auto& { return s.shaders.whenMissing; }, "What happens when an object needs a shader that is not ready while playing. wait = the picture stops until it is ready. show_later = the game goes on and the object appears when it is ready.")
             }}
         };
 

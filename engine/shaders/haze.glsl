@@ -11,10 +11,8 @@ struct Haze
     float opacity;
 };
 
-Haze findHaze(SkyData sky, ProbeData probes, bool hasProbes, vec2 uv, float depth)
+Haze findHaze(SkyData sky, ProbeData probes, bool hasProbes, vec3 offset)
 {
-    vec4 world = sky.inverseViewProjection * vec4(uv * 2.0 - 1.0, depth, 1.0);
-    vec3 offset = world.xyz / world.w - sky.cameraPosition;
     float range = length(offset);
 
     Haze haze;
@@ -27,6 +25,12 @@ Haze findHaze(SkyData sky, ProbeData probes, bool hasProbes, vec2 uv, float dept
     haze.opacity = 1.0 - dot(haze.fade, vec3(0.2126, 0.7152, 0.0722));
 
     return haze;
+}
+
+vec3 hazeLight(SkyData sky, Haze haze)
+{
+    vec3 horizon = sampleSkyView(sky, max(horizonCosine(sky.cameraAltitude), 0.0) + 0.02, sunAzimuth(sky, haze.direction));
+    return horizon * (1.0 - haze.fade) * sky.luminanceScale;
 }
 
 #endif

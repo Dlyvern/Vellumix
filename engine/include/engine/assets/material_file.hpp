@@ -4,6 +4,7 @@
 #include "engine/assets/asset_meta.hpp"
 #include "engine/assets/asset_reference.hpp"
 #include "engine/assets/material_data.hpp"
+#include "engine/assets/shader_graph.hpp"
 
 #include "vellumix/math/math.hpp"
 
@@ -12,18 +13,27 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace vlx::engine::assets
 {
     inline constexpr std::string_view k_materialExtension = ".vlxmaterial";
     inline constexpr std::string_view k_materialFolder = "Materials";
+    inline constexpr float k_smallestRepeat = 0.01f;
+    inline constexpr float k_largestRepeat = 1000.0f;
+    inline constexpr float k_weakestRefraction = 1.0f;
+    inline constexpr float k_strongestRefraction = 3.0f;
+    inline constexpr float k_largestThickness = 1000.0f;
 
     struct MaterialFile
     {
         AlphaMode surface{AlphaMode::Opaque};
         float alphaCutoff{0.5f};
         bool doubleSided{false};
-        bool transparent{false};
+        float opacity{MaterialData::k_usualOpacity};
+        math::Vec3 tint{1.0f};
+        float refraction{MaterialData::k_usualRefraction};
+        float thickness{0.0f};
 
         math::Vec4 color{1.0f};
         float roughness{0.5f};
@@ -35,6 +45,7 @@ namespace vlx::engine::assets
         math::Vec3 subsurfaceColor{1.0f};
         float flutter{0.0f};
 
+        math::Vec2 repeat{1.0f};
         std::optional<AssetReference> baseColorTexture;
         std::optional<AssetReference> normalTexture;
         std::optional<AssetReference> occlusionRoughnessMetalTexture;
@@ -42,6 +53,10 @@ namespace vlx::engine::assets
         std::optional<AssetReference> roughnessTexture;
         std::optional<AssetReference> metallicTexture;
         std::optional<AssetReference> glowTexture;
+
+        std::optional<ShaderGraph> shader;
+
+        std::vector<AssetReference> getTextures() const;
 
         bool operator==(const MaterialFile&) const = default;
     };

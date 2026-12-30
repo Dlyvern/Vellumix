@@ -1,23 +1,39 @@
-add_library(vellumix_engine STATIC
+vlx_add_engine_library(vellumix_engine
     src/ambient_occlusion.cpp
     src/auto_exposure.cpp
+    src/background_blur.cpp
+    src/background_picture.cpp
     src/bloom.cpp
     src/bounced_light.cpp
+    src/box_values.cpp
     src/camera.cpp
+    src/cell_place.cpp
     src/contact_shadows.cpp
     src/entity.cpp
     src/fog_renderer.cpp
+    src/game_libraries.cpp
+    src/game_pack.cpp
+    src/game_packer.cpp
     src/geometry_buffer.cpp
     src/json_number.cpp
+    src/map_tile.cpp
+    src/material_textures.cpp
     src/model_import.cpp
     src/model_importer.cpp
     src/model_loader.cpp
     src/model_reader.cpp
+    src/model_settings.cpp
     src/model_textures.cpp
     src/motion_vectors.cpp
+    src/object_json.cpp
     src/scene.cpp
+    src/scene_cells.cpp
     src/scene_file.cpp
+    src/scene_folder.cpp
+    src/scene_objects.cpp
+    src/scene_writer.cpp
     src/world.cpp
+    src/world_cells.cpp
     src/components/own_materials.cpp
     src/components/transform.cpp
     src/draw_counters.cpp
@@ -26,11 +42,17 @@ add_library(vellumix_engine STATIC
     src/gpu_draw_list.cpp
     src/kept_shadow.cpp
     src/light_clusters.cpp
+    src/local_exposure.cpp
+    src/look_pipelines.cpp
+    src/material_look.cpp
     src/material_preview.cpp
     src/material_preview_renderer.cpp
     src/mesh_gpu_data.cpp
     src/object_motion.cpp
+    src/screen_motion.cpp
     src/physics_runner.cpp
+    src/pipeline_progress.cpp
+    src/pipelines.cpp
     src/plant_leans.cpp
     src/primitives.cpp
     src/probe_archive.cpp
@@ -38,6 +60,7 @@ add_library(vellumix_engine STATIC
     src/probe_cache.cpp
     src/probe_file.cpp
     src/probe_fill.cpp
+    src/probe_fill_result.cpp
     src/probe_grid.cpp
     src/probe_grids.cpp
     src/probe_index.cpp
@@ -51,9 +74,13 @@ add_library(vellumix_engine STATIC
     src/probe_storage.cpp
     src/probe_tour.cpp
     src/probe_writer.cpp
+    src/program_pipelines.cpp
     src/reflections.cpp
     src/render_scene.cpp
+    src/renderer.cpp
+    src/saved_light.cpp
     src/scene_look.cpp
+    src/scene_programs.cpp
     src/scene_renderer.cpp
     src/scene_surface.cpp
     src/scene_table.cpp
@@ -64,9 +91,14 @@ add_library(vellumix_engine STATIC
     src/sky_renderer.cpp
     src/soft_light.cpp
     src/soft_sun_shadows.cpp
+    src/streamed_textures.cpp
     src/sun_projection.cpp
     src/temporal_anti_aliasing.cpp
+    src/texture_levels.cpp
+    src/texture_needs.cpp
+    src/texture_viewer.cpp
     src/tonemapper.cpp
+    src/translucent_renderer.cpp
     src/upload.cpp
     src/upscaler.cpp
     src/wide_sun_shadow.cpp
@@ -86,11 +118,18 @@ add_library(vellumix_engine STATIC
     src/assets/fbx_loader.cpp
     src/assets/mesh_optimizer.cpp
     src/assets/mesh_packer.cpp
+    src/assets/picture_cache.cpp
+    src/assets/shader_cache.cpp
+    src/assets/shader_graph.cpp
+    src/assets/shader_json.cpp
+    src/assets/shader_plan.cpp
     src/assets/shared_corners.cpp
     src/assets/texture_cache.cpp
     src/assets/texture_compressor.cpp
     src/assets/texture_data.cpp
     src/assets/texture_decoder.cpp
+    src/assets/texture_density.cpp
+    src/assets/texture_file.cpp
     src/assets/texture_finder.cpp
     src/assets/texture_import.cpp
     src/assets/texture_picture.cpp
@@ -100,6 +139,11 @@ add_library(vellumix_engine STATIC
     src/events/events.cpp
     src/input/game_input.cpp
     src/input/input_map.cpp
+    src/pack/pack_file.cpp
+    src/pack/pack_model.cpp
+    src/pack/pack_program.cpp
+    src/pack/pack_scene.cpp
+    src/pack/pack_texture.cpp
     src/script/script_registry.cpp
     src/script/script_runner.cpp
     src/settings/setting.cpp
@@ -127,6 +171,15 @@ vlx_compile_shaders(vellumix_engine
     shaders/static_mesh.frag
     shaders/static_mesh_surface.frag
     shaders/static_mesh_subsurface.frag
+    shaders/static_mesh_translucent.frag
+    shaders/translucent_motion.vert
+    shaders/translucent_motion.frag
+    shaders/background_scatter.frag
+    shaders/background_copy.frag
+    shaders/background_shrink.frag
+    shaders/background_blur.frag
+    shaders/background_depth.frag
+    shaders/background_picture.frag
     shaders/soft_light.frag
     shaders/soft_light_reflection.frag
     shaders/soft_light_radiance.frag
@@ -139,6 +192,9 @@ vlx_compile_shaders(vellumix_engine
     shaders/shadow_receivers.comp
     shaders/shadow_receiver_levels.comp
     shaders/fullscreen.vert
+    shaders/local_exposure_grid.comp
+    shaders/local_exposure_smooth.comp
+    shaders/local_exposure_surroundings.comp
     shaders/tonemap.frag
     shaders/fxaa.frag
     shaders/stretch.frag
@@ -154,6 +210,7 @@ vlx_compile_shaders(vellumix_engine
     shaders/fsr3_sharpen.comp
     shaders/motion_vectors.frag
     shaders/motion_view.frag
+    shaders/screen_motion.frag
     shaders/object_motion.vert
     shaders/object_motion.frag
     shaders/exposure_meter.frag
@@ -215,4 +272,18 @@ vlx_compile_shaders(vellumix_engine
     shaders/sky_composite.frag
     shaders/sky_composite_haze.frag
     INCLUDES ${PROJECT_SOURCE_DIR}/vendor/fidelityfx/gpu
+)
+
+file(GLOB included_shaders CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.glsl ${VLX_SHADER_INCLUDE_DIR}/*.glsl)
+
+vlx_copy_shader_sources(vellumix_shader_sources
+    ${included_shaders}
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/preview_material.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/static_mesh.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/static_mesh_surface.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/static_mesh_subsurface.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/static_mesh_translucent.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/translucent_motion.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/background_scatter.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/probe_look.frag
 )

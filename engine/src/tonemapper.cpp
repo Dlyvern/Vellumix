@@ -1,9 +1,12 @@
 #include "engine/tonemapper.hpp"
 
+#include "local_exposure.hpp"
+
 #include "vellumix/gpu/shader_file.hpp"
 #include "vellumix/graph/render_graph.hpp"
 #include "vellumix/math/math.hpp"
 
+#include <cstddef>
 #include <optional>
 #include <utility>
 
@@ -13,10 +16,15 @@ namespace vlx::engine
     {
         struct PushConstants
         {
-            uint32_t inputTexture;
-            uint32_t curve;
-            uint32_t writeLuma;
+            uint32_t inputTexture{0};
+            uint32_t curve{0};
+            uint32_t writeLuma{0};
+            uint32_t padding{0};
+            LocalExposure::GpuData localExposure;
         };
+
+        static_assert(offsetof(PushConstants, localExposure) == 16);
+        static_assert(sizeof(PushConstants) == 48);
 
         struct StretchConstants
         {
@@ -28,18 +36,18 @@ namespace vlx::engine
     std::unique_ptr<Tonemapper> Tonemapper::create(gpu::Format outputFormat)
     {
         gpu::GraphicsPipelineDesc pipeline;
-        pipeline.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
-        pipeline.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/tonemap.frag.spv");
+        pipeline.vertexShader = gpu::loadShader("fullscreen.vert");
+        pipeline.fragmentShader = gpu::loadShader("tonemap.frag");
 
         pipeline.colorFormat = outputFormat;
         pipeline.depthTest = false;
         pipeline.depthWrite = false;
 
         gpu::GraphicsPipelineDesc fxaa = pipeline;
-        fxaa.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/fxaa.frag.spv");
+        fxaa.fragmentShader = gpu::loadShader("fxaa.frag");
 
         gpu::GraphicsPipelineDesc stretch = pipeline;
-        stretch.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/stretch.frag.spv");
+        stretch.fragmentShader = gpu::loadShader("stretch.frag");
 
         if(pipeline.vertexShader.empty() || pipeline.fragmentShader.empty() || fxaa.fragmentShader.empty() || stretch.fragmentShader.empty())
             return nullptr;
@@ -49,6 +57,12 @@ namespace vlx::engine
         tonemapper->m_fxaaPipeline = std::move(fxaa);
         tonemapper->m_stretchPipeline = std::move(stretch);
         return tonemapper;
+    }
+
+    void Tonemapper::preparePipelines(gpu::Device& device) const
+    {
+        for(const gpu::GraphicsPipelineDesc* pipeline : {&m_pipeline, &m_fxaaPipeline, &m_stretchPipeline})
+            device.preparePipeline(*pipeline);
     }
 
     void Tonemapper::addPasses(graph::RenderGraph& graph, graph::TargetHandle input, graph::TargetHandle output)
@@ -96,6 +110,11 @@ namespace vlx::engine
         return m_fxaa;
     }
 
+    void Tonemapper::setLocalExposure(const LocalExposure* localExposure)
+    {
+        m_localExposure = localExposure;
+    }
+
     void Tonemapper::render(gpu::CommandList& commands)
     {
         constexpr gpu::Extent2D k_unused{1, 1};
@@ -116,6 +135,9 @@ namespace vlx::engine
         push.inputTexture = m_graph->getTextureIndex(m_input);
         push.curve = static_cast<uint32_t>(m_curve);
         push.writeLuma = m_fxaa ? 1u : 0u;
+
+        if(m_localExposure)
+            push.localExposure = m_localExposure->describe();
 
         if(!draw(commands, m_fxaa ? m_fxaaInput : picture, m_pipeline, &push, sizeof(push)))
             return;

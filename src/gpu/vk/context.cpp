@@ -37,6 +37,7 @@ namespace vlx::gpu::vk
             features.core.features.samplerAnisotropy = VK_TRUE;
             features.core.features.textureCompressionBC = VK_TRUE;
             features.core.features.depthClamp = VK_TRUE;
+            features.core.features.dualSrcBlend = VK_TRUE;
             features.core.features.multiDrawIndirect = VK_TRUE;
             features.core.features.drawIndirectFirstInstance = VK_TRUE;
             features.core.features.shaderStorageImageExtendedFormats = VK_TRUE;
@@ -66,6 +67,7 @@ namespace vlx::gpu::vk
             if (!supported.core.features.samplerAnisotropy) return "samplerAnisotropy";
             if (!supported.core.features.textureCompressionBC) return "textureCompressionBC";
             if (!supported.core.features.depthClamp) return "depthClamp";
+            if (!supported.core.features.dualSrcBlend) return "dualSrcBlend";
             if (!supported.core.features.multiDrawIndirect) return "multiDrawIndirect";
             if (!supported.core.features.drawIndirectFirstInstance) return "drawIndirectFirstInstance";
             if (!supported.core.features.shaderStorageImageExtendedFormats) return "shaderStorageImageExtendedFormats";

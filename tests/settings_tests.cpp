@@ -1,3 +1,4 @@
+#include "player_settings.hpp"
 #include "settings_files.hpp"
 #include "settings_json.hpp"
 #include "test_folder.hpp"
@@ -6,6 +7,8 @@
 #include "engine/settings/setting_levels.hpp"
 #include "engine/settings/settings_file.hpp"
 #include "engine/settings/settings_layers.hpp"
+
+#include "vellumix/core/path.hpp"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -16,10 +19,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace vlx::tests
@@ -61,6 +66,7 @@ namespace vlx::tests
             case Setting::Type::Toggle: return !std::get<bool>(value);
             case Setting::Type::Number: return std::get<float>(value) == setting.getMaximum() ? setting.getMinimum() : setting.getMaximum();
             case Setting::Type::Text: return std::string("A graphics card (TM)");
+            case Setting::Type::Size: return std::string("2560x1080");
             case Setting::Type::Whole:
             {
                 const int64_t largest = static_cast<int64_t>(setting.getMaximum());
@@ -104,16 +110,22 @@ namespace vlx::tests
 
     TEST_CASE("Settings: every value written to settings.ini is read back")
     {
-        for(const SettingsLayer layer : {SettingsLayer::Project, SettingsLayer::Person})
+        const std::map<SettingsLayer, std::set<SettingScope>> scopes
+        {
+            {SettingsLayer::Project, {SettingScope::Everywhere, SettingScope::Project, SettingScope::Game}},
+            {SettingsLayer::Person, {SettingScope::Everywhere, SettingScope::Person}},
+            {SettingsLayer::Player, {SettingScope::Everywhere, SettingScope::Person, SettingScope::Game}}
+        };
+
+        for(const auto& [layer, allowed] : scopes)
         {
             const TestFolder folder;
             const std::filesystem::path path = folder.getPath() / "Config" / "settings.ini";
-            const SettingScope otherScope = layer == SettingsLayer::Project ? SettingScope::Person : SettingScope::Project;
             SettingsFile written(layer, path, "; A test\n");
 
             for(const SettingSection& section : engine::getSettingSections())
                 for(const Setting& setting : section.settings)
-                    if(!setting.isLevel() && section.scope != otherScope)
+                    if(!setting.isLevel() && allowed.contains(section.scope))
                         written.set(setting.getName(), getOtherValue(setting));
 
             written.set("shadow_level", std::string("ultra"));
@@ -136,7 +148,7 @@ namespace vlx::tests
                         continue;
 
                     CAPTURE(setting.getName());
-                    CHECK((setting.read(settings) == getOtherValue(setting)) == (section.scope != otherScope));
+                    CHECK((setting.read(settings) == getOtherValue(setting)) == allowed.contains(section.scope));
                 }
             }
         }
@@ -154,6 +166,7 @@ namespace vlx::tests
         CHECK(text.find("512, 1024, 2048 or 4096. Vellumix uses 2048.") != std::string::npos);
         CHECK(text.find("\noverall = default\n") != std::string::npos);
         CHECK(text.find("\nexposure = ") == std::string::npos);
+        CHECK(text.find("\nwindow_mode = ") == std::string::npos);
 
         file.load();
         CHECK(file.getProblems().empty());
@@ -221,13 +234,39 @@ namespace vlx::tests
         CHECK(resolve("", "overall = low\nrender_scale = 25").renderScale == 25);
     }
 
+    TEST_CASE("Settings: low makes the light probes cheaper, but keeps their detail and the other levels leave them alone")
+    {
+        constexpr std::string_view k_project = "probe_area_width = 48\nprobe_area_height = 24\nprobe_looks = 32\nprobe_relights = 2048\nprobe_picture_memory = 2048\nprobe_detail = high";
+
+        for(const std::string_view level : SettingLevels::k_names)
+        {
+            CAPTURE(level);
+            const engine::ProbeSettings probes = resolve(k_project, "light_level = " + std::string(level)).probes;
+            const bool low = level == "low";
+
+            CHECK(probes.areaWidth == (low ? 16.0f : 48.0f));
+            CHECK(probes.areaHeight == (low ? 8.0f : 24.0f));
+            CHECK(probes.looksPerFrame == (low ? 4u : 32u));
+            CHECK(probes.relightsPerFrame == (low ? 256u : 2048u));
+            CHECK(probes.cacheMegabytes == (low ? 256u : 2048u));
+            CHECK(probes.detail == engine::DetailLevel::High);
+            CHECK(probes.coarseGrid);
+            CHECK(probes.manyBounces);
+            CHECK(probes.reflections);
+        }
+
+        CHECK(resolve("", "overall = low").probes.areaWidth == 16.0f);
+        CHECK(resolve("", "overall = low\nprobe_area_width = 32").probes.areaWidth == 32.0f);
+    }
+
     TEST_CASE("Settings: a project can change what a level means")
     {
-        constexpr std::string_view k_project = "[Level low]\nshadow_resolution = 512\nprobe_looks = 4\ncloud_quality = default\n[Shadows]\nshadow_resolution = 4096";
+        constexpr std::string_view k_project = "[Level low]\nshadow_resolution = 512\nprobe_looks = 2\ncloud_quality = default\n[Shadows]\nshadow_resolution = 4096";
 
         const Settings low = resolve(k_project, "overall = low");
         CHECK(low.shadows.resolution == 512);
-        CHECK(low.probes.looksPerFrame == 4);
+        CHECK(low.probes.looksPerFrame == 2);
+        CHECK(low.probes.relightsPerFrame == 256);
         CHECK(low.sky.cloudQuality == engine::CloudQuality::Low);
 
         const Settings untouched = resolve(k_project, "");
@@ -237,7 +276,7 @@ namespace vlx::tests
         const SettingsFile again = parse(SettingsLayer::Project, parse(SettingsLayer::Project, k_project).format());
         CHECK(again.getProblems().empty());
         REQUIRE(again.getLevels().find(0, "probe_looks"));
-        CHECK(*again.getLevels().find(0, "probe_looks") == SettingValue(int64_t{4}));
+        CHECK(*again.getLevels().find(0, "probe_looks") == SettingValue(int64_t{2}));
         CHECK(again.getLevels().getValues(0).size() == 2);
         CHECK(again.getLevels().getValues(1).empty());
     }
@@ -282,6 +321,91 @@ namespace vlx::tests
             CHECK(unchanged.sharpness == 0.3f);
             CHECK(unchanged.maxFps == 0);
         }
+    }
+
+    TEST_CASE("Settings: a resolution is read in every usual way of writing it, a wrong one uses the default")
+    {
+        const auto read = [](std::string_view text)
+        {
+            const SettingsFile file = parse(SettingsLayer::Player, "resolution = " + std::string(text));
+            Settings settings;
+            file.apply(settings, SettingLevels::getDefault());
+            return std::pair(engine::getSetting("resolution").format(engine::getSetting("resolution").read(settings)), file.getProblems().size());
+        };
+
+        const std::string normal = engine::getSetting("resolution").format(engine::getSetting("resolution").read({}));
+
+        CHECK(read("1920x1080") == std::pair(std::string("1920x1080"), size_t{0}));
+        CHECK(read("1920 X 1080") == std::pair(std::string("1920x1080"), size_t{0}));
+        CHECK(read("100x99999") == std::pair(std::string("320x16384"), size_t{1}));
+
+        for(const std::string_view text : {"", "x", "1920", "1920x", "x1080", "-1920x1080", "1920x1080x60", "1920.5x1080", "1920,1080", "99999999999x1080", "big"})
+        {
+            CAPTURE(text);
+            CHECK(read(text) == std::pair(normal, size_t{1}));
+        }
+    }
+
+    TEST_CASE("Settings: a player finds a file with everything the game chose and can change it")
+    {
+        const TestFolder folder;
+        const std::filesystem::path path = folder.getPath() / core::fromUtf8("Caf\xC3\xA9") / "settings.ini";
+        const SettingsFile chosen = parse(SettingsLayer::Project, "window_mode = window\nresolution = 1280x720\nexposure = 3\nshadow_level = low");
+
+        const Settings untouched = game::openPlayerSettings("Test game", chosen, path).getSettings();
+        CHECK(untouched.window.mode == engine::WindowSettings::Mode::Window);
+        CHECK(untouched.window.resolution.width == 1280);
+        CHECK(untouched.window.resolution.height == 720);
+        CHECK(untouched.exposure == 3.0f);
+        CHECK(untouched.shadows.resolution == 1024);
+
+        const std::string text = readText(path);
+        CHECK(text.starts_with("; Settings of Test game on this computer."));
+        CHECK(text.find("Choose fullscreen or window. This game uses window.\nwindow_mode = default\n") != std::string::npos);
+        CHECK(text.find("This game uses 1280x720.\nresolution = default\n") != std::string::npos);
+        CHECK(text.find("This game uses 1024.\nshadow_resolution = default\n") != std::string::npos);
+        CHECK(text.find("\noverall = default\n") != std::string::npos);
+        CHECK(text.find("\ngpu = default\n") != std::string::npos);
+        CHECK(text.find("\nexposure = ") == std::string::npos);
+        CHECK(text.find("Vellumix uses") == std::string::npos);
+
+        const std::string changed = "window_mode = fullscreen\nexposure = 9\nvsync = maybe\nshadow_resolution = 4096\n[Level low]\ncloud_quality = high\n";
+        std::ofstream(path) << changed;
+        const SettingsLayers layers = game::openPlayerSettings("Test game", chosen, path);
+        const Settings settings = layers.getSettings();
+        CHECK(settings.window.mode == engine::WindowSettings::Mode::Fullscreen);
+        CHECK(settings.window.resolution.width == 1280);
+        CHECK(settings.exposure == 3.0f);
+        CHECK(settings.vsync);
+        CHECK(settings.shadows.resolution == 4096);
+        CHECK(layers.getFile(SettingsLayer::Player).getProblems().size() == 3);
+        CHECK(readText(path) == changed);
+
+        std::filesystem::remove(path);
+        CHECK(game::openPlayerSettings("Test game", chosen, path).getSettings().window.mode == engine::WindowSettings::Mode::Window);
+        CHECK(readText(path) == text);
+        CHECK(game::openPlayerSettings("Test game", chosen, {}).getSettings().window.mode == engine::WindowSettings::Mode::Window);
+    }
+
+    TEST_CASE("Settings: the project decides about shaders, a player neither sees nor changes it")
+    {
+        CHECK(Settings().shaders.compileAtStart);
+        CHECK(Settings().shaders.whenMissing == engine::WhenMissing::Wait);
+
+        const TestFolder folder;
+        const std::filesystem::path path = folder.getPath() / "settings.ini";
+        const SettingsFile chosen = parse(SettingsLayer::Project, "compile_shaders_at_start = off\nshader_not_ready = show_later");
+        CHECK(chosen.getProblems().empty());
+
+        const Settings untouched = game::openPlayerSettings("Test game", chosen, path).getSettings();
+        CHECK_FALSE(untouched.shaders.compileAtStart);
+        CHECK(untouched.shaders.whenMissing == engine::WhenMissing::ShowLater);
+        CHECK(readText(path).find("shader") == std::string::npos);
+
+        std::ofstream(path) << "compile_shaders_at_start = on\nshader_not_ready = wait\n";
+        const Settings changed = game::openPlayerSettings("Test game", chosen, path).getSettings();
+        CHECK_FALSE(changed.shaders.compileAtStart);
+        CHECK(changed.shaders.whenMissing == engine::WhenMissing::ShowLater);
     }
 
     TEST_CASE("Settings: files from other text editors are read")

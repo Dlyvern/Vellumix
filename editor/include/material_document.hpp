@@ -7,6 +7,8 @@
 #include "engine/assets/asset_reference.hpp"
 #include "engine/assets/material_file.hpp"
 
+#include "vellumix/math/math.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -17,6 +19,14 @@ namespace vlx::editor
     class MaterialDocument
     {
     public:
+        struct Glow
+        {
+            static constexpr float k_strongest = 1000.0f;
+
+            math::Vec3 color{1.0f};
+            float strength{0.0f};
+        };
+
         MaterialDocument() = default;
         MaterialDocument(const MaterialDocument&) = delete;
         MaterialDocument& operator=(const MaterialDocument&) = delete;
@@ -26,6 +36,7 @@ namespace vlx::editor
         bool save();
 
         void change(std::string_view label, const engine::assets::MaterialFile& material);
+        void setGlow(const Glow& glow);
         void addColorNode();
         void setTexture(MaterialNode node, const engine::assets::AssetReference& texture);
         void remove(MaterialNode node);
@@ -35,6 +46,7 @@ namespace vlx::editor
         std::string getName() const;
         const engine::assets::MaterialFile& getMaterial() const;
         const engine::assets::MaterialFile& getSaved() const;
+        const Glow& getGlow() const;
         MaterialGraph getGraph() const;
         history::History& getHistory();
         uint64_t getRevision() const;
@@ -60,6 +72,7 @@ namespace vlx::editor
         std::filesystem::path m_path;
         engine::assets::MaterialFile m_saved;
         State m_state;
+        Glow m_glow;
         history::History m_history;
         uint64_t m_revision{0};
         bool m_open{false};

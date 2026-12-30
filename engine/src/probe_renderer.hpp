@@ -2,11 +2,12 @@
 #define VLX_ENGINE_PROBE_RENDERER_HPP
 
 #include "detail_limit.hpp"
-#include "draw_list.hpp"
 #include "gpu_draw_list.hpp"
+#include "look_pipelines.hpp"
 #include "probe_block.hpp"
 #include "probe_cache.hpp"
 #include "probe_fill.hpp"
+#include "probe_fill_result.hpp"
 #include "probe_grids.hpp"
 #include "probe_index.hpp"
 #include "probe_light.hpp"
@@ -14,6 +15,7 @@
 #include "probe_placement.hpp"
 #include "probe_readback.hpp"
 #include "probe_tour.hpp"
+#include "program_pipelines.hpp"
 #include "render_scene.hpp"
 #include "scene_look.hpp"
 
@@ -63,6 +65,8 @@ namespace vlx::engine
         };
 
         static std::unique_ptr<ProbeRenderer> create(gpu::Device& device, gpu::Format colorFormat, gpu::Format depthFormat);
+        void preparePipelines(gpu::Device& device) const;
+        void addPipelines(LookPipelines& looks) const;
 
         void createTargets(graph::RenderGraph& graph);
 
@@ -75,6 +79,7 @@ namespace vlx::engine
         void setLighting(const ProbeLighting& lighting);
         const ProbeLighting& getLighting() const;
 
+        void setSceneBounds(const std::optional<math::AABB>& bounds);
         void setWaiting(bool waiting);
         void setStorage(ProbeStorage* storage);
         void forget(std::span<const math::AABB> changedObjects);
@@ -95,7 +100,7 @@ namespace vlx::engine
         float getSunShadowRadius() const;
         bool isNear(const LightBounds& bounds) const;
 
-        void fill(gpu::CommandList& commands, const RenderScene& scene, const Camera& camera, uint64_t sceneData, GpuDrawList& drawList, uint64_t counter);
+        void fill(gpu::CommandList& commands, const RenderScene& scene, const ScenePrograms& programs, const Camera& camera, uint64_t sceneData, GpuDrawList& drawList, uint64_t counter);
         uint64_t writeData(gpu::CommandList& commands) const;
         void drawProbes(gpu::CommandList& commands, const Camera& camera, uint64_t data) const;
 
@@ -116,6 +121,14 @@ namespace vlx::engine
             uint32_t hasGlow{0};
             uint32_t padding{0};
             uint64_t light{0};
+        };
+
+        struct LookGpuData
+        {
+            math::Vec3 position{0.0f};
+            float padding{0.0f};
+            uint64_t boxValues{0};
+            uint64_t end{0};
         };
 
         enum class TourStep
@@ -221,7 +234,7 @@ namespace vlx::engine
         graph::TargetHandle m_reflectionSky;
         graph::TargetHandle m_savedLight;
 
-        MeshPipelines m_lookPipelines;
+        ProgramPipelines m_lookPipelines;
         gpu::GraphicsPipelineDesc m_storePipeline;
         gpu::GraphicsPipelineDesc m_restorePipeline;
         gpu::GraphicsPipelineDesc m_restoreLightPipeline;
@@ -250,6 +263,7 @@ namespace vlx::engine
 
         ProbeFill m_sceneFill;
         ProbeFillStatus m_fillStatus;
+        std::optional<ProbeFillResult> m_fillResult;
         std::vector<ProbeFill::Place> m_fillPlaces;
         bool m_memoryFull{false};
 

@@ -5,6 +5,7 @@
 
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
+#include "vellumix/platform/process.hpp"
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
@@ -48,6 +49,11 @@ namespace vlx::ui
             return characters;
         }
     } //namespace
+
+    std::filesystem::path Font::getDefaultPath()
+    {
+        return platform::getExecutableDirectory() / "fonts" / "Roboto-Medium.ttf";
+    }
 
     std::unique_ptr<Font> Font::load(const std::filesystem::path& path, float size, float scale, std::string_view characters)
     {

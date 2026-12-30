@@ -18,6 +18,7 @@ namespace vlx::engine::assets
     {
     public:
         bool scan(const std::filesystem::path& assetsDirectory);
+        void add(AssetId id, const std::filesystem::path& path);
 
         std::optional<std::filesystem::path> findPath(AssetId id) const;
         std::optional<std::filesystem::path> findPath(const AssetReference& reference) const;

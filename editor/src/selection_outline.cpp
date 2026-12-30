@@ -19,10 +19,10 @@ namespace vlx::editor
         };
     } //namespace
 
-    std::unique_ptr<SelectionOutline> SelectionOutline::create(const engine::AssetStore& assets, const engine::SceneRenderer& renderer, gpu::Format colorFormat)
+    std::unique_ptr<SelectionOutline> SelectionOutline::create(gpu::Device& device, const engine::AssetStore& assets, const engine::SceneRenderer& renderer, gpu::Format colorFormat)
     {
         gpu::GraphicsPipelineDesc mask;
-        mask.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/selection_mask.frag.spv");
+        mask.fragmentShader = gpu::loadShader("selection_mask.frag");
         mask.colorFormat = gpu::Format::R8Unorm;
         mask.depthTest = false;
         mask.depthWrite = false;
@@ -30,8 +30,8 @@ namespace vlx::editor
         auto drawer = EntityDrawer::create(assets, renderer, std::move(mask));
 
         gpu::GraphicsPipelineDesc outline;
-        outline.vertexShader = gpu::loadSpirv(VLX_SHADER_DIR "/fullscreen.vert.spv");
-        outline.fragmentShader = gpu::loadSpirv(VLX_SHADER_DIR "/selection_outline.frag.spv");
+        outline.vertexShader = gpu::loadShader("fullscreen.vert");
+        outline.fragmentShader = gpu::loadShader("selection_outline.frag");
 
         if(!drawer || outline.vertexShader.empty() || outline.fragmentShader.empty())
             return nullptr;
@@ -40,6 +40,9 @@ namespace vlx::editor
         outline.blendMode = gpu::BlendMode::Alpha;
         outline.depthTest = false;
         outline.depthWrite = false;
+
+        drawer->preparePipelines(device);
+        device.preparePipeline(outline);
 
         auto selectionOutline = std::unique_ptr<SelectionOutline>(new SelectionOutline());
         selectionOutline->m_drawer = std::move(drawer);

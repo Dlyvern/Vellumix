@@ -1,0 +1,29 @@
+set(CMAKE_CONFIGURATION_TYPES @configuration@)
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE @configuration@)
+endif()
+
+function(vlx_add_game_library name)
+    set(sdk ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
+    set(output ${CMAKE_SOURCE_DIR}/.vlxcache/scripts/$<CONFIG>)
+    file(GLOB libraries ${sdk}/lib/*)
+
+    add_library(${name} SHARED ${ARGN} ${sdk}/library_build.cpp)
+    target_compile_features(${name} PRIVATE cxx_std_20)
+    target_compile_definitions(${name} PRIVATE @definitions@)
+    target_include_directories(${name} PRIVATE ${sdk}/include)
+    target_link_libraries(${name} PRIVATE ${libraries})
+
+    set_target_properties(${name} PROPERTIES
+        CXX_EXTENSIONS OFF
+        WINDOWS_EXPORT_ALL_SYMBOLS ON
+        RUNTIME_OUTPUT_DIRECTORY ${output}
+        LIBRARY_OUTPUT_DIRECTORY ${output}
+    )
+
+    if(MSVC)
+        target_compile_options(${name} PRIVATE /MP $<$<CONFIG:Release>:/Z7>)
+        target_link_options(${name} PRIVATE /DEBUG /PDBALTPATH:$<TARGET_PDB_FILE_NAME:${name}> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>)
+    endif()
+endfunction()

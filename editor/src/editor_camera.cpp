@@ -70,6 +70,14 @@ namespace vlx::editor
             focus(entity.getWorldPosition(), k_emptyEntityRadius);
     }
 
+    void EditorCamera::visit(const math::Vec3& center, float radius)
+    {
+        constexpr float k_flattestPitch = -20.0f;
+
+        m_camera.setPitch(std::min(m_camera.getPitch(), k_flattestPitch));
+        focus(center, radius);
+    }
+
     void EditorCamera::cancelFocus()
     {
         m_focusing = false;

@@ -16,4 +16,9 @@ namespace vlx::project
     {
         return getRoot() / "Config" / "settings.ini";
     }
+
+    std::filesystem::path Project::getLibrariesDirectory() const
+    {
+        return getRoot() / ".vlxcache" / "scripts";
+    }
 } //namespace vlx::project

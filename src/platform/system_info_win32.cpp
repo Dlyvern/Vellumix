@@ -1,6 +1,7 @@
 #include "system_info.hpp"
 
 #include "vellumix/core/path.hpp"
+#include "vellumix/platform/process.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX

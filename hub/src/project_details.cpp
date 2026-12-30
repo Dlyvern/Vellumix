@@ -189,7 +189,7 @@ namespace vlx::folio
         const auto [entry, added] = m_letterFonts.try_emplace(letter);
 
         if(added)
-            entry->second = ui::Font::load(VLX_FOLIO_FONT_DIR "/Roboto-Medium.ttf", k_letterSize, m_titleFont.getScale(), letter);
+            entry->second = ui::Font::load(ui::Font::getDefaultPath(), k_letterSize, m_titleFont.getScale(), letter);
 
         m_picture->setFont(entry->second ? *entry->second : m_titleFont);
     }

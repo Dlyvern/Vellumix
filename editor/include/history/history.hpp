@@ -7,6 +7,7 @@
 #include "engine/components/transform.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -89,6 +90,10 @@ namespace vlx::editor::history
         /// @brief Drops all steps, for example when the scene changes.
         void clear();
 
+        void removeLost();
+
+        uint64_t getRevision() const;
+
     private:
         /// @brief One undo step: everything recorded during one gesture.
         struct Step
@@ -108,6 +113,8 @@ namespace vlx::editor::history
 
         /// @brief true while the last step still accepts changes (a gesture is in progress).
         bool m_open{false};
+
+        uint64_t m_revision{0};
     };
 } //namespace vlx::editor::history
 

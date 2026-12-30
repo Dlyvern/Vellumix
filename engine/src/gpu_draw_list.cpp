@@ -12,10 +12,10 @@ namespace vlx::engine
     std::unique_ptr<GpuDrawList> GpuDrawList::create(gpu::Device& device, uint64_t memoryBudget)
     {
         auto list = std::unique_ptr<GpuDrawList>(new GpuDrawList(device, memoryBudget));
-        list->m_cullPipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/cull.comp.spv");
-        list->m_visibleItemPipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/visible_items.comp.spv");
-        list->m_trianglePipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/cull_triangles.comp.spv");
-        list->m_triangleCommandPipeline.shader = gpu::loadSpirv(VLX_SHADER_DIR "/triangle_commands.comp.spv");
+        list->m_cullPipeline.shader = gpu::loadShader("cull.comp");
+        list->m_visibleItemPipeline.shader = gpu::loadShader("visible_items.comp");
+        list->m_trianglePipeline.shader = gpu::loadShader("cull_triangles.comp");
+        list->m_triangleCommandPipeline.shader = gpu::loadShader("triangle_commands.comp");
 
         for(const gpu::ComputePipelineDesc* pipeline : {&list->m_cullPipeline, &list->m_visibleItemPipeline, &list->m_trianglePipeline, &list->m_triangleCommandPipeline})
         {
@@ -24,6 +24,12 @@ namespace vlx::engine
         }
 
         return list;
+    }
+
+    void GpuDrawList::preparePipelines(gpu::Device& device) const
+    {
+        for(const gpu::ComputePipelineDesc* pipeline : {&m_cullPipeline, &m_visibleItemPipeline, &m_trianglePipeline, &m_triangleCommandPipeline})
+            device.preparePipeline(*pipeline);
     }
 
     GpuDrawList::GpuDrawList(gpu::Device& device, uint64_t memoryBudget) : m_device(device), m_memoryBudget(memoryBudget)
@@ -247,19 +253,12 @@ namespace vlx::engine
         }
     }
 
-    bool GpuDrawList::record(gpu::CommandList& commands, const RenderScene& scene, uint32_t view, const math::Mat4& viewProjection, const MeshPipelines& pipelines, uint64_t sceneData) const
+    bool GpuDrawList::record(gpu::CommandList& commands, const RenderScene& scene, uint32_t view, const math::Mat4& viewProjection, const MeshPipelines& pipelines, uint64_t sceneData, const ProgramPipelines* programs) const
     {
         if(!m_culled)
             return false;
 
-        MeshPushConstants push;
-        push.viewProjection = viewProjection;
-        push.objects = scene.getObjectsAddress();
-        push.materials = scene.getMaterialsAddress();
-        push.scene = sceneData;
-        push.instances = scene.getInstancesAddress();
-        push.wind = scene.getWindAddress();
-
+        const MeshPushConstants push = scene.makePushConstants(viewProjection, sceneData);
         const std::span<const DrawBatch> batches = scene.getBatches();
         const bool drawsAllSides = pipelines.opaque.cullMode == gpu::CullMode::None;
         const gpu::GraphicsPipelineDesc* bound = nullptr;
@@ -272,7 +271,8 @@ namespace vlx::engine
             if(batch.itemCount == 0)
                 continue;
 
-            const gpu::GraphicsPipelineDesc& pipeline = pipelines.get(batch.masked, batch.subsurface, batch.sways);
+            const MeshPipelines& batchPipelines = programs ? programs->get(batch.program) : pipelines;
+            const gpu::GraphicsPipelineDesc& pipeline = batchPipelines.get(batch.masked, batch.subsurface, batch.sways);
             const bool changesPipeline = bound != &pipeline;
 
             if(changesPipeline)

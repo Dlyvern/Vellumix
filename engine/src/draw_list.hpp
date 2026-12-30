@@ -11,6 +11,7 @@ namespace vlx::engine
     constexpr uint32_t k_alphaMaskConstant = 0;
     constexpr uint32_t k_subsurfaceConstant = 1;
     constexpr uint32_t k_swayConstant = 2;
+    constexpr uint32_t k_translucentConstant = 3;
 
     struct MeshPipelines
     {
@@ -24,6 +25,7 @@ namespace vlx::engine
         gpu::GraphicsPipelineDesc swayingMaskedSubsurface;
 
         void addSwaying();
+        void setFragmentShader(const gpu::Shader& shader);
         const gpu::GraphicsPipelineDesc& get(bool isMasked, bool hasSubsurface, bool sways) const;
     };
 

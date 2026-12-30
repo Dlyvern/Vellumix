@@ -1,4 +1,4 @@
-add_library(vellumix_physics STATIC
+vlx_add_engine_library(vellumix_physics
     src/body.cpp
     src/jolt_library.cpp
     src/jolt_shape.cpp

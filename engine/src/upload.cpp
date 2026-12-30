@@ -55,6 +55,7 @@ namespace vlx::engine
             section.firstIndex = firstIndex + part.indexOffset;
             section.indexCount = part.indexCount;
             section.groups = {firstGroup + part.groups.first, part.groups.count};
+            section.textureDensity = part.textureDensity;
 
             if(part.materialIndex < materials.size())
                 section.material = materials[part.materialIndex];

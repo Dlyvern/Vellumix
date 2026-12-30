@@ -5,6 +5,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "preview_floor.glsl"
+#include "preview_translucent.glsl"
 #include "static_mesh.glsl"
 
 layout(location = 0) out vec4 outColor;
@@ -48,6 +49,13 @@ void main()
 {
     MeshSurface mesh = loadMeshSurface();
     Surface surface = mesh.surface;
+
+    if(k_translucent)
+    {
+        outColor = vec4(min(translucentColor(mesh, lampOn(surface)), vec3(k_maxColor)), 1.0);
+        return;
+    }
+
     Shading shading = makeShading(surface, pc.scene.cameraPosition);
     SoftLight soft = evaluateSoftLight(makeSoftSurface(surface, shading), pc.scene);
 

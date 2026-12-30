@@ -125,6 +125,7 @@ namespace vlx::engine
             case Type::Number: return std::format("a number from {} to {}", formatNumber(m_minimum), formatNumber(m_maximum));
             case Type::Option: return joinWithOr(m_options);
             case Type::Text: return std::format("{} or a name", k_automatic);
+            case Type::Size: return std::format("a width and a height like 1920x1080, each from {} to {}", formatNumber(m_minimum), formatNumber(m_maximum));
         }
 
         return {};
@@ -191,6 +192,19 @@ namespace vlx::engine
 
                 break;
             }
+
+            case Type::Size:
+            {
+                const std::string* text = std::get_if<std::string>(&value);
+                const std::optional<gpu::Extent2D> size = text ? readSize(*text) : std::nullopt;
+
+                if(!size)
+                    break;
+
+                const uint32_t smallest = static_cast<uint32_t>(m_minimum);
+                const uint32_t largest = static_cast<uint32_t>(m_maximum);
+                return formatSize({std::clamp(size->width, smallest, largest), std::clamp(size->height, smallest, largest)});
+            }
         }
 
         refuse(format(value));
@@ -238,6 +252,14 @@ namespace vlx::engine
             }
 
             case Type::Text: return word == k_automatic ? std::string() : std::string(text);
+
+            case Type::Size:
+            {
+                if(const std::optional<gpu::Extent2D> size = readSize(word))
+                    return formatSize(*size);
+
+                break;
+            }
         }
 
         refuse(text);
@@ -256,6 +278,25 @@ namespace vlx::engine
 
         const std::string& text = std::get<std::string>(value);
         return text.empty() ? std::string(k_automatic) : text;
+    }
+
+    std::string Setting::formatSize(gpu::Extent2D size)
+    {
+        return std::format("{}x{}", size.width, size.height);
+    }
+
+    std::optional<gpu::Extent2D> Setting::readSize(std::string_view text)
+    {
+        const size_t middle = std::min(text.find('x'), text.size());
+        const std::string_view width = core::trim(text.substr(0, middle));
+        const std::string_view height = core::trim(text.substr(std::min(middle + 1, text.size())));
+
+        gpu::Extent2D size;
+
+        if(readNumber(width, size.width) && readNumber(height, size.height))
+            return size;
+
+        return std::nullopt;
     }
 
     void Setting::refuse(std::string_view text) const

@@ -66,6 +66,11 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Sc
     float textureBias;
     uint contactShadowTexture;
     uint softSunTexture;
+    uvec2 fog;
+    uvec2 sky;
+    uvec2 motion;
+    uvec2 rays;
+    uvec2 boxValues;
 };
 
 #endif

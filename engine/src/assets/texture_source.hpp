@@ -3,6 +3,10 @@
 
 #include "engine/assets/texture_data.hpp"
 
+#include "assets/texture_file.hpp"
+
+#include "vellumix/gpu/texture_tiling.hpp"
+
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -19,10 +23,13 @@ namespace vlx::engine::assets
 
         std::filesystem::path path;
         std::optional<Channels> channels;
+        std::optional<TextureFile> ready;
 
         std::vector<std::filesystem::path> getFiles() const;
         uint64_t getFileBytes() const;
         uint32_t findMaximumSize(const AssetDatabase& database) const;
+        gpu::TextureTiling findTiling(const AssetDatabase& database) const;
+        bool isAlwaysFullSize(const AssetDatabase& database) const;
         bool load(TextureData& out) const;
 
     private:

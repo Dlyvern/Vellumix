@@ -53,10 +53,10 @@ SkyPixel shadeSky()
         if(pc.sky.aerialPerspective <= 0.0)
             discard;
 
-        Haze haze = findHaze(pc.sky, pc.probes, pc.hasProbes != 0u, uv, depth);
-        vec3 horizon = sampleSkyView(pc.sky, max(horizonCosine(pc.sky.cameraAltitude), 0.0) + 0.02, sunAzimuth(pc.sky, haze.direction));
+        vec4 world = pc.sky.inverseViewProjection * vec4(uv * 2.0 - 1.0, depth, 1.0);
+        Haze haze = findHaze(pc.sky, pc.probes, pc.hasProbes != 0u, world.xyz / world.w - pc.sky.cameraPosition);
 
-        return SkyPixel(vec4(min(horizon * (1.0 - haze.fade) * pc.sky.luminanceScale, vec3(k_maxColor)), haze.opacity), haze.opacity);
+        return SkyPixel(vec4(min(hazeLight(pc.sky, haze), vec3(k_maxColor)), haze.opacity), haze.opacity);
     }
 
     vec3 direction = cameraDirection(pc.sky, uv);

@@ -2,8 +2,10 @@
 
 #include "json_number.hpp"
 
+#include <chrono>
 #include <fstream>
 #include <system_error>
+#include <thread>
 
 namespace vlx::engine::assets
 {
@@ -38,6 +40,28 @@ namespace vlx::engine::assets
         json["lastPath"] = reference.lastPath;
     }
 
+    bool replaceFile(const std::filesystem::path& source, const std::filesystem::path& target)
+    {
+        constexpr int k_attempts = 20;
+        constexpr std::chrono::milliseconds k_pause{10};
+
+        for(int attempt = 1;; ++attempt)
+        {
+            std::error_code error;
+            std::filesystem::rename(source, target, error);
+
+            if(!error)
+                return true;
+
+            const bool isBeingRead = error == std::errc::permission_denied;
+
+            if(!isBeingRead || attempt == k_attempts)
+                return false;
+
+            std::this_thread::sleep_for(k_pause);
+        }
+    }
+
     bool saveJson(const std::filesystem::path& path, const nlohmann::json& json)
     {
         std::filesystem::path temporary = path;
@@ -47,12 +71,7 @@ namespace vlx::engine::assets
         stream << json.dump(4) << '\n';
         stream.close();
 
-        std::error_code error;
-
-        if(stream)
-            std::filesystem::rename(temporary, path, error);
-
-        if(stream && !error)
+        if(stream && replaceFile(temporary, path))
             return true;
 
         std::error_code removeError;

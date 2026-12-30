@@ -1,2 +1,5 @@
 build/
+dev/
 vendor/dlss/
+.vlxcache/
+/examples/

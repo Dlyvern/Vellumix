@@ -5,6 +5,7 @@
 #include "engine/shadow_settings.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/pipeline.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
 #include "vellumix/math/math.hpp"
@@ -25,6 +26,7 @@ namespace vlx::engine
     {
     public:
         static std::unique_ptr<SoftSunShadows> create();
+        void preparePipelines(gpu::Device& device) const;
 
         void createTargets(graph::RenderGraph& graph, const ScreenRays& rays);
         graph::TargetHandle getResult() const;

@@ -29,14 +29,15 @@ namespace vlx::editor
         constexpr std::array<const char*, 5> k_presetNames{"Default", "Low", "Medium", "High", "Ultra"};
     } //namespace
 
-    const std::array<SettingsDialog::PageText, 7> SettingsDialog::k_pages{{
+    const std::array<SettingsDialog::PageText, 8> SettingsDialog::k_pages{{
         {"Editor", "Display", "How frames get onto the monitor. Only for you, on this computer."},
         {"Editor", "Quality", "What the picture costs in the editor, only for you. The highest level is always the full picture."},
         {"Editor", "Light probes", "Light that bounces off walls and comes in through windows, only for you. Spacing and strengths are set on the Light Probes component, because they belong to the scene."},
         {"Editor", "Debugging", "For finding problems. Nothing on this page is saved."},
         {"This game", "Look", "Brightness, colours and glow of the picture. Saved in the project, so everybody who opens it sees the same."},
         {"This game", "Quality", "What this game starts with. Saved in the project. Where you chose something else for the editor, you see your own choice."},
-        {"This game", "Light probes", "What this game starts with. Saved in the project. Where you chose something else for the editor, you see your own choice."}}};
+        {"This game", "Light probes", "What this game starts with. Saved in the project. Where you chose something else for the editor, you see your own choice."},
+        {"This game", "Shaders", "Every graphics card has to make the shaders of a game for itself, once: at the first start and again after a new driver. Saved in the project, players do not see it."}}};
 
     SettingsDialog::SettingsDialog(EditorSettings& settings, engine::SettingsLayers& layers, const gpu::Device& device, const gpu::Swapchain& swapchain, const ui::Font& font, const ui::Font& titleFont) : ui::Dialog("Settings"), m_settings(settings), m_layers(layers), m_device(device), m_swapchain(swapchain), m_font(font), m_titleFont(titleFont)
     {
@@ -88,6 +89,7 @@ namespace vlx::editor
         addDisplay(Page::GameQuality);
         addQuality(Page::GameQuality);
         addLightProbes(Page::GameLightProbes);
+        addShaders();
 
         m_empty = &m_area->getContent().add<ui::Label>("No setting matches this search");
         m_empty->setStyle(ui::TextStyle::Dim);
@@ -221,6 +223,13 @@ namespace vlx::editor
             return "Unknown";
         };
 
+        if(page == Page::GameQuality)
+        {
+            addOptions(page, "window_mode", "Window mode", "How the finished game opens. Fullscreen fills the whole screen in the resolution of the screen, and other programs can still be opened in front of it. The player can choose something else in the settings.ini of the game. The editor does not change.", {"Fullscreen", "Window"});
+            addChoice(page, "resolution", "Resolution", "Size of the window of the finished game in pixels. If the screen is smaller, the window gets smaller too. Any other size can be written into Config\\settings.ini of the project. In fullscreen the game uses the resolution of the screen: Upscaling or Render scale make it faster there.", "", {std::string("1280x720"), std::string("1600x900"), std::string("1920x1080"), std::string("2560x1440"), std::string("3840x2160")})
+                .blockIf([this, page]() -> std::string { return getShown(page).window.mode == engine::WindowSettings::Mode::Window ? "" : "Only used with Window mode: Window."; });
+        }
+
         addToggle(page, "vsync", "Vsync", "Waits for the monitor before a frame is shown. No tearing, and the frame rate stops at the rate of the monitor.")
             .afterEdit(reportDisplay);
         addNumber(page, "max_fps", "Frame rate limit", "0 = no limit. Keeps the GPU and the fans calm when Vsync is off.", {.speed = 1.0f, .decimals = 0, .suffix = " fps"})
@@ -282,6 +291,7 @@ namespace vlx::editor
         const auto needsContactShadows = needs([](const engine::Settings& s) { return s.contactShadows.enabled && s.shadows.enabled; }, "Off, because Contact shadows or Sun shadows is off.");
         const auto needsOcclusion = needs([](const engine::Settings& s) { return s.ambientOcclusion.enabled; }, "Off, because Ambient occlusion is off.");
         const auto needsBouncedLight = needs([](const engine::Settings& s) { return s.bouncedLight.enabled; }, "Off, because Bounced light is off.");
+        const auto needsStreaming = needs([](const engine::Settings& s) { return s.textureStreaming.enabled; }, "Off, because Texture streaming is off.");
         const auto needsReflections = needs([](const engine::Settings& s) { return s.reflections.enabled; }, "Off, because Reflections is off.");
 
         const std::vector<std::string> details{"Full", "High", "Normal", "Low"};
@@ -303,6 +313,9 @@ namespace vlx::editor
 
         addGroup(page, "Textures");
         addOptions(page, "texture_quality", "Texture quality", "The largest size a texture may have, on its longer side: 2048 pixels (High), 1024 (Normal) or 512 (Low). Full = as large as the file. Smaller textures need much less video memory and load faster, but look blurry from close up. The files are not changed.", details);
+        addToggle(page, "texture_streaming", "Texture streaming", "Keeps only the detail of a texture in video memory that can be seen from where the camera is, and loads the rest from disk when the camera comes closer. The picture looks the same with much less video memory. Right after a big jump of the camera textures can be soft for a moment. Off = everything stays loaded.");
+        addNumber(page, "texture_memory", "Texture memory", "The most video memory textures may take. When it is full, textures outside the picture get softer first, then all others step by step. 0 = as much as is free.", {.speed = 8.0f, .decimals = 0, .suffix = " MB"})
+            .blockIf(needsStreaming);
 
         addGroup(page, "Shadows");
         addOptions(page, "shadow_detail", "Shadow detail", "When models switch to simpler versions in the shadows of the sun and of lamps. Full = never, every triangle is drawn: can be very slow in big scenes. High, Normal, Low = a simpler version may differ by half a pixel, one pixel or two pixels of the shadow picture.", details)
@@ -383,6 +396,11 @@ namespace vlx::editor
         addNumber(k_page, "exposure_speed", "Adaptation speed", "At 3 the camera has adapted after about a second, at 1 after three.", {.speed = 0.02f, .decimals = 1})
             .setAdvanced().blockIf(needsAutomatic);
 
+        addGroup(k_page, "Local exposure");
+        addNumber(k_page, "local_exposure_highlight_contrast", "Highlight contrast", "Below 1, bright areas get calmer while the rest stays: the street behind a window is no longer white. 1 = off, 0.8 is natural, below 0.5 looks painted.", {.speed = 0.005f});
+        addNumber(k_page, "local_exposure_shadow_contrast", "Shadow contrast", "Below 1, dark areas get brighter while the rest stays: a room beside a sunny street can be seen. 1 = off, 0.8 is natural, below 0.5 looks painted.", {.speed = 0.005f});
+        addNumber(k_page, "local_exposure_detail_strength", "Detail strength", "How strong small differences inside an area are, like grain in wood. Above 1 = crisper, below 1 = softer, 1 = off.", {.speed = 0.005f});
+
         addGroup(k_page, "Tonemap");
         addOptions(k_page, "tonemap", "Tonemap", "How very bright colours are brought onto the screen.", {"AgX", "PBR Neutral", "Clamp"});
 
@@ -449,6 +467,12 @@ namespace vlx::editor
 
         addToggle(page, "probe_rest", "Rest when still", "Probes stop taking pictures once all of them are up to date, and start again at full speed when an object or material changes. The light itself never rests. Off = they take new pictures all the time.")
             .setAdvanced().blockIf(needsProbes);
+    }
+
+    void SettingsDialog::addShaders()
+    {
+        addToggle(Page::GameShaders, "compile_shaders_at_start", "Compile shaders at start", "The finished game makes the shaders of its first scene while it loads and keeps them on the computer. The first start takes some seconds longer, later starts do not. Off = the game starts at once and makes every shader when it is needed for the first time. Turn it off only when your game prepares its shaders itself with engine::Pipelines. The editor does not change.");
+        addOptions(Page::GameShaders, "shader_not_ready", "Shader not ready while playing", "What happens when an object needs a shader that is not ready. Wait = the picture stops until it is ready, nothing pops up. Show later = the game goes on and the object appears when its shader is ready. The console names the material when it happens. Also used in Play, from the next time you press it. The code of a game can change it at any time.", {"Wait", "Show later"});
     }
 
     void SettingsDialog::addDebugging()
@@ -630,13 +654,13 @@ namespace vlx::editor
 
     engine::SettingsLayer SettingsDialog::getLayer(Page page)
     {
-        const bool game = page == Page::GameLook || page == Page::GameQuality || page == Page::GameLightProbes;
+        const bool game = page == Page::GameLook || page == Page::GameQuality || page == Page::GameLightProbes || page == Page::GameShaders;
         return game ? engine::SettingsLayer::Project : engine::SettingsLayer::Person;
     }
 
     const engine::Settings& SettingsDialog::getShown(Page page) const
     {
-        return page == Page::GameQuality || page == Page::GameLightProbes ? m_gameSettings : m_settings;
+        return page == Page::GameQuality || page == Page::GameLightProbes || page == Page::GameShaders ? m_gameSettings : m_settings;
     }
 
     SettingRow& SettingsDialog::bind(SettingRow& row, Page page, const engine::Setting& setting)

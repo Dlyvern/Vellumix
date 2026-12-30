@@ -13,7 +13,10 @@
 #include "engine/probe_settings.hpp"
 #include "engine/reflection_settings.hpp"
 #include "engine/scene.hpp"
+#include "engine/scene_programs.hpp"
 #include "engine/shadow_settings.hpp"
+#include "engine/texture_needs.hpp"
+#include "engine/when_missing.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/command_list.hpp"
@@ -28,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace vlx::graph
@@ -37,6 +41,13 @@ namespace vlx::graph
 
 namespace vlx::engine
 {
+    class GamePack;
+
+    namespace assets
+    {
+        struct MaterialFile;
+    }
+
     enum class DebugView : uint32_t
     {
         Lit,
@@ -52,15 +63,24 @@ namespace vlx::engine
         Reflections,
         MirrorRays,
         BouncedLight,
-        ContactShadows
+        ContactShadows,
+        TextureDetail,
+        LocalExposure
     };
 
     constexpr bool showsLighting(DebugView view)
     {
-        return view == DebugView::Lit || view == DebugView::Cascades || view == DebugView::LightCount || view == DebugView::Reflections || view == DebugView::MirrorRays || view == DebugView::BouncedLight;
+        return view == DebugView::Lit || view == DebugView::Cascades || view == DebugView::LightCount || view == DebugView::Reflections || view == DebugView::MirrorRays || view == DebugView::BouncedLight || view == DebugView::LocalExposure;
+    }
+
+    constexpr bool showsMeshes(DebugView view)
+    {
+        return view != DebugView::Motion && view != DebugView::Reflections && view != DebugView::MirrorRays && view != DebugView::BouncedLight && view != DebugView::ContactShadows;
     }
 
     class AmbientOcclusion;
+    class BackgroundBlur;
+    class BackgroundPicture;
     class BouncedLight;
     class ContactShadows;
     class DrawCounters;
@@ -68,22 +88,27 @@ namespace vlx::engine
     class FogRenderer;
     class GpuDrawList;
     class LightClusters;
+    class LookPipelines;
     class ObjectMotion;
     class PlantLeans;
     class ProbeArchive;
     class ProbeRenderer;
+    class ProgramPipelines;
     class Reflections;
     class RenderScene;
     class SceneSurface;
+    class ScreenMotion;
     class ScreenRays;
     class ShadowRenderer;
     class SkyRenderer;
     class SoftLight;
     class SoftSunShadows;
+    class TextureViewer;
+    class TranslucentRenderer;
     struct LightBounds;
-    struct MeshPipelines;
     struct ScenePipelines;
     struct RenderLight;
+    struct SceneGpuData;
 
     class SceneRenderer
     {
@@ -93,10 +118,13 @@ namespace vlx::engine
         SceneRenderer(const SceneRenderer&) = delete;
         SceneRenderer& operator=(const SceneRenderer&) = delete;
 
+        void preparePipelines(gpu::Device& device);
+
         void addLightingPasses(graph::RenderGraph& graph, graph::TargetHandle output);
         void addPasses(graph::RenderGraph& graph);
         void addScreenRayPasses(graph::RenderGraph& graph, graph::TargetHandle motion);
         void addFogPass(graph::RenderGraph& graph);
+        void addTranslucentPasses(graph::RenderGraph& graph, graph::TargetHandle motion);
         void addObjectMotionPass(graph::RenderGraph& graph, graph::TargetHandle motion);
 
         void setScene(Scene* scene);
@@ -107,10 +135,15 @@ namespace vlx::engine
         const math::Vec2& getJitter() const;
 
         void setTextureBias(float bias);
+        void setTextureStreaming(bool enabled);
+        const TextureNeeds& getTextureNeeds() const;
         float getTextureBias() const;
 
         void setObjectMotion(bool enabled);
         bool isObjectMotion() const;
+
+        void setTranslucentMotion(bool enabled);
+        const ScreenMotion& getScreenMotion() const;
 
         bool usesReflections() const;
         bool usesBouncedLight() const;
@@ -149,7 +182,9 @@ namespace vlx::engine
         const ProbeSettings& getProbeSettings() const;
 
         void setSceneLoading(bool loading);
+        void setShadersLoading(bool loading);
         void openProbeFile(const std::filesystem::path& cacheDirectory, assets::AssetId scene);
+        void openProbeFile(const GamePack& pack, assets::AssetId scene);
         void closeProbeFile();
         void saveProbeFile(const std::filesystem::path& cacheDirectory, assets::AssetId scene);
 
@@ -227,9 +262,22 @@ namespace vlx::engine
             uint64_t probeLights{0};
         };
 
+        friend class Pipelines;
+
         SceneRenderer(gpu::Device& device, AssetStore& store, FileStreamer& streamer, core::ThreadPool& threadPool);
 
+        void prepareUnusedLooks();
+        void prepareScene(Scene& scene);
+        bool prepareMesh(MeshId mesh);
+        bool prepareMaterial(MaterialId material);
+        bool prepareMaterial(const assets::MaterialFile& material, ProgramId program);
+        bool isPreparing() const;
+        void setWhenMissing(WhenMissing whenMissing);
+        WhenMissing getWhenMissing() const;
+        std::vector<std::string> takeMaterialsNotReady();
+
         void gather(gpu::CommandList& commands);
+        bool isSceneUnfinished() const;
         void updateProbes(std::span<const math::AABB> changes);
         void updateProbeLighting();
         void fillProbes(gpu::CommandList& commands);
@@ -249,7 +297,7 @@ namespace vlx::engine
         void renderSoftSunShadows(gpu::CommandList& commands);
         bool usesSoftLightPass() const;
         void prepareSurface();
-        const MeshPipelines& getLitPipelines() const;
+        ProgramPipelines& getLitPipelines() const;
         void renderScene(gpu::CommandList& commands);
         void drawObjects(gpu::CommandList& commands, const Camera& camera);
         void renderSoftLight(gpu::CommandList& commands);
@@ -260,11 +308,20 @@ namespace vlx::engine
         bool usesFog() const;
         bool hasLampsNearby(float distance) const;
         void fillFog(gpu::CommandList& commands);
+        bool blursBackground() const;
+        bool bendsBackground() const;
+        void blurBackground(gpu::CommandList& commands);
+        bool reflectsOnTranslucent() const;
+        uint64_t writeTranslucentRays(gpu::CommandList& commands) const;
+        void renderTranslucent(gpu::CommandList& commands, bool behindScatter);
+        void renderTranslucentMotion(gpu::CommandList& commands);
         void renderObjectMotion(gpu::CommandList& commands, graph::TargetHandle motion);
         void chooseLights(const Camera& camera);
         void fillLightData();
         LightAddresses writeLights(gpu::CommandList& commands, const Camera& camera);
+        SceneGpuData makeSceneData(const Camera& camera) const;
         uint64_t writeSceneData(gpu::CommandList& commands, const Camera& camera);
+        static uint64_t writeSceneData(gpu::CommandList& commands, const SceneGpuData& data);
 
         AssetStore& m_assets;
         Scene* m_scene{nullptr};
@@ -278,6 +335,8 @@ namespace vlx::engine
         std::unique_ptr<ProbeRenderer> m_probes;
         std::unique_ptr<ProbeArchive> m_probeArchive;
         bool m_sceneLoading{false};
+        bool m_shadersLoading{false};
+        bool m_wasLoading{false};
         uint64_t m_probeData{0};
         std::unique_ptr<AmbientOcclusion> m_ambientOcclusion;
         std::unique_ptr<SceneSurface> m_surface;
@@ -288,6 +347,10 @@ namespace vlx::engine
         std::unique_ptr<BouncedLight> m_bouncedLight;
         std::unique_ptr<Reflections> m_reflections;
         std::unique_ptr<FogRenderer> m_fog;
+        std::unique_ptr<BackgroundBlur> m_backgroundBlur;
+        std::unique_ptr<BackgroundPicture> m_backgroundPicture;
+        std::unique_ptr<TranslucentRenderer> m_translucent;
+        std::unique_ptr<LookPipelines> m_looks;
         std::unique_ptr<RenderScene> m_renderScene;
         std::unique_ptr<PlantLeans> m_plantLeans;
         std::unique_ptr<GpuDrawList> m_drawList;
@@ -298,6 +361,8 @@ namespace vlx::engine
         std::unique_ptr<ObjectMotion> m_objectMotion;
         std::optional<uint32_t> m_movedView;
         bool m_objectMotionEnabled{false};
+        std::unique_ptr<ScreenMotion> m_screenMotion;
+        bool m_translucentMotionEnabled{false};
         std::unique_ptr<ScenePipelines> m_pipelines;
         std::unique_ptr<LightClusters> m_lightClusters;
         std::vector<RenderLight> m_lights;
@@ -318,6 +383,9 @@ namespace vlx::engine
         bool m_lightClustering{true};
         math::Vec2 m_jitter{0.0f};
         float m_textureBias{0.0f};
+        bool m_streamsTextures{false};
+        TextureNeeds m_textureNeeds;
+        std::unique_ptr<TextureViewer> m_textureViewer;
         Stats m_stats;
         math::Vec3 m_ambientIlluminance{0.0f};
         float m_emissiveStrength{1.0f};

@@ -39,28 +39,35 @@ namespace vlx::engine
             math::Vec3 up{0.0f};
         };
 
+        struct BallPush;
+
         explicit MaterialPreviewRenderer(gpu::Device& device);
 
         bool loadPipelines();
+        void preparePipelines();
+        bool prepareBallPipeline(const Material& material, const MaterialProgram* program);
         bool loadBall();
         bool createTargets();
         bool resize(gpu::Extent2D pictureSize);
 
-        static View makeView(gpu::Extent2D size);
-        uint64_t writeScene(gpu::CommandList& commands, const View& view, const PreviewLight& light, const math::Mat4& lightMatrix) const;
+        static View makeView(gpu::Extent2D size, bool ballOnly);
+        uint64_t writeScene(gpu::CommandList& commands, const View& view, const PreviewLight& light, const math::Mat4& lightMatrix, uint64_t boxValues) const;
 
         bool drawSurroundings(gpu::CommandList& commands, const PreviewLight& light);
-        bool drawShadow(gpu::CommandList& commands, const Material& material, const MeshPushConstants& push) const;
-        bool drawScene(gpu::CommandList& commands, const View& view, const Material& material, const MeshPushConstants& push) const;
+        gpu::GraphicsPipelineDesc makeBallPipeline(const Material& material, const MaterialProgram* program) const;
+        bool drawShadow(gpu::CommandList& commands, const Material& material, const BallPush& push) const;
+        bool drawFarWall(gpu::CommandList& commands, const gpu::GraphicsPipelineDesc& pipeline, const BallPush& push);
+        bool drawScene(gpu::CommandList& commands, const View& view, const PreviewLook& look, const Material& material, const gpu::GraphicsPipelineDesc& pipeline, const BallPush& push) const;
         bool drawPicture(gpu::CommandList& commands, const gpu::Texture& picture, TonemapCurve curve) const;
 
-        void drawBall(gpu::CommandList& commands, const MeshPipelines& pipelines, const Material& material, const MeshPushConstants& push) const;
+        void drawBall(gpu::CommandList& commands, const gpu::GraphicsPipelineDesc& pipeline, gpu::CullMode cullMode, const BallPush& push) const;
         static void drawFullscreen(gpu::CommandList& commands, const gpu::GraphicsPipelineDesc& pipeline, const void* push, uint32_t pushSize);
 
         gpu::Device& m_device;
 
         std::unique_ptr<MeshPipelines> m_meshPipelines;
         std::unique_ptr<MeshPipelines> m_shadowPipelines;
+        gpu::GraphicsPipelineDesc m_translucentPipeline;
         gpu::GraphicsPipelineDesc m_floorPipeline;
         gpu::GraphicsPipelineDesc m_surroundingsPipeline;
         gpu::GraphicsPipelineDesc m_picturePipeline;
@@ -70,6 +77,7 @@ namespace vlx::engine
         std::unique_ptr<gpu::Texture> m_surroundings;
         std::optional<PreviewLight> m_surroundingsLight;
         std::unique_ptr<gpu::Texture> m_color;
+        std::unique_ptr<gpu::Texture> m_farWall;
         std::unique_ptr<gpu::Texture> m_depth;
         gpu::Extent2D m_pictureSize;
     };

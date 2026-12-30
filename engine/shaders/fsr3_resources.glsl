@@ -56,6 +56,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Up
     uint historyTexture;
     uint previousHistoryTexture;
     uint outputTexture;
+    uint doubtTexture;
 };
 
 layout(push_constant) uniform PushConstants
@@ -252,7 +253,7 @@ ivec2 GetTransparencyAndCompositionMaskResourceDimensions()
 
 float SampleTransparencyAndCompositionMask(vec2 uv)
 {
-    return 0.0;
+    return pc.upscaler.doubtTexture != k_noTexture ? textureLod(sampler2D(textures[pc.upscaler.doubtTexture], samplers[k_samplerLinearClamp]), uv, 0.0).r : 0.0;
 }
 
 float SampleLanczos2Weight(float x)

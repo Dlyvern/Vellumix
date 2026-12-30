@@ -4,6 +4,7 @@
 #include "probe_light.hpp"
 #include "probe_tour.hpp"
 
+#include "vellumix/math/aabb.hpp"
 #include "vellumix/math/math.hpp"
 
 #include "glm/gtc/packing.hpp"
@@ -232,6 +233,61 @@ namespace vlx::tests
         CHECK(showNew({54, 0, 0}) == 1.0f);
     }
 
+    TEST_CASE("Probe grids: the wide grid covers a house from the ground to the roof, wherever the viewer came from")
+    {
+        const math::AABB house{math::Vec3(-50.0f, -0.6f, -50.0f), math::Vec3(50.0f, 23.0f, 50.0f)};
+        const math::Vec3 street(-9.0f, 2.0f, 6.0f);
+
+        ProbeGrids grids;
+        grids.reset(math::IVec3(32, 8, 32), 1.0f, true);
+        grids.setSceneBounds(house);
+
+        const auto coversHouse = [&](const math::Vec3& viewer)
+        {
+            grids.follow(viewer, false);
+
+            const ProbeGrid& wide = grids.getWidest();
+            const float low = static_cast<float>(wide.getFirstCell().y) * wide.getSpacing();
+            const float high = static_cast<float>(wide.getFirstCell().y + wide.getCount().y - 1) * wide.getSpacing();
+
+            return low <= house.min.y && high >= house.max.y;
+        };
+
+        CHECK(coversHouse(street));
+
+        for(const float height : {0.0f, 10.0f, 22.0f, 1.0f, 26.0f})
+        {
+            CHECK(coversHouse({street.x, height, street.z}));
+            CHECK(coversHouse(street));
+        }
+
+        CHECK(grids.getGrids().front().getFirstCell() == math::IVec3(-25, -2, -10));
+    }
+
+    TEST_CASE("Probe grids: the wide grid stays around the viewer above, below and inside a scene that is higher than itself")
+    {
+        const math::AABB tower{math::Vec3(-50.0f, 0.0f, -50.0f), math::Vec3(50.0f, 200.0f, 50.0f)};
+
+        ProbeGrids grids;
+        grids.reset(math::IVec3(32, 8, 32), 1.0f, true);
+        grids.setSceneBounds(tower);
+
+        const auto findLow = [&grids](float height)
+        {
+            grids.follow({0.0f, height, 0.0f}, false);
+            return static_cast<float>(grids.getWidest().getFirstCell().y) * grids.getWidest().getSpacing();
+        };
+
+        CHECK(findLow(2.0f) == 0.0f);
+        CHECK(findLow(100.0f) == 84.0f);
+        CHECK(findLow(198.0f) == 172.0f);
+        CHECK(findLow(300.0f) == 272.0f);
+        CHECK(findLow(-60.0f) == -60.0f);
+
+        grids.setSceneBounds(std::nullopt);
+        CHECK(findLow(2.0f) == -12.0f);
+    }
+
     TEST_CASE("Light tour: every place lies inside the grid of one stop, the first stop is next to the viewer")
     {
         const std::vector<ProbeTour::Area> areas{{math::IVec3(12, 6, 12), 1.5f}, {math::IVec3(12, 6, 12), 6.0f}};
@@ -253,6 +309,7 @@ namespace vlx::tests
 
         ProbeGrids grids;
         grids.reset(areas.front().count, areas.front().spacing, true);
+        grids.setSceneBounds(math::AABB{math::Vec3(-100.0f), math::Vec3(100.0f, -40.0f, 100.0f)});
 
         ProbeTour tour;
         tour.start(cells, areas, viewer);
@@ -269,7 +326,7 @@ namespace vlx::tests
                 CHECK(math::length(tour.getStop() - viewer) < 20.0f);
 
             REQUIRE(stops < 500);
-            grids.follow(tour.getStop(), true);
+            grids.goTo(tour.getStop());
 
             const std::vector<ProbeCell> taken = tour.takeCells();
             CHECK_FALSE(taken.empty());

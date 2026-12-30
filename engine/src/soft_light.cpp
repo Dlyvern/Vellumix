@@ -37,6 +37,15 @@ namespace vlx::engine
         return light;
     }
 
+    void SoftLight::preparePipelines(gpu::Device& device) const
+    {
+        for(const Pipelines* pipelines : {&m_pipelines, &m_subsurfacePipelines})
+        {
+            for(const gpu::GraphicsPipelineDesc& pipeline : *pipelines)
+                device.preparePipeline(pipeline);
+        }
+    }
+
     void SoftLight::connect(graph::RenderGraph& graph, const SceneSurface& surface, graph::TargetHandle color)
     {
         m_graph = &graph;

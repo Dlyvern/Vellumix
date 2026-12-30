@@ -9,6 +9,7 @@
 #include "engine/scene_renderer.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/format.hpp"
 #include "vellumix/gpu/pipeline.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
@@ -27,7 +28,7 @@ namespace vlx::editor
     class SelectionOutline
     {
     public:
-        static std::unique_ptr<SelectionOutline> create(const engine::AssetStore& assets, const engine::SceneRenderer& renderer, gpu::Format colorFormat);
+        static std::unique_ptr<SelectionOutline> create(gpu::Device& device, const engine::AssetStore& assets, const engine::SceneRenderer& renderer, gpu::Format colorFormat);
 
         SelectionOutline(const SelectionOutline&) = delete;
         SelectionOutline& operator=(const SelectionOutline&) = delete;

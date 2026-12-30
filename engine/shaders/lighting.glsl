@@ -12,6 +12,7 @@
 
 const float k_subsurfaceGlowShare = 0.3;
 const float k_subsurfaceGlowPower = 4.0;
+const vec3 k_neighbourColor = vec3(0.4);
 
 struct Surface
 {
@@ -38,6 +39,7 @@ struct Shading
     vec3 n;
     vec3 v;
     vec3 f0;
+    vec3 mirrorGain;
     vec3 diffuseColor;
     bool shinesThrough;
     vec3 subsurfaceColor;
@@ -55,7 +57,7 @@ vec3 evaluateLight(Shading shading, vec3 l, vec3 illuminance)
     float VdotH = max(dot(shading.v, h), 0.0);
 
     vec3 f = fresnelSchlick(shading.f0, VdotH);
-    vec3 specular = distributionGgx(NdotH, shading.alpha) * visibilitySmithGgxCorrelated(shading.NdotV, NdotL, shading.alpha) * f;
+    vec3 specular = distributionGgx(NdotH, shading.alpha) * visibilitySmithGgxCorrelated(shading.NdotV, NdotL, shading.alpha) * f * shading.mirrorGain;
     vec3 diffuse = (1.0 - f) * shading.diffuseColor;
 
     return (diffuse + specular) * illuminance * NdotL;
@@ -150,18 +152,24 @@ vec3 softIlluminance(SceneData scene, vec3 position, vec3 geometricNormal, vec3 
     return scene.ambientIlluminance + irradiance;
 }
 
+void setMirrorColor(inout Shading shading, vec3 f0)
+{
+    shading.f0 = f0;
+    shading.mirrorGain = bounceGain(f0, firstBounceShare(shading.alpha, shading.NdotV));
+}
+
 Shading makeShading(Surface surface, vec3 cameraPosition)
 {
     Shading shading;
     shading.n = surface.normal;
     shading.v = normalize(cameraPosition - surface.position);
-    shading.f0 = mix(vec3(0.04), surface.albedo, surface.metallic);
     shading.diffuseColor = (1.0 - surface.metallic) * surface.albedo / k_pi;
     shading.shinesThrough = surface.shinesThrough;
     shading.subsurfaceColor = shading.diffuseColor * surface.subsurface;
-    shading.NdotV = max(dot(shading.n, shading.v), k_leastNdotV);
+    shading.NdotV = clamp(dot(shading.n, shading.v), k_leastNdotV, 1.0);
     shading.roughness = max(surface.roughness, k_leastRoughness);
     shading.alpha = shading.roughness * shading.roughness;
+    setMirrorColor(shading, mix(vec3(0.04), surface.albedo, surface.metallic));
 
     return shading;
 }
@@ -198,6 +206,16 @@ struct SoftLight
     vec3 radiance;
 };
 
+vec3 neighbourRadiance(SceneData scene, vec3 irradiance, ProbeLight probeLight, float openness)
+{
+    vec3 radiance = irradiance / k_pi * k_neighbourColor;
+
+    if(scene.probes.reflectionTexture != k_noTexture)
+        radiance = min(radiance, mix(radiance, scene.ambientIlluminance / k_pi * k_neighbourColor, probeLight.share) + probeLight.roughReflection);
+
+    return radiance * occlusionWithBounces(openness, k_neighbourColor);
+}
+
 SoftLight evaluateSoftLight(SoftSurface surface, SceneData scene)
 {
     vec3 reflection = reflect(-surface.view, surface.normal);
@@ -211,10 +229,11 @@ SoftLight evaluateSoftLight(SoftSurface surface, SceneData scene)
     }
 
     ProbeData probes = scene.probes;
+    ProbeLight probeLight = ProbeLight(vec3(0.0), 0.0, vec3(0.0), 0.0, vec3(0.0), 0.0);
 
     if(probes.irradianceTexture != k_noTexture)
     {
-        ProbeLight probeLight = sampleProbes(probes, surface.position, surface.geometricNormal, surface.view, surface.openDirection, reflection, true);
+        probeLight = sampleProbes(probes, surface.position, surface.geometricNormal, surface.view, surface.openDirection, reflection, true);
         float skyShare = 1.0 - probeLight.share;
 
         irradiance = irradiance * skyShare + probeLight.irradiance;
@@ -231,8 +250,11 @@ SoftLight evaluateSoftLight(SoftSurface surface, SceneData scene)
 
     float reflectionShare = reflectionOpenness(surface.openness, surface.openDirection, surface.normal, reflection, surface.roughness * surface.roughness);
 
+    vec3 neighbour = neighbourRadiance(scene, irradiance, probeLight, surface.openness);
+    vec3 mirrored = max(reflected * occlusionWithBounces(reflectionShare, surface.f0), mix(neighbour, reflected, reflectionShare));
+
     SoftLight light;
-    light.reflection = findMirrorShare(surface.f0, surface.roughness, surface.normal, surface.view) * reflected * occlusionWithBounces(reflectionShare, surface.f0);
+    light.reflection = findMirrorShare(surface.f0, surface.roughness, surface.normal, surface.view) * mirrored;
     light.total = surface.diffuse / k_pi * arriving * occlusionWithBounces(surface.openness, surface.diffuse) + light.reflection;
     light.radiance = irradiance / k_pi;
     return light;

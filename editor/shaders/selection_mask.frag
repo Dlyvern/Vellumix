@@ -5,7 +5,7 @@
 
 layout(constant_id = 0) const bool k_alphaMask = false;
 
-#include "bindless.glsl"
+#include "tiled_texture.glsl"
 
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out float outMask;
@@ -19,7 +19,7 @@ layout(push_constant) uniform PushConstants
 
 void main()
 {
-    if(k_alphaMask && pc.baseColorTexture != k_noTexture && texture(sampler2D(textures[pc.baseColorTexture], samplers[k_samplerLinearRepeat]), inUv).a < pc.alphaCutoff)
+    if(k_alphaMask && pc.baseColorTexture != k_noTexture && sampleTiled(pc.baseColorTexture, inUv).a < pc.alphaCutoff)
         discard;
 
     outMask = 1.0;

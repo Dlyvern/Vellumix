@@ -4,9 +4,9 @@
 #extension GL_EXT_buffer_reference : require
 #extension GL_GOOGLE_include_directive : require
 
-#include "bindless.glsl"
 #include "material_data.glsl"
 #include "octahedral.glsl"
+#include "tiled_texture.glsl"
 
 layout(constant_id = 0) const bool k_alphaMask = false;
 
@@ -23,6 +23,8 @@ layout(location = 3) out vec3 outEmissive;
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer ProbeLook
 {
     vec3 position;
+    float padding;
+    uvec2 boxValues;
 };
 
 layout(push_constant) uniform PushConstants
@@ -35,39 +37,53 @@ const float k_maxEmissive = 60000.0;
 
 vec4 sampleMaterialTexture(uint index, vec2 uv)
 {
-    return texture(sampler2D(textures[nonuniformEXT(index)], samplers[k_samplerLinearRepeat]), uv);
+    return sampleTiled(index, uv);
 }
+
+uvec2 findBoxValues()
+{
+    return pc.look.boxValues;
+}
+
+float findBrightestGlow()
+{
+    return k_maxEmissive;
+}
+
+#include "material_inputs.glsl"
 
 float gradientNoise(vec2 pixel)
 {
     return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
 }
 
+bool isHole(MaterialData material, vec2 uv)
+{
+    float alpha = material.baseColorFactor.a;
+
+    if(material.baseColorTexture != k_noTexture)
+        alpha *= sampleMaterialTexture(material.baseColorTexture, uv).a;
+
+    return alpha <= gradientNoise(gl_FragCoord.xy);
+}
+
 void main()
 {
     MaterialData material = pc.materials.items[inMaterialIndex];
 
-    vec4 baseColor = material.baseColorFactor;
+    vec2 uv = inUv * material.repeat;
+    MaterialInputs inputs = loadMaterialInputs(material, uv);
 
-    if(material.baseColorTexture != k_noTexture)
-        baseColor *= sampleMaterialTexture(material.baseColorTexture, inUv);
-
-    if(k_alphaMask && baseColor.a <= gradientNoise(gl_FragCoord.xy))
+    if(k_alphaMask && isHole(material, uv))
         discard;
-
-    vec3 emissive = material.emissive;
-
-    if(material.emissiveTexture != k_noTexture)
-        emissive *= sampleMaterialTexture(material.emissiveTexture, inUv).rgb;
 
     vec3 normal = normalize(inNormal);
     float reach = length(inWorldPosition - pc.look.position);
     bool insideOut = !k_alphaMask && material.doubleSided == 0u && !gl_FrontFacing;
-    vec3 subsurface = material.subsurfaceColor * material.subsurface;
-    bool shinesThrough = subsurface != vec3(0.0) && emissive == vec3(0.0);
+    bool shinesThrough = inputs.subsurface != vec3(0.0) && inputs.emissive == vec3(0.0);
 
-    outAlbedo = vec4(baseColor.rgb, shinesThrough ? 0.0 : 1.0);
+    outAlbedo = vec4(inputs.baseColor, shinesThrough ? 0.0 : 1.0);
     outNormal = octahedralEncode(gl_FrontFacing ? normal : -normal);
     outDistance = insideOut ? -reach : reach;
-    outEmissive = shinesThrough ? subsurface : min(emissive, vec3(k_maxEmissive));
+    outEmissive = shinesThrough ? inputs.subsurface : min(inputs.emissive, vec3(k_maxEmissive));
 }

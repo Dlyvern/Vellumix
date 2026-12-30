@@ -2,7 +2,7 @@ if(NOT VLX_UI_DEFAULT_RENDERER)
     message(FATAL_ERROR "Folio needs the default ui renderer. Configure with -DVLX_UI_DEFAULT_RENDERER=ON.")
 endif()
 
-add_executable(vellumix_folio
+vlx_add_program(vellumix_folio
     src/main.cpp
     src/editor_launcher.cpp
     src/icons.cpp
@@ -18,14 +18,9 @@ add_executable(vellumix_folio
     src/settings_dialog.cpp
 )
 
-target_link_libraries(vellumix_folio PRIVATE vellumix::platform vellumix::gpu vellumix::graph vellumix::project vellumix::ui nlohmann_json::nlohmann_json)
+target_link_libraries(vellumix_folio_program PRIVATE vellumix::platform vellumix::gpu vellumix::graph vellumix::project vellumix::ui nlohmann_json::nlohmann_json)
 
-add_dependencies(vellumix_folio vellumix_editor)
-
-target_compile_definitions(vellumix_folio PRIVATE
-    VLX_FOLIO_FONT_DIR="${PROJECT_SOURCE_DIR}/ui/fonts"
-    VLX_FOLIO_EDITOR="$<TARGET_FILE:vellumix_editor>"
-    VLX_FOLIO_WORKING_DIR="${PROJECT_SOURCE_DIR}"
-    VLX_FOLIO_EDITOR_LOG="${CMAKE_CURRENT_BINARY_DIR}/editor.log"
+target_compile_definitions(vellumix_folio_program PRIVATE
+    VLX_FOLIO_EDITOR_FILE="$<TARGET_FILE_NAME:vellumix_editor_program>"
     VLX_FOLIO_ENGINE_VERSION="${PROJECT_VERSION}"
 )

@@ -8,7 +8,7 @@ namespace vlx::editor
     class TexturePicker : public FilePicker
     {
     public:
-        explicit TexturePicker(const engine::assets::AssetDatabase& database);
+        TexturePicker(const engine::assets::AssetDatabase& database, AssetPictures& pictures);
 
     protected:
         std::vector<std::filesystem::path> findFiles(const engine::assets::AssetDatabase& database) const override;

@@ -4,9 +4,12 @@
 #include "vellumix/core/handle.hpp"
 
 #include "format.hpp"
+#include "shader.hpp"
 #include "vertex.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace vlx::gpu
@@ -16,7 +19,8 @@ namespace vlx::gpu
     enum class CullMode
     {
         None,
-        Back
+        Back,
+        Front
     };
 
     enum class FrontFace
@@ -30,7 +34,15 @@ namespace vlx::gpu
         Opaque,
         Alpha,
         Premultiplied,
-        Additive
+        Additive,
+        Tinted,
+        AdditiveHighestAlpha
+    };
+
+    enum class PipelinePriority
+    {
+        Normal,
+        High
     };
 
     struct SpecializationConstant
@@ -43,9 +55,9 @@ namespace vlx::gpu
 
     struct GraphicsPipelineDesc
     {
-        std::vector<uint32_t> vertexShader;
-        std::vector<uint32_t> fragmentShader;
-        
+        Shader vertexShader;
+        Shader fragmentShader;
+
         uint32_t vertexStride{0};
         std::vector<VertexAttribute> vertexAttributes;
 
@@ -65,17 +77,33 @@ namespace vlx::gpu
 
         std::vector<SpecializationConstant> constants;
 
+        bool uses(const Shader& shader) const;
+
         bool operator==(const GraphicsPipelineDesc&) const = default;
     };
 
     struct ComputePipelineDesc
     {
-        std::vector<uint32_t> shader;
+        Shader shader;
         std::vector<SpecializationConstant> constants;
+
+        bool uses(const Shader& other) const;
 
         bool operator==(const ComputePipelineDesc&) const = default;
     };
 
 } //namespace vlx::gpu
+
+template <>
+struct std::hash<vlx::gpu::GraphicsPipelineDesc>
+{
+    size_t operator()(const vlx::gpu::GraphicsPipelineDesc& desc) const noexcept;
+};
+
+template <>
+struct std::hash<vlx::gpu::ComputePipelineDesc>
+{
+    size_t operator()(const vlx::gpu::ComputePipelineDesc& desc) const noexcept;
+};
 
 #endif //VLX_GPU_PIPELINE_HPP

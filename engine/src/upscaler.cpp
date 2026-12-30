@@ -2,6 +2,7 @@
 
 #include "engine/camera.hpp"
 #include "jitter.hpp"
+#include "screen_motion.hpp"
 
 #include "vellumix/gpu/dlss.hpp"
 #include "vellumix/gpu/shader_file.hpp"
@@ -50,6 +51,7 @@ namespace vlx::engine
         uint32_t historyTexture{0};
         uint32_t previousHistoryTexture{0};
         uint32_t outputTexture{0};
+        uint32_t doubtTexture{0};
     };
 
     Upscaler::Upscaler(gpu::Device& device) : m_device(device) {}
@@ -60,21 +62,21 @@ namespace vlx::engine
     {
         constexpr std::array<const char*, k_stepCount> k_shaders
         {
-            VLX_SHADER_DIR "/fsr3_prepare_inputs.comp.spv",
-            VLX_SHADER_DIR "/fsr3_farthest_depth.comp.spv",
-            VLX_SHADER_DIR "/fsr3_shading_change_pyramid.comp.spv",
-            VLX_SHADER_DIR "/fsr3_shading_change.comp.spv",
-            VLX_SHADER_DIR "/fsr3_prepare_reactivity.comp.spv",
-            VLX_SHADER_DIR "/fsr3_luma_instability.comp.spv",
-            VLX_SHADER_DIR "/fsr3_accumulate.comp.spv",
-            VLX_SHADER_DIR "/fsr3_sharpen.comp.spv"
+            "fsr3_prepare_inputs.comp",
+            "fsr3_farthest_depth.comp",
+            "fsr3_shading_change_pyramid.comp",
+            "fsr3_shading_change.comp",
+            "fsr3_prepare_reactivity.comp",
+            "fsr3_luma_instability.comp",
+            "fsr3_accumulate.comp",
+            "fsr3_sharpen.comp"
         };
 
         auto upscaler = std::unique_ptr<Upscaler>(new Upscaler(device));
 
         for(uint32_t step = 0; step < k_stepCount; ++step)
         {
-            upscaler->m_pipelines[step].shader = gpu::loadSpirv(k_shaders[step]);
+            upscaler->m_pipelines[step].shader = gpu::loadShader(k_shaders[step]);
 
             if(upscaler->m_pipelines[step].shader.empty())
                 return nullptr;
@@ -83,12 +85,22 @@ namespace vlx::engine
         return upscaler;
     }
 
-    void Upscaler::addPasses(graph::RenderGraph& graph, graph::TargetHandle color, graph::TargetHandle depth, graph::TargetHandle motion, graph::TargetHandle viewport)
+    void Upscaler::preparePipelines(gpu::Device& device) const
+    {
+        for(const gpu::ComputePipelineDesc& pipeline : m_pipelines)
+            device.preparePipeline(pipeline);
+    }
+
+    bool Upscaler::isReady(gpu::Device& device) const
+    {
+        return std::ranges::all_of(m_pipelines, [&device](const gpu::ComputePipelineDesc& pipeline) { return device.isPipelineReady(pipeline); });
+    }
+
+    void Upscaler::addPasses(graph::RenderGraph& graph, graph::TargetHandle color, const ScreenMotion& screenMotion, graph::TargetHandle viewport)
     {
         m_graph = &graph;
         m_color = color;
-        m_depth = depth;
-        m_motion = motion;
+        m_screenMotion = &screenMotion;
         m_viewport = viewport;
         m_targets.clear();
 
@@ -131,7 +143,8 @@ namespace vlx::engine
 
         auto pass = std::make_unique<graph::RenderGraphPass>();
         pass->name = "Upscaling";
-        pass->reads = {color, depth, motion};
+        pass->reads = screenMotion.getReadTargets();
+        pass->reads.push_back(color);
         pass->execute = [this](gpu::CommandList& commands) { render(commands); };
         graph.addPass(std::move(pass));
     }
@@ -287,8 +300,8 @@ namespace vlx::engine
 
         gpu::DlssFrame frame;
         frame.color = m_graph->getTexture(m_color);
-        frame.depth = m_graph->getTexture(m_depth);
-        frame.motion = m_graph->getTexture(m_motion);
+        frame.depth = m_graph->getTexture(m_screenMotion->getDepth());
+        frame.motion = m_graph->getTexture(m_screenMotion->getMotion());
         frame.output = m_graph->getTexture(m_sharpness > 0.0f ? m_history[0] : m_output);
         frame.jitterX = jitter.x;
         frame.jitterY = jitter.y;
@@ -415,7 +428,7 @@ namespace vlx::engine
 
     uint64_t Upscaler::uploadData(gpu::CommandList& commands, float exposure) const
     {
-        static_assert(offsetof(GpuData, projectionDepth) == 16 && offsetof(GpuData, jitterCount) == 40 && offsetof(GpuData, colorTexture) == 56 && offsetof(GpuData, changeTextures) == 120 && sizeof(GpuData) == 148, "GpuData must match the shader UpscalerData block");
+        static_assert(offsetof(GpuData, projectionDepth) == 16 && offsetof(GpuData, jitterCount) == 40 && offsetof(GpuData, colorTexture) == 56 && offsetof(GpuData, changeTextures) == 120 && offsetof(GpuData, doubtTexture) == 148 && sizeof(GpuData) == 152, "GpuData must match the shader UpscalerData block");
 
         const gpu::FrameMemory memory = commands.allocateFrameMemory(sizeof(GpuData), 16);
 
@@ -440,8 +453,8 @@ namespace vlx::engine
         data.frameIndex = static_cast<float>(m_framesSinceReset);
         data.sharpening = m_sharpness > 0.0f ? std::exp2(2.0f * m_sharpness - 2.0f) : 0.0f;
         data.colorTexture = m_graph->getTextureIndex(m_color);
-        data.depthTexture = m_graph->getTextureIndex(m_depth);
-        data.motionTexture = m_graph->getTextureIndex(m_motion);
+        data.depthTexture = m_graph->getTextureIndex(m_screenMotion->getDepth());
+        data.motionTexture = m_graph->getTextureIndex(m_screenMotion->getMotion());
         data.dilatedMotionTexture = m_graph->getTextureIndex(m_dilatedMotion);
         data.dilatedDepthTexture = m_graph->getTextureIndex(m_dilatedDepth);
         data.reconstructedDepthTexture = m_graph->getTextureIndex(m_reconstructedDepth);
@@ -459,6 +472,7 @@ namespace vlx::engine
         data.historyTexture = m_graph->getTextureIndex(m_history[m_current]);
         data.previousHistoryTexture = m_graph->getTextureIndex(m_history[previous]);
         data.outputTexture = m_graph->getTextureIndex(m_output);
+        data.doubtTexture = m_screenMotion->getDoubtIndex();
 
         for(uint32_t level = 0; level < k_changeLevels; ++level)
             data.changeTextures[level] = m_graph->getTextureIndex(m_changeLevels[level]);

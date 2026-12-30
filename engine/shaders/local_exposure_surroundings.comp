@@ -1,0 +1,44 @@
+#version 460
+
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "local_exposure.glsl"
+#include "bindless_images.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform PushConstants
+{
+    uint source;
+    uint target;
+    ivec2 cellCount;
+} pc;
+
+const int k_reach = 8;
+const float k_spread = 3.5;
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+
+    if(any(greaterThanEqual(cell, pc.cellCount)))
+        return;
+
+    float sum = 0.0;
+    float total = 0.0;
+
+    for(int y = -k_reach; y <= k_reach; ++y)
+    {
+        for(int x = -k_reach; x <= k_reach; ++x)
+        {
+            ivec2 other = clamp(cell + ivec2(x, y), ivec2(0), pc.cellCount - 1);
+            float weight = exp(-float(x * x + y * y) / (2.0 * k_spread * k_spread));
+
+            sum += weight * texelFetch(sampler2D(textures[pc.source], samplers[k_samplerNearestClamp]), other, 0).r;
+            total += weight;
+        }
+    }
+
+    imageStore(imagesR16f[pc.target], cell, vec4(sum / total, 0.0, 0.0, 0.0));
+}

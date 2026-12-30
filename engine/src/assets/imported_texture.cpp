@@ -18,6 +18,12 @@ namespace vlx::engine::assets
 
     std::optional<ImportedTexture> ImportedTexture::load(const TextureCache& cache, const TextureSource& source, const TextureImport& settings, bool saves)
     {
+        if(source.ready)
+        {
+            std::optional<TextureData> texture = source.ready->load(source.ready->findLevel(settings.maximumSize));
+            return texture ? std::optional(ImportedTexture{std::move(*texture), true}) : std::nullopt;
+        }
+
         const std::optional<TextureCacheKey> key = cache.makeKey(source, settings);
         const bool isLimited = settings.maximumSize != k_fullSize;
         ImportedTexture imported;

@@ -13,7 +13,6 @@ namespace vlx::platform
     uint64_t getSystemMemory();
 
     std::filesystem::path getHomeDirectory();
-    std::filesystem::path getExecutablePath();
     std::chrono::system_clock::time_point getBuildTime();
 
     uint32_t getProcessId();

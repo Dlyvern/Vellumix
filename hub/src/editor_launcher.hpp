@@ -4,6 +4,7 @@
 #include "vellumix/platform/child_process.hpp"
 #include "vellumix/project/project.hpp"
 
+#include <filesystem>
 #include <memory>
 
 namespace vlx::folio
@@ -19,14 +20,20 @@ namespace vlx::folio
             Failed
         };
 
+        EditorLauncher();
+
         void open(const project::Project& project);
         void update();
         void forgetFailure();
 
         State getState() const;
         const project::Project& getProject() const;
+        const std::filesystem::path& getEditorFile() const;
+        const std::filesystem::path& getLogFile() const;
 
     private:
+        std::filesystem::path m_editorFile;
+        std::filesystem::path m_logFile;
         std::unique_ptr<platform::ChildProcess> m_editor;
         project::Project m_project;
         State m_state{State::Idle};

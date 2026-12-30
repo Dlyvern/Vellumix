@@ -1,4 +1,4 @@
-add_library(vellumix_graph STATIC
+vlx_add_engine_library(vellumix_graph
     render_graph.cpp
 )
 add_library(vellumix::graph ALIAS vellumix_graph)

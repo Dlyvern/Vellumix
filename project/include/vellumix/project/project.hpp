@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace vlx::project
 {
@@ -14,11 +15,14 @@ namespace vlx::project
         std::string name;
         std::string engineVersion;
         std::string defaultScene;
+        std::string icon;
+        std::vector<std::string> libraries;
         std::filesystem::path file;
 
         std::filesystem::path getRoot() const;
         std::filesystem::path getAssetsDirectory() const;
         std::filesystem::path getSettingsFile() const;
+        std::filesystem::path getLibrariesDirectory() const;
     };
 
     bool loadProject(const std::filesystem::path& path, Project& out);

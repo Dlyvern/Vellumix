@@ -1,0 +1,11 @@
+#ifndef VLX_PLATFORM_OPEN_FOLDER_HPP
+#define VLX_PLATFORM_OPEN_FOLDER_HPP
+
+#include <filesystem>
+
+namespace vlx::platform
+{
+    bool openFolder(const std::filesystem::path& folder);
+} //namespace vlx::platform
+
+#endif //VLX_PLATFORM_OPEN_FOLDER_HPP

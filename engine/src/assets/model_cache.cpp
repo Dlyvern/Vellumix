@@ -14,7 +14,7 @@ namespace vlx::engine::assets
     namespace
     {
         constexpr uint32_t k_magic = 0x4D584C56;
-        constexpr uint32_t k_formatVersion = 5;
+        constexpr uint32_t k_formatVersion = 7;
         constexpr std::string_view k_folder = "models";
         constexpr std::string_view k_extension = ".vlxmodel";
     } //namespace
@@ -149,6 +149,13 @@ namespace vlx::engine::assets
         return true;
     }
 
+    uint64_t ModelCache::findFileSize(AssetId id) const
+    {
+        std::error_code error;
+        const uintmax_t size = std::filesystem::file_size(getFile(id), error);
+        return error ? 0 : size;
+    }
+
     size_t ModelCache::removeOutdated(const std::unordered_set<AssetId>& existing) const
     {
         return removeOutdatedFiles(m_directory, [&existing](const std::filesystem::path& file)
@@ -191,6 +198,7 @@ namespace vlx::engine::assets
             writer.write(part.indexOffset);
             writer.write(part.indexCount);
             writer.write(part.materialIndex);
+            writer.write(part.textureDensity);
             writer.write(part.groups);
             writer.writeArray(std::span<const MeshLevel>(part.levels));
         }
@@ -215,6 +223,7 @@ namespace vlx::engine::assets
             part.indexOffset = reader.read<uint32_t>();
             part.indexCount = reader.read<uint32_t>();
             part.materialIndex = reader.read<uint32_t>();
+            part.textureDensity = reader.read<float>();
             part.groups = reader.read<GroupRange>();
             part.levels = reader.readArray<MeshLevel>();
         }

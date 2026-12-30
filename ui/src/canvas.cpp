@@ -149,7 +149,8 @@ namespace vlx::ui
         if(textureIndex == DrawSource::k_noTexture)
             return;
 
-        addQuad({.position = position, .size = size, .uvMax = math::Vec2(1.0f), .source = {.textureIndex = textureIndex, .look = look}});
+        const math::Vec2 around((static_cast<float>(look.copies) - 1.0f) * 0.5f);
+        addQuad({.position = position, .size = size, .uvMin = -around, .uvMax = around + 1.0f, .source = {.textureIndex = textureIndex, .look = look}});
     }
 
     void Canvas::drawBitmap(const Bitmap& bitmap, math::Vec2 position, math::Vec2 size, math::Vec2 uvMin, math::Vec2 uvMax, float radius)

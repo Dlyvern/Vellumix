@@ -35,4 +35,10 @@ namespace vlx::editor::history
     {
         return false;
     }
+
+    bool ParentChange::hasTarget() const
+    {
+        const auto isUsable = [](engine::Entity parent) { return !parent.getScene() || parent.isValid(); };
+        return m_entity.isValid() && isUsable(m_before.parent) && isUsable(m_after.parent);
+    }
 } //namespace vlx::editor::history

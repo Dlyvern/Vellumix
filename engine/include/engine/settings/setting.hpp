@@ -3,10 +3,13 @@
 
 #include "engine/settings/settings.hpp"
 
+#include "vellumix/gpu/texture.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -28,7 +31,8 @@ namespace vlx::engine
             Whole,
             Number,
             Option,
-            Text
+            Text,
+            Size
         };
 
         template<typename Field>
@@ -45,6 +49,9 @@ namespace vlx::engine
 
         template<typename Field>
         static Setting text(std::string name, Field field, std::string description);
+
+        template<typename Field>
+        static Setting size(std::string name, uint32_t smallestSide, uint32_t largestSide, Field field, std::string description);
 
         static Setting level(std::string name, std::string description);
 
@@ -71,6 +78,8 @@ namespace vlx::engine
         template<typename Stored, typename Field>
         void connect(Field field);
 
+        static std::string formatSize(gpu::Extent2D size);
+        static std::optional<gpu::Extent2D> readSize(std::string_view text);
         [[noreturn]] void refuse(std::string_view text) const;
 
         std::string m_name;
@@ -88,7 +97,8 @@ namespace vlx::engine
     {
         Everywhere,
         Person,
-        Project
+        Project,
+        Game
     };
 
     struct SettingSection
@@ -167,6 +177,17 @@ namespace vlx::engine
     {
         Setting setting(std::move(name), Type::Text, std::move(description));
         setting.connect<std::string>(field);
+        return setting;
+    }
+
+    template<typename Field>
+    Setting Setting::size(std::string name, uint32_t smallestSide, uint32_t largestSide, Field field, std::string description)
+    {
+        Setting setting(std::move(name), Type::Size, std::move(description));
+        setting.m_minimum = static_cast<float>(smallestSide);
+        setting.m_maximum = static_cast<float>(largestSide);
+        setting.m_read = [field](const Settings& settings) -> SettingValue { return formatSize(field(settings)); };
+        setting.m_write = [field](Settings& settings, const SettingValue& value) { field(settings) = readSize(std::get<std::string>(value)).value(); };
         return setting;
     }
 } //namespace vlx::engine

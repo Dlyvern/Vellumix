@@ -29,4 +29,16 @@ namespace vlx::platform
         VLX_ERROR("Failed to find the user log directory, HOME is not set");
         return {};
     }
+
+    std::filesystem::path getUserCacheDirectory()
+    {
+        if(const char* cache = std::getenv("XDG_CACHE_HOME"); cache && std::filesystem::path(cache).is_absolute())
+            return cache;
+
+        if(const char* home = std::getenv("HOME"); home && *home)
+            return std::filesystem::path(home) / ".cache";
+
+        VLX_ERROR("Failed to find the user cache directory, HOME is not set");
+        return {};
+    }
 } //namespace vlx::platform
