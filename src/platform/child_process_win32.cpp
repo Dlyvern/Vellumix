@@ -180,7 +180,7 @@ namespace vlx::platform
 
         const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
         const Handle input(CreateFileW(L"NUL", GENERIC_READ, share, &inheritable, OPEN_EXISTING, 0, nullptr));
-        const Handle log(CreateFileW(desc.logFile.c_str(), GENERIC_WRITE, share, &inheritable, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+        const Handle log(CreateFileW(desc.logFile.empty() ? L"NUL" : desc.logFile.c_str(), GENERIC_WRITE, share, &inheritable, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
 
         if(!input || !log)
         {

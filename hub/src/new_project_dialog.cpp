@@ -18,8 +18,19 @@ namespace vlx::folio
         setContentHeight(k_contentHeight);
         getContent().setLayout({.direction = ui::Direction::Column, .gap = k_gap});
 
-        m_name = &addField("Name", "Project name");
-        m_folder = &addField("Folder", "Where the project folder goes");
+        m_name = &addField(addRow("Name"), "Project name");
+
+        auto& folderRow = addRow("Folder");
+        m_folder = &addField(folderRow, "Where the project folder goes");
+
+        auto& browse = folderRow.add<ui::Button>("Browse");
+        browse.setTooltip("Choose the folder");
+        browse.onClicked = [this]
+        {
+            if(onBrowse)
+                onBrowse(core::fromUtf8(m_folder->getText()));
+        };
+
         m_note = &getContent().add<ui::Label>("");
 
         addButton("Cancel").onClicked = [this]
@@ -43,14 +54,30 @@ namespace vlx::folio
         m_name->requestFocus();
     }
 
-    ui::TextField& NewProjectDialog::addField(std::string label, std::string placeholder)
+    void NewProjectDialog::setFolder(std::filesystem::path folder)
     {
-        constexpr float k_labelWidth = 60.0f;
+        m_folder->setText(core::toUtf8(folder.make_preferred()));
+        showState();
+
+        if(m_name->getText().empty())
+            m_name->requestFocus();
+        else
+            m_folder->requestFocus();
+    }
+
+    ui::Widget& NewProjectDialog::addRow(std::string label)
+    {
+        constexpr float k_labelWidth = 52.0f;
+        constexpr float k_gap = 8.0f;
 
         auto& row = getContent().add<ui::Widget>();
-        row.setLayout({.direction = ui::Direction::Row, .align = ui::Align::Center});
+        row.setLayout({.direction = ui::Direction::Row, .gap = k_gap, .align = ui::Align::Center});
         row.add<ui::Label>(std::move(label)).setSize({k_labelWidth, 0.0f});
+        return row;
+    }
 
+    ui::TextField& NewProjectDialog::addField(ui::Widget& row, std::string placeholder)
+    {
         auto& field = row.add<ui::TextField>();
         field.setStretch(1.0f);
         field.setPlaceholder(std::move(placeholder));
@@ -112,7 +139,7 @@ namespace vlx::folio
                 break;
 
             case State::NoFolder:
-                showNote("Type the folder the project should go into", ui::TextStyle::Dim);
+                showNote("Type or choose the folder the project should go into", ui::TextStyle::Dim);
                 break;
 
             case State::BadFolder:

@@ -72,7 +72,7 @@ namespace vlx::engine
         return found->second;
     }
 
-    void ProbeCache::change(Block& block, uint32_t index, Pictures pictures)
+    ProbeCache::Pictures ProbeCache::change(Block& block, uint32_t index, Pictures pictures)
     {
         const uint64_t before = getBytes(block.places[index]);
         const uint64_t after = getBytes(pictures);
@@ -83,7 +83,7 @@ namespace vlx::engine
 
         block.bytes = block.bytes - before + after;
         block.photos.set(index, pictures.words != nullptr);
-        block.places[index] = std::move(pictures);
+        return std::exchange(block.places[index], std::move(pictures));
     }
 
     void ProbeCache::remove(Blocks::iterator block)
@@ -175,8 +175,10 @@ namespace vlx::engine
         block.useTime = std::max(block.useTime, time);
     }
 
-    void ProbeCache::forget(const math::AABB& area, float fineSpacing)
+    std::vector<ProbeCache::Pictures> ProbeCache::forget(const math::AABB& area, float fineSpacing)
     {
+        std::vector<Pictures> forgotten;
+
         for(auto entry = m_blocks.begin(); entry != m_blocks.end();)
         {
             const auto current = entry++;
@@ -190,7 +192,9 @@ namespace vlx::engine
                 if(!current->first.getCell(i).isInside(area, fineSpacing))
                     continue;
 
-                change(block, i, {});
+                if(Pictures pictures = change(block, i, {}); pictures.words || pictures.light)
+                    forgotten.push_back(std::move(pictures));
+
                 block.newPhotos.reset(i);
                 block.newLights.reset(i);
             }
@@ -198,6 +202,8 @@ namespace vlx::engine
             if(block.photos.none() && !block.isNew())
                 remove(current);
         }
+
+        return forgotten;
     }
 
     bool ProbeCache::makeRoom(uint64_t bytes, double usedBefore, bool losesNew)

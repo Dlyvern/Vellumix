@@ -23,16 +23,17 @@ namespace vlx::engine::assets
     void MeshPacker::snapPositions()
     {
         for(MeshVertex& vertex : m_mesh.vertices)
-        {
-            const std::array<uint32_t, 3> steps = getSteps(vertex.position);
-            vertex.position = m_grid.origin + math::Vec3(steps[0], steps[1], steps[2]) * m_grid.step;
-        }
+            vertex.position = snapPosition(m_grid, vertex.position);
+    }
+
+    math::Vec3 MeshPacker::snapPosition(const VertexGrid& grid, const math::Vec3& position)
+    {
+        const std::array<uint32_t, 3> steps = getSteps(grid, position);
+        return grid.origin + math::Vec3(steps[0], steps[1], steps[2]) * grid.step;
     }
 
     PackedMesh MeshPacker::pack()
     {
-        constexpr uint32_t k_byte = 0xFF;
-
         PackedMesh packed;
         packed.grid = m_grid;
         packed.bounds = getBounds();
@@ -41,21 +42,52 @@ namespace vlx::engine::assets
         packed.vertices.reserve(m_mesh.vertices.size());
 
         for(const MeshVertex& vertex : m_mesh.vertices)
-        {
-            PackedVertex& target = packed.vertices.emplace_back();
-            target.positionAndNormal = getSteps(vertex.position);
-            target.uv = vertex.uv;
-
-            const uint32_t normal = packNormal(vertex.normal);
-
-            for(uint32_t i = 0; i < 3; ++i)
-                target.positionAndNormal[i] |= (normal >> (i * 8) & k_byte) << k_positionBits;
-        }
+            packed.vertices.push_back(packVertex(m_grid, vertex));
 
         packed.name = std::move(m_mesh.name);
         packed.groups = std::move(m_mesh.groups);
         packed.parts = std::move(m_mesh.parts);
         return packed;
+    }
+
+    PackedVertex MeshPacker::packVertex(const VertexGrid& grid, const MeshVertex& vertex)
+    {
+        constexpr uint32_t k_byte = 0xFF;
+
+        PackedVertex packed;
+        packed.positionAndNormal = getSteps(grid, vertex.position);
+        packed.uv = vertex.uv;
+
+        const uint32_t normal = packNormal(vertex.normal);
+
+        for(uint32_t i = 0; i < 3; ++i)
+            packed.positionAndNormal[i] |= (normal >> (i * 8) & k_byte) << k_positionBits;
+
+        return packed;
+    }
+
+    MeshVertex MeshPacker::unpackVertex(const PackedMesh& mesh, uint32_t vertex)
+    {
+        constexpr uint32_t k_positionMask = (1u << k_positionBits) - 1;
+        constexpr uint32_t k_normalMask = (1u << k_normalBits) - 1;
+
+        const PackedVertex& packed = mesh.vertices[vertex];
+        math::Vec3 steps(0.0f);
+        uint32_t normal = 0;
+
+        for(int i = 0; i < 3; ++i)
+        {
+            steps[i] = static_cast<float>(packed.positionAndNormal[i] & k_positionMask);
+            normal |= packed.positionAndNormal[i] >> k_positionBits << (i * 8);
+        }
+
+        return {mesh.grid.origin + steps * mesh.grid.step, unpackNormal(static_cast<float>(normal & k_normalMask), static_cast<float>(normal >> k_normalBits)), packed.uv};
+    }
+
+    uint32_t MeshPacker::unpackIndex(const PackedMesh& mesh, uint32_t index)
+    {
+        constexpr uint32_t k_shortMask = 0xFFFF;
+        return mesh.hasShortIndices ? mesh.indexWords[index / 2] >> (index % 2 * 16) & k_shortMask : mesh.indexWords[index];
     }
 
     VertexGrid MeshPacker::makeGrid(const math::AABB& bounds)
@@ -145,12 +177,12 @@ namespace vlx::engine::assets
         return bounds;
     }
 
-    std::array<uint32_t, 3> MeshPacker::getSteps(const math::Vec3& position) const
+    std::array<uint32_t, 3> MeshPacker::getSteps(const VertexGrid& grid, const math::Vec3& position)
     {
         std::array<uint32_t, 3> steps{};
 
         for(int axis = 0; axis < 3; ++axis)
-            steps[axis] = static_cast<uint32_t>(std::round((static_cast<double>(position[axis]) - m_grid.origin[axis]) / m_grid.step));
+            steps[axis] = static_cast<uint32_t>(std::round((static_cast<double>(position[axis]) - grid.origin[axis]) / grid.step));
 
         return steps;
     }

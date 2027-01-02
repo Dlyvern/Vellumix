@@ -2,6 +2,7 @@
 
 #include "default_scene.hpp"
 
+#include "engine/far_world.hpp"
 #include "engine/map_tile.hpp"
 #include "engine/scene_file.hpp"
 
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <map>
 #include <ranges>
 #include <string_view>
 #include <system_error>
@@ -53,11 +55,14 @@ namespace vlx::editor
         return {
             .loadPrimitive = [&models](engine::Primitive primitive) { return models.loadPrimitive(primitive); },
             .loadModels = [&models](std::span<const engine::assets::AssetId> ids) { models.loadInBackground(ids); },
-            .cancelLoading = [&models] { models.cancelLoading(); }
+            .cancelLoading = [&models] { models.cancelLoading(); },
+            .loadFor = [&models](std::span<const engine::Entity> entities) { models.loadFor(entities); },
+            .isLoadingFor = [&models](engine::Entity entity) { return models.isLoadingFor(entity); },
+            .farWorld = &models.getFarWorld()
         };
     }
 
-    SceneDocument::SceneDocument(const engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& database, engine::FileStreamer& streamer, std::filesystem::path areasFile) : m_models(models), m_database(database), m_cells(streamer, assets, database, makeMeshes(models)), m_areas(std::move(areasFile))
+    SceneDocument::SceneDocument(const engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& database, engine::FileStreamer& streamer, core::ThreadPool& threadPool, std::filesystem::path areasFile) : m_models(models), m_database(database), m_cells(streamer, assets, database, makeMeshes(models)), m_farVersions(threadPool), m_areas(std::move(areasFile))
     {
 
     }
@@ -132,10 +137,36 @@ namespace vlx::editor
             m_cells.unload(places);
     }
 
+    void SceneDocument::setFarVersions(bool shown)
+    {
+        m_showsFarVersions = shown;
+        m_models.getFarWorld().setEnabled(m_locked || m_showsFarVersions);
+    }
+
+    bool SceneDocument::showsFarVersions() const
+    {
+        return m_showsFarVersions;
+    }
+
+    bool SceneDocument::isMakingFarVersions() const
+    {
+        return m_farVersions.isBusy() || (m_needsFarVersions && !m_locked);
+    }
+
+    const engine::FarWorld& SceneDocument::getFarWorld() const
+    {
+        return m_models.getFarWorld();
+    }
+
     void SceneDocument::updateCells()
     {
-        if(!m_locked)
-            m_cells.update();
+        reloadFarVersions();
+
+        if(m_locked)
+            return;
+
+        m_cells.update();
+        updateFarVersions();
     }
 
     void SceneDocument::finishCells()
@@ -156,6 +187,7 @@ namespace vlx::editor
     void SceneDocument::setLocked(bool locked)
     {
         m_locked = locked;
+        setFarVersions(m_showsFarVersions);
     }
 
     void SceneDocument::openDefaultScene()
@@ -377,7 +409,10 @@ namespace vlx::editor
     void SceneDocument::newScene()
     {
         rememberArea();
+        m_farVersions.cancel();
+        m_needsFarVersions = false;
         m_models.cancelLoading();
+        m_models.getFarWorld().close();
         m_scene->clear();
         createDefaultScene(*m_scene);
         m_cells.startNew();
@@ -399,6 +434,9 @@ namespace vlx::editor
         }
 
         setPath(path);
+        openFarWorld();
+        m_farVersions.cancel();
+        m_needsFarVersions = true;
         m_startView = view;
         m_replaced = true;
     }
@@ -495,6 +533,49 @@ namespace vlx::editor
         m_areas.remember(*id, area);
     }
 
+    void SceneDocument::openFarWorld()
+    {
+        const std::optional<engine::assets::AssetId> id = findSceneId();
+
+        if(!id)
+        {
+            m_models.getFarWorld().close();
+            return;
+        }
+
+        std::map<engine::CellPlace, engine::CellInfo> cells;
+
+        for(const engine::CellStatus& cell : m_cells.getCells())
+            cells.emplace(cell.place, *cell.info);
+
+        m_models.getFarWorld().open(m_database.getCacheDirectory(), *id, cells);
+    }
+
+    void SceneDocument::reloadFarVersions()
+    {
+        for(const engine::CellPlace& place : m_farVersions.takeMade())
+            m_models.getFarWorld().reload(place);
+    }
+
+    void SceneDocument::updateFarVersions()
+    {
+        if(!m_needsFarVersions || m_farVersions.isBusy() || m_cells.isBusy() || m_models.isLoading())
+            return;
+
+        m_needsFarVersions = false;
+        const std::optional<engine::assets::AssetId> id = findSceneId();
+
+        if(!id)
+            return;
+
+        engine::FarVersions::Job job{m_path, *id, m_database.getCacheDirectory(), {}};
+
+        for(const engine::CellStatus& cell : m_cells.getCells())
+            job.addModels(*cell.info, m_database);
+
+        m_farVersions.start(std::move(job));
+    }
+
     bool SceneDocument::save(const std::filesystem::path& path)
     {
         std::error_code error;
@@ -511,6 +592,8 @@ namespace vlx::editor
         });
 
         m_models.finishAdding();
+        m_farVersions.cancel();
+        m_needsFarVersions = true;
 
         if(!m_cells.save(target))
             return false;
@@ -518,6 +601,7 @@ namespace vlx::editor
         setPath(target);
         m_database.scan(m_project->getAssetsDirectory());
         m_savedScene = findSceneId();
+        openFarWorld();
         rememberArea();
 
         if(m_project->defaultScene.empty())

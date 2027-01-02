@@ -12,6 +12,7 @@
 #include "engine/assets/shader_cache.hpp"
 #include "engine/assets/shader_graph.hpp"
 #include "engine/assets/shader_plan.hpp"
+#include "engine/material_clock.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
 #include "vellumix/ui/node_view.hpp"
@@ -38,6 +39,7 @@ namespace vlx::tests
     using engine::assets::AssetReference;
     using engine::assets::LineProblem;
     using engine::assets::MaterialFile;
+    using engine::assets::MoveTextureInput;
     using engine::assets::NumberRange;
     using engine::assets::ShaderCache;
     using engine::assets::ShaderEnd;
@@ -51,6 +53,8 @@ namespace vlx::tests
     using engine::assets::ShaderValueType;
     using engine::assets::SurfaceInput;
     using engine::assets::TextureContent;
+    using engine::assets::TextureInput;
+    using engine::assets::TextureOutput;
 
     static constexpr const char* k_previewShader = "preview_material.frag";
 
@@ -98,9 +102,54 @@ namespace vlx::tests
         return graph;
     }
 
+    static ShaderGraph makeDissolve()
+    {
+        ShaderGraph graph;
+        const uint32_t stone = graph.add(makeTexture("stone.png", TextureContent::Color));
+        const uint32_t noise = graph.add({.type = ShaderNodeType::Noise});
+        const uint32_t edge = addMath(graph, ShaderNodeType::Multiply, {noise}, {stone});
+        graph.join({{stone}, surface(SurfaceInput::BaseColor)});
+        graph.join({{edge}, surface(SurfaceInput::Glow)});
+        graph.join({{noise}, surface(SurfaceInput::CutOut)});
+        return graph;
+    }
+
     static std::string getSetup(const ShaderGraph& graph)
     {
         return ShaderPlan(graph).getSetup();
+    }
+
+    TEST_CASE("Shader graph: every name is there only once, and only for a value that somebody chooses")
+    {
+        ShaderGraph graph;
+        const uint32_t color = graph.add({.type = ShaderNodeType::Color});
+        const uint32_t number = graph.add({.type = ShaderNodeType::Number});
+        const uint32_t sum = graph.add({.type = ShaderNodeType::Add});
+
+        graph.setName(color, "  Fire color ");
+        CHECK(graph.find(color)->name == "Fire color");
+
+        graph.setName(number, "Fire color");
+        CHECK(graph.find(number)->name == "Fire color 2");
+        graph.setName(number, "Fire color 2");
+        CHECK(graph.find(number)->name == "Fire color 2");
+
+        const uint32_t texture = graph.add({.type = ShaderNodeType::Texture, .name = "Fire color"});
+        CHECK(graph.find(texture)->name == "Fire color 3");
+
+        graph.setName(sum, "Sum");
+        graph.setName(ShaderGraph::k_surface, "Stone");
+        graph.setName(99, "Nobody");
+        CHECK(graph.find(sum)->name.empty());
+        CHECK(graph.find(ShaderGraph::k_surface)->name.empty());
+
+        graph.setName(color, " ");
+        graph.setName(number, "");
+        CHECK(graph.find(color)->name.empty());
+        CHECK(graph.find(number)->name.empty());
+
+        graph.setName(number, "Fire color");
+        CHECK(graph.find(number)->name == "Fire color");
     }
 
     TEST_CASE("Shader graph: an input has one line, boxes take their lines with them")
@@ -139,7 +188,8 @@ namespace vlx::tests
         CHECK(graph.check({{color}, surface(SurfaceInput::Roughness)}) == LineProblem::ColorIntoNumber);
         CHECK(graph.check({{number}, surface(SurfaceInput::Opacity)}) == LineProblem::None);
         CHECK(graph.check({{color}, surface(SurfaceInput::Opacity)}) == LineProblem::ColorIntoNumber);
-        CHECK(graph.check({{number}, surface(SurfaceInput::CutOut)}) == LineProblem::NotReady);
+        CHECK(graph.check({{number}, surface(SurfaceInput::CutOut)}) == LineProblem::None);
+        CHECK(graph.check({{color}, surface(SurfaceInput::CutOut)}) == LineProblem::ColorIntoNumber);
         CHECK(graph.check({{number, 1}, surface(SurfaceInput::Roughness)}) == LineProblem::Unknown);
         CHECK(graph.check({{number}, {99, 0}}) == LineProblem::Unknown);
 
@@ -150,6 +200,160 @@ namespace vlx::tests
         graph.join({{second}, surface(SurfaceInput::Roughness)});
         CHECK(graph.check({{number}, {first, 0}}) == LineProblem::None);
         CHECK(graph.check({{color}, {first, 0}}) == LineProblem::ColorIntoNumber);
+    }
+
+    static ShaderEnd place(uint32_t texture)
+    {
+        return {texture, static_cast<uint32_t>(TextureInput::Place)};
+    }
+
+    static ShaderGraph makeMoving(TextureContent content)
+    {
+        ShaderGraph graph;
+        const uint32_t time = graph.add({.type = ShaderNodeType::Time});
+        const uint32_t move = graph.add({.type = ShaderNodeType::MoveTexture});
+        const uint32_t texture = graph.add(makeTexture("water.png", content));
+
+        graph.join({{time, 0}, {move, static_cast<uint32_t>(MoveTextureInput::Sideways)}});
+        graph.join({{time, 1}, {move, static_cast<uint32_t>(MoveTextureInput::UpAndDown)}});
+        graph.join({{move}, place(texture)});
+        graph.join({{texture}, surface(content == TextureContent::Normal ? SurfaceInput::Normal : SurfaceInput::BaseColor)});
+        graph.join({{time, 1}, surface(SurfaceInput::Glow)});
+        return graph;
+    }
+
+    TEST_CASE("Shader graph: a place fits only into a place")
+    {
+        ShaderGraph graph;
+        const uint32_t texture = graph.add(makeTexture("water.png", TextureContent::Color));
+        const uint32_t move = graph.add({.type = ShaderNodeType::MoveTexture});
+        const uint32_t time = graph.add({.type = ShaderNodeType::Time});
+        const uint32_t product = graph.add({.type = ShaderNodeType::Multiply});
+
+        CHECK(graph.check({{move}, place(texture)}) == LineProblem::None);
+        CHECK(graph.check({{time}, {move, 0}}) == LineProblem::None);
+        CHECK(graph.check({{time, 1}, surface(SurfaceInput::Glow)}) == LineProblem::None);
+        CHECK(graph.check({{time}, place(texture)}) == LineProblem::NeedsPlace);
+        CHECK(graph.check({{product}, place(texture)}) == LineProblem::NeedsPlace);
+        CHECK(graph.check({{move}, {product, 0}}) == LineProblem::PlaceIntoOther);
+        CHECK(graph.check({{move}, {move, 0}}) == LineProblem::Circle);
+        CHECK(graph.check({{move}, surface(SurfaceInput::BaseColor)}) == LineProblem::PlaceIntoOther);
+        CHECK(graph.check({{move}, surface(SurfaceInput::Roughness)}) == LineProblem::PlaceIntoOther);
+
+        graph.join({{move}, place(texture)});
+        CHECK(graph.getType({move}) == ShaderValueType::Place);
+        CHECK(graph.check({{texture, 1}, {move, 0}}) == LineProblem::Circle);
+        CHECK(graph.check({{texture}, {product, 0}}) == LineProblem::None);
+        CHECK(graph.check({{texture}, surface(SurfaceInput::Roughness)}) == LineProblem::ColorIntoNumber);
+    }
+
+    TEST_CASE("Shader graph: how much bigger a moved texture can get")
+    {
+        ShaderGraph graph;
+        const uint32_t texture = graph.add(makeTexture("water.png", TextureContent::Color));
+        const uint32_t move = graph.add({.type = ShaderNodeType::MoveTexture});
+        const uint32_t number = graph.add({.type = ShaderNodeType::Number, .number = -0.25f});
+        const uint32_t time = graph.add({.type = ShaderNodeType::Time});
+        const ShaderEnd repeat{move, static_cast<uint32_t>(MoveTextureInput::Repeat)};
+        CHECK(graph.findSmallestRepeat(texture) == 1.0f);
+
+        graph.join({{move}, place(texture)});
+        CHECK(graph.findSmallestRepeat(texture) == 1.0f);
+
+        graph.find(move)->setInputNumber(repeat.pin, -0.5f);
+        CHECK(graph.findSmallestRepeat(texture) == 0.5f);
+
+        graph.join({{number}, repeat});
+        CHECK(graph.findSmallestRepeat(texture) == 0.25f);
+
+        graph.join({{time, 1}, repeat});
+        CHECK(graph.findSmallestRepeat(texture) == 0.0f);
+    }
+
+    TEST_CASE("Shader plan: an empty place is no value, time counts only when it is used")
+    {
+        ShaderGraph graph;
+        const uint32_t texture = graph.add(makeTexture("water.png", TextureContent::Color));
+        const uint32_t time = graph.add({.type = ShaderNodeType::Time});
+        graph.join({{texture}, surface(SurfaceInput::BaseColor)});
+
+        const ShaderPlan still(graph);
+        CHECK(still.getValues() == std::vector<ShaderPlan::Value>{{texture, std::nullopt}});
+        CHECK_FALSE(still.usesTime());
+
+        graph.join({{time, 1}, surface(SurfaceInput::Roughness)});
+        const ShaderPlan moving(graph);
+        CHECK(moving.getValues().size() == 2);
+        CHECK(moving.usesTime());
+        CHECK(moving.getSetup() != still.getSetup());
+
+        const ShaderPlan plan(makeMoving(TextureContent::Color));
+        CHECK(plan.usesTime());
+        CHECK(plan.getValues() == std::vector<ShaderPlan::Value>{{1, 0}, {2, 2}, {3, std::nullopt}});
+    }
+
+    TEST_CASE("Shader plan: every input knows the boxes that lead into it")
+    {
+        ShaderGraph graph = makeDissolve();
+        const ShaderPlan plan(graph);
+        REQUIRE(plan.getSteps().size() == 4);
+
+        const auto findTypes = [&plan](SurfaceInput input)
+        {
+            std::vector<ShaderNodeType> types;
+
+            for(const uint32_t step : plan.findSteps(input))
+                types.push_back(plan.getSteps()[step].type);
+
+            return types;
+        };
+
+        CHECK(findTypes(SurfaceInput::BaseColor) == std::vector{ShaderNodeType::Texture});
+        CHECK(findTypes(SurfaceInput::CutOut) == std::vector{ShaderNodeType::Noise});
+        CHECK(findTypes(SurfaceInput::Glow).size() == 3);
+        CHECK(findTypes(SurfaceInput::Glow).back() == ShaderNodeType::Multiply);
+        CHECK(findTypes(SurfaceInput::Roughness).empty());
+        CHECK(plan.isJoined(SurfaceInput::CutOut));
+        CHECK_FALSE(plan.isJoined(SurfaceInput::Roughness));
+
+        const uint32_t time = graph.add({.type = ShaderNodeType::Time});
+        graph.join({{time}, surface(SurfaceInput::Roughness)});
+        CHECK(ShaderPlan(graph).usesTime(SurfaceInput::Roughness));
+        CHECK_FALSE(ShaderPlan(graph).usesTime(SurfaceInput::CutOut));
+
+        graph.join({{time}, surface(SurfaceInput::CutOut)});
+        CHECK(ShaderPlan(graph).usesTime(SurfaceInput::CutOut));
+    }
+
+    TEST_CASE("Shader graph: only a texture whose alpha goes straight into the cut-out keeps its holes when it gets small")
+    {
+        ShaderGraph graph;
+        const uint32_t leaf = graph.add(makeTexture("leaf.png", TextureContent::Color));
+        CHECK_FALSE(graph.findCutOutTexture());
+
+        graph.join({{leaf, static_cast<uint32_t>(TextureOutput::Red)}, surface(SurfaceInput::CutOut)});
+        CHECK_FALSE(graph.findCutOutTexture());
+
+        const ShaderEnd alpha{leaf, static_cast<uint32_t>(TextureOutput::Alpha)};
+        graph.join({alpha, surface(SurfaceInput::CutOut)});
+        CHECK(graph.findCutOutTexture() == leaf);
+
+        const uint32_t half = graph.add({.type = ShaderNodeType::Multiply});
+        graph.join({alpha, {half, 0}});
+        graph.join({{half}, surface(SurfaceInput::CutOut)});
+        CHECK_FALSE(graph.findCutOutTexture());
+    }
+
+    TEST_CASE("Material clock: starts again before it gets inexact")
+    {
+        engine::MaterialClock clock;
+        CHECK(clock.getTime() == 0.0f);
+
+        clock.advance(engine::MaterialClock::k_loop - 0.5f);
+        CHECK(clock.getTime() == engine::MaterialClock::k_loop - 0.5f);
+
+        clock.advance(0.75f);
+        CHECK(clock.getTime() == 0.25f);
     }
 
     TEST_CASE("Shader graph: a color makes the result a color")
@@ -206,6 +410,61 @@ namespace vlx::tests
         }
     }
 
+    static ShaderGraph makeHologram()
+    {
+        ShaderGraph graph;
+        const uint32_t time = graph.add({.type = ShaderNodeType::Time});
+        const uint32_t move = graph.add({.type = ShaderNodeType::MoveTexture});
+        const uint32_t noise = graph.add({.type = ShaderNodeType::Noise});
+        const uint32_t edge = graph.add({.type = ShaderNodeType::EdgeGlow});
+
+        graph.join({{time}, {move, static_cast<uint32_t>(MoveTextureInput::UpAndDown)}});
+        graph.join({{move}, {noise, 1}});
+        graph.join({{noise}, surface(SurfaceInput::BaseColor)});
+        graph.join({{edge}, surface(SurfaceInput::Glow)});
+        return graph;
+    }
+
+    TEST_CASE("Shader graph: a number goes as far as the widest of its inputs")
+    {
+        ShaderGraph graph;
+        const uint32_t number = graph.add({.type = ShaderNodeType::Number});
+        const uint32_t noise = graph.add({.type = ShaderNodeType::Noise});
+        const uint32_t edge = graph.add({.type = ShaderNodeType::EdgeGlow});
+
+        graph.join({{number}, {noise, 0}});
+        CHECK(graph.findRange({number}) == NumberRange{0.01f, 100.0f});
+
+        graph.join({{number}, {edge, 0}});
+        CHECK(graph.findRange({number}) == NumberRange{0.0f, 100.0f});
+
+        graph.cut({noise, 0});
+        graph.join({{number}, surface(SurfaceInput::Roughness)});
+        CHECK(graph.findRange({number}) == NumberRange{0.0f, 100.0f});
+
+        graph.join({{number}, surface(SurfaceInput::Glow)});
+        CHECK(graph.findRange({number}) == NumberRange{-ShaderGraph::k_largestNumber, ShaderGraph::k_largestNumber});
+    }
+
+    TEST_CASE("Shader graph: noise takes a place and gives a number")
+    {
+        ShaderGraph graph;
+        const uint32_t noise = graph.add({.type = ShaderNodeType::Noise});
+        const uint32_t edge = graph.add({.type = ShaderNodeType::EdgeGlow});
+        const uint32_t move = graph.add({.type = ShaderNodeType::MoveTexture});
+        const uint32_t color = graph.add({.type = ShaderNodeType::Color});
+
+        CHECK(graph.getType({noise}) == ShaderValueType::Number);
+        CHECK(graph.getType({edge}) == ShaderValueType::Number);
+        CHECK(graph.check({{move}, {noise, 1}}) == LineProblem::None);
+        CHECK(graph.check({{edge}, {noise, 1}}) == LineProblem::NeedsPlace);
+        CHECK(graph.check({{move}, {edge, 0}}) == LineProblem::PlaceIntoOther);
+        CHECK(graph.check({{color}, {edge, 0}}) == LineProblem::ColorIntoNumber);
+        CHECK(graph.check({{edge}, {noise, 0}}) == LineProblem::None);
+        CHECK(graph.check({{noise}, surface(SurfaceInput::Roughness)}) == LineProblem::None);
+        CHECK(graph.check({{edge}, surface(SurfaceInput::Glow)}) == LineProblem::None);
+    }
+
     TEST_CASE("Shader plan: the same boxes and lines share one program")
     {
         ShaderGraph graph = makeMixed();
@@ -217,6 +476,13 @@ namespace vlx::tests
             graph.find(1)->texture = AssetReference{{}, "other.png"};
             graph.find(2)->color = {1.0f, 0.0f, 0.0f};
             graph.find(5)->number = 7.0f;
+            CHECK(getSetup(graph) == setup);
+        }
+
+        SUBCASE("names")
+        {
+            graph.setName(1, "Stone");
+            graph.setName(5, "Strength");
             CHECK(getSetup(graph) == setup);
         }
 
@@ -290,18 +556,67 @@ namespace vlx::tests
     {
         const ShaderGraph graph = makeMixed();
         const ShaderPlan plan(graph);
-        std::vector<uint32_t> values;
+        std::vector<ShaderPlan::Value> values;
         std::vector<uint32_t> steps;
 
-        for(const uint32_t id : ShaderPlan(graph).getValueNodes())
-            values.push_back(id);
+        for(const ShaderPlan::Value& value : ShaderPlan(graph).getValues())
+            values.push_back(value);
 
         for(const ShaderStep& step : ShaderPlan(graph).getSteps())
             steps.push_back(step.node);
 
         CHECK(values.size() == 5);
-        CHECK(values == plan.getValueNodes());
+        CHECK(values == plan.getValues());
         CHECK(std::ranges::equal(steps, plan.getSteps(), {}, {}, &ShaderStep::node));
+    }
+
+    TEST_CASE("Shader graph: an empty input has a number that can be changed")
+    {
+        ShaderNode mix{.type = ShaderNodeType::Mix};
+        CHECK(mix.getInputNumber(0) == 0.0f);
+        CHECK(mix.getInputNumber(1) == 1.0f);
+        CHECK(mix.getInputNumber(2) == 0.5f);
+
+        mix.setInputNumber(0, -7.0f);
+        mix.setInputNumber(2, 3.0f);
+        CHECK(mix.getInputNumber(0) == -7.0f);
+        CHECK(mix.getInputNumber(1) == 1.0f);
+        CHECK(mix.getInputNumber(2) == 1.0f);
+
+        mix.setInputNumber(0, 0.0f);
+        mix.setInputNumber(2, 0.5f);
+        CHECK(mix == ShaderNode{.type = ShaderNodeType::Mix});
+    }
+
+    TEST_CASE("Shader plan: an empty input is a value of its own, also when A and B change places")
+    {
+        const auto makePlan = [](uint32_t emptyInput)
+        {
+            ShaderGraph graph;
+            const uint32_t texture = graph.add(makeTexture("wood.png", TextureContent::Color));
+            const uint32_t product = graph.add({.type = ShaderNodeType::Multiply});
+            graph.join({{texture}, {product, 1 - emptyInput}});
+            graph.join({{product}, surface(SurfaceInput::BaseColor)});
+
+            const ShaderPlan plan(graph);
+            CHECK(plan.getValues() == std::vector<ShaderPlan::Value>{{texture, std::nullopt}, {product, emptyInput}});
+            return plan;
+        };
+
+        const ShaderPlan first = makePlan(0);
+        const ShaderPlan second = makePlan(1);
+        CHECK(first.getSetup() == second.getSetup());
+        CHECK(ShaderWriter(first).getText() == ShaderWriter(second).getText());
+        CHECK(ShaderWriter(first).getText().find("vec3(readNumber(loadBoxValue(material, 1))) * box0.rgb") != std::string::npos);
+
+        ShaderGraph graph;
+        const uint32_t mix = graph.add({.type = ShaderNodeType::Mix});
+        graph.join({{mix}, surface(SurfaceInput::Roughness)});
+        const std::string text = ShaderWriter(ShaderPlan(graph)).getText();
+        CHECK(ShaderPlan(graph).getValues() == std::vector<ShaderPlan::Value>{{mix, 0}, {mix, 1}, {mix, 2}});
+
+        graph.find(mix)->setInputNumber(1, 0.25f);
+        CHECK(ShaderWriter(ShaderPlan(graph)).getText() == text);
     }
 
     TEST_CASE("Shader file: boxes and lines are saved in the material")
@@ -312,13 +627,37 @@ namespace vlx::tests
         MaterialFile material;
         material.roughness = 0.3f;
         material.shader = makeMixed();
+        material.shader->setName(1, "Stone");
+        material.shader->setName(5, "Dissolve \xC3\xA4");
         material.shader->find(1)->place = {-240.0f, 36.0f};
         material.shader->find(ShaderGraph::k_surface)->place = {12.0f, -8.0f};
+
+        ShaderNode mix{.type = ShaderNodeType::Mix};
+        mix.setInputNumber(0, -2.5f);
+        mix.setInputNumber(2, 0.125f);
+        material.shader->add(mix);
+
+        ShaderNode move{.type = ShaderNodeType::MoveTexture};
+        move.setInputNumber(static_cast<uint32_t>(MoveTextureInput::Repeat), 4.0f);
+        const uint32_t moveId = material.shader->add(move);
+        const uint32_t time = material.shader->add({.type = ShaderNodeType::Time});
+        material.shader->join({{time, 1}, {moveId, 0}});
+        material.shader->join({{moveId}, place(1)});
+
+        ShaderNode noise{.type = ShaderNodeType::Noise};
+        noise.setInputNumber(0, 0.5f);
+        const uint32_t noiseId = material.shader->add(noise);
+        material.shader->join({{moveId}, {noiseId, 1}});
+
+        ShaderNode edge{.type = ShaderNodeType::EdgeGlow};
+        edge.setInputNumber(0, 8.0f);
+        material.shader->add(edge);
         REQUIRE(saveMaterial(path, material));
 
         MaterialFile loaded;
         REQUIRE(loadMaterial(path, loaded));
         CHECK(loaded == material);
+        CHECK(loaded.shader->find(1)->name == "Stone");
         CHECK(loaded.getTextures().size() == 3);
 
         MaterialFile normal;
@@ -347,7 +686,24 @@ namespace vlx::tests
         CHECK(loaded.shader->findSource({2, 0}) == ShaderEnd{1});
         CHECK(loaded.shader->findSource(surface(SurfaceInput::BaseColor)) == ShaderEnd{3});
 
-        CHECK_FALSE(loadMaterial(folder.write("unknown.vlxmaterial", R"({"formatVersion": 1, "nodes": [{"id": 1, "type": "magic"}]})"), loaded));
+        REQUIRE(loadMaterial(folder.write("numbers.vlxmaterial", R"({"formatVersion": 1, "nodes": [{"id": 1, "type": "mix", "inputs": {"a": 5, "amount": 8, "other": 3}}]})"), loaded));
+        CHECK(loaded.shader->find(1)->getInputNumber(0) == 5.0f);
+        CHECK(loaded.shader->find(1)->getInputNumber(1) == 1.0f);
+        CHECK(loaded.shader->find(1)->getInputNumber(2) == 1.0f);
+
+        REQUIRE(loadMaterial(folder.write("place.vlxmaterial", R"({"formatVersion": 1, "nodes": [{"id": 1, "type": "texture", "inputs": {"place": 5}}]})"), loaded));
+        CHECK(loaded.shader->find(1)->inputNumbers.empty());
+
+        REQUIRE(loadMaterial(folder.write("small.vlxmaterial", R"({"formatVersion": 1, "nodes": [{"id": 1, "type": "noise", "inputs": {"size": -5}}, {"id": 2, "type": "edgeGlow", "inputs": {"sharpness": 1000}}]})"), loaded));
+        CHECK(loaded.shader->find(1)->getInputNumber(0) == 0.01f);
+        CHECK(loaded.shader->find(2)->getInputNumber(0) == 100.0f);
+
+        REQUIRE(loadMaterial(folder.write("names.vlxmaterial", R"({"formatVersion": 1, "nodes": [{"id": 1, "type": "color", "name": "Fire"}, {"id": 2, "type": "number", "name": "Fire"}, {"id": 3, "type": "add", "name": "Sum"}]})"), loaded));
+        CHECK(loaded.shader->find(1)->name == "Fire");
+        CHECK(loaded.shader->find(2)->name == "Fire 2");
+        CHECK(loaded.shader->find(3)->name.empty());
+
+        CHECK_FALSE(loadMaterial(folder.write("unknown.vlxmaterial",R"({"formatVersion": 1, "nodes": [{"id": 1, "type": "magic"}]})"), loaded));
         CHECK_FALSE(loadMaterial(folder.write("twice.vlxmaterial", R"({"formatVersion": 1, "nodes": [{"id": 1, "type": "add"}, {"id": 1, "type": "add"}]})"), loaded));
     }
 
@@ -413,6 +769,131 @@ namespace vlx::tests
         CHECK(ShaderWriter(ShaderPlan(changed)).getText() == text);
     }
 
+    TEST_CASE("Shader writer: a texture is read at the place that its line brings")
+    {
+        ShaderGraph graph = makeMoving(TextureContent::Color);
+        const std::string text = ShaderWriter(ShaderPlan(graph)).getText();
+        CHECK(text.find("    vec2 box0 = runTime(readNumber(loadBoxValue(material, 0)));\n") != std::string::npos);
+        CHECK(text.find("    TexturePlace box1 = moveTexture(uv, box0.x, box0.y, readNumber(loadBoxValue(material, 1)));\n") != std::string::npos);
+        CHECK(text.find("    vec4 box2 = readTexture(loadBoxValue(material, 2), box1);\n") != std::string::npos);
+        CHECK(text.find("vec3(box0.y);\n") != std::string::npos);
+
+        graph.cut(place(3));
+        CHECK(ShaderWriter(ShaderPlan(graph)).getText().find("readTexture(loadBoxValue(material, 0), TexturePlace(uv, 1.0))") != std::string::npos);
+    }
+
+    TEST_CASE("Shader writer: noise and edge glow read their numbers and the place")
+    {
+        ShaderGraph graph = makeHologram();
+        const std::string text = ShaderWriter(ShaderPlan(graph)).getText();
+        CHECK(text.find("    float box2 = makeNoise(readNumber(loadBoxValue(material, 3)), box1, findUvStep(uv));\n") != std::string::npos);
+        CHECK(text.find("    float box3 = makeEdgeGlow(readNumber(loadBoxValue(material, 4)));\n") != std::string::npos);
+        CHECK(text.find("    inputs.emissive = material.glowBrightness * vec3(box3);\n") != std::string::npos);
+
+        graph.cut({3, 1});
+        CHECK(ShaderWriter(ShaderPlan(graph)).getText().find("makeNoise(readNumber(loadBoxValue(material, 0)), TexturePlace(uv, 1.0), findUvStep(uv))") != std::string::npos);
+    }
+
+    TEST_CASE("Shader writer: the holes get a part of their own with only the boxes that lead there")
+    {
+        ShaderGraph graph = makeDissolve();
+        const ShaderPlan plan(graph);
+        const ShaderWriter writer(plan);
+        const std::string& text = writer.getText();
+
+        const size_t holes = text.find("float findCutOut(MaterialData material, vec2 uv)\n");
+        const size_t inputs = text.find("MaterialInputs loadMaterialInputs(MaterialData material, vec2 uv)\n");
+        REQUIRE(holes != std::string::npos);
+        REQUIRE(inputs != std::string::npos);
+        REQUIRE(holes < inputs);
+
+        const std::string holesText = text.substr(holes, inputs - holes);
+        CHECK(text.find("#define VLX_BOXES_CUT_OUT\n") < holes);
+        CHECK(holesText.find("makeNoise(") != std::string::npos);
+        CHECK(holesText.find("readTexture(") == std::string::npos);
+        CHECK(holesText.find("#ifndef VLX_ONLY_CUT_OUT\n") != std::string::npos);
+        CHECK(text.substr(inputs).find("makeNoise(") != std::string::npos);
+        CHECK(text.ends_with("#endif\n"));
+
+        std::istringstream lines(text);
+        std::string content;
+        bool namesSurface = false;
+
+        for(uint32_t line = 1; std::getline(lines, content); ++line)
+        {
+            if(content.starts_with("    return box"))
+                namesSurface = writer.findStep(line) == static_cast<uint32_t>(plan.getSteps().size() - 1);
+        }
+
+        CHECK(namesSurface);
+
+        graph.cut(surface(SurfaceInput::Glow));
+        const std::string onlyHoles = ShaderWriter(ShaderPlan(graph)).getText();
+        CHECK(onlyHoles.substr(onlyHoles.find("MaterialInputs loadMaterialInputs(")).find("makeNoise(") == std::string::npos);
+
+        graph.cut(surface(SurfaceInput::CutOut));
+        const std::string solid = ShaderWriter(ShaderPlan(graph)).getText();
+        CHECK(solid.find("CUT_OUT") == std::string::npos);
+        CHECK(solid.find("findCutOut") == std::string::npos);
+    }
+
+    TEST_CASE("Shader compiler: the ball gets a shader for its holes only when boxes make them")
+    {
+        const TestFolder folder;
+        const ShaderCompiler compiler(VLX_TESTS_SHADER_SOURCES);
+        const ShaderCache cache(folder.getPath());
+
+        ShaderGraph graph = makeDissolve();
+        const CompiledMaterial holes = MaterialCompiler::compileNow(compiler, cache, ShaderPlan(graph));
+        INFO(holes.log);
+        REQUIRE(holes.program);
+        CHECK_FALSE(holes.cached);
+        CHECK_FALSE(holes.program->preview.empty());
+        CHECK_FALSE(holes.program->cutOut.empty());
+
+        const CompiledMaterial again = MaterialCompiler::compileNow(compiler, cache, ShaderPlan(graph));
+        REQUIRE(again.program);
+        CHECK(again.cached);
+        CHECK(again.program->cutOut == holes.program->cutOut);
+
+        graph.cut(surface(SurfaceInput::CutOut));
+        const CompiledMaterial solid = MaterialCompiler::compileNow(compiler, cache, ShaderPlan(graph));
+        REQUIRE(solid.program);
+        CHECK(solid.program->cutOut.empty());
+    }
+
+    TEST_CASE("Shader compiler: noise and edge glow become a program for the ball")
+    {
+        const TestFolder folder;
+        const ShaderCompiler compiler(VLX_TESTS_SHADER_SOURCES);
+
+        const CompiledMaterial compiled = MaterialCompiler::compileNow(compiler, ShaderCache(folder.getPath()), ShaderPlan(makeHologram()));
+        INFO(compiled.log);
+        REQUIRE(compiled.program);
+        CHECK(compiled.program->moves);
+        CHECK(compiled.program->valueCount == 5);
+    }
+
+    TEST_CASE("Shader compiler: only a program with time moves")
+    {
+        const TestFolder folder;
+        const ShaderCompiler compiler(VLX_TESTS_SHADER_SOURCES);
+        const ShaderCache cache(folder.getPath());
+
+        for(const TextureContent content : {TextureContent::Color, TextureContent::Normal})
+        {
+            const CompiledMaterial moving = MaterialCompiler::compileNow(compiler, cache, ShaderPlan(makeMoving(content)));
+            INFO(moving.log);
+            REQUIRE(moving.program);
+            CHECK(moving.program->moves);
+            CHECK(moving.program->valueCount == 3);
+        }
+
+        const CompiledMaterial still = MaterialCompiler::compileNow(compiler, cache, ShaderPlan(makeMixed()));
+        REQUIRE(still.program);
+        CHECK_FALSE(still.program->moves);
+    }
+
     TEST_CASE("Shader compiler: all boxes become a program that is kept")
     {
         constexpr uint32_t k_spirvStart = 0x07230203;
@@ -428,7 +909,7 @@ namespace vlx::tests
         REQUIRE_FALSE(compiled.program->preview.empty());
         CHECK(compiled.program->preview.getCode().front() == k_spirvStart);
         CHECK(compiled.program->setup == plan.getSetup());
-        CHECK(compiled.program->valueCount == plan.getValueNodes().size());
+        CHECK(compiled.program->valueCount == plan.getValues().size());
         CHECK_FALSE(compiled.cached);
 
         const CompiledMaterial again = MaterialCompiler::compileNow(compiler, cache, plan);
@@ -447,7 +928,16 @@ namespace vlx::tests
         grey.join({{addMath(grey, ShaderNodeType::Mix, {color}, {number})}, surface(SurfaceInput::BaseColor)});
         const CompiledMaterial mixed = MaterialCompiler::compileNow(compiler, cache, ShaderPlan(grey));
         INFO(mixed.log);
-        CHECK(mixed.program);
+        REQUIRE(mixed.program);
+        CHECK(mixed.program->valueCount == 3);
+
+        ShaderGraph numbers;
+        const uint32_t sum = numbers.add({.type = ShaderNodeType::Add});
+        numbers.join({{sum}, surface(SurfaceInput::Roughness)});
+        const CompiledMaterial added = MaterialCompiler::compileNow(compiler, cache, ShaderPlan(numbers));
+        INFO(added.log);
+        REQUIRE(added.program);
+        CHECK(added.program->valueCount == 2);
     }
 
     TEST_CASE("Shader compiler: an error names the line of the box")
@@ -533,6 +1023,21 @@ namespace vlx::tests
         REQUIRE(waitFor(finish));
         CHECK(shader.makeShown(material) == material);
 
+        const uint32_t product = material.shader->add({.type = ShaderNodeType::Multiply});
+        material.shader->join({{number}, {product, 0}});
+        material.shader->join({{product}, surface(SurfaceInput::Roughness)});
+        shader.compile(*material.shader, folder.getPath());
+        REQUIRE(waitFor(finish));
+
+        material.shader->find(product)->setInputNumber(1, 0.25f);
+        CHECK(shader.getState(*material.shader) == MaterialShader::State::Compiled);
+        CHECK(shader.makeShown(material) == material);
+
+        material.shader->cut(surface(SurfaceInput::BaseColor));
+        material.shader->find(product)->setInputNumber(1, 0.75f);
+        CHECK(shader.getState(*material.shader) == MaterialShader::State::Changed);
+        CHECK(shader.makeShown(material).shader->find(product)->getInputNumber(1) == 0.75f);
+
         shader.reset();
         CHECK_FALSE(shader.getProgram());
         CHECK_FALSE(shader.makeShown(material).shader);
@@ -612,6 +1117,46 @@ namespace vlx::tests
         CHECK(std::distance(std::filesystem::directory_iterator(folder.getPath() / "shaders"), {}) == 2);
     }
 
+    TEST_CASE("Material compiler: balls with the same boxes share one shader until the last one is gone")
+    {
+        const TestFolder folder;
+        core::ThreadPool threadPool(2);
+        MaterialCompiler compiler(threadPool, VLX_TESTS_SHADER_SOURCES);
+        std::vector<gpu::Shader> unused;
+        compiler.onUnused = [&unused](const gpu::Shader& shader) { unused.push_back(shader); };
+
+        ShaderGraph graph;
+        const uint32_t color = graph.add({.type = ShaderNodeType::Color, .color = {1.0f, 0.0f, 0.0f}});
+        graph.join({{color}, surface(SurfaceInput::BaseColor)});
+
+        MaterialShader parent(compiler);
+        parent.compile(graph, folder.getPath());
+        REQUIRE(waitFor([&]
+        {
+            compiler.update();
+            return parent.update();
+        }));
+
+        graph.find(color)->color = {0.0f, 0.0f, 1.0f};
+        MaterialShader child(compiler);
+        child.compile(graph, folder.getPath());
+        REQUIRE(child.update());
+        REQUIRE(child.getProgram());
+        CHECK(child.getProgram() == parent.getProgram());
+
+        const gpu::Shader shader = child.getProgram()->preview;
+        parent.reset();
+        compiler.update();
+        CHECK(unused.empty());
+
+        child.reset();
+        compiler.update();
+        CHECK(unused == std::vector{shader});
+
+        child.compile(graph, folder.getPath());
+        CHECK_FALSE(child.update());
+    }
+
     TEST_CASE("Material compiler: the setup that was asked for last comes first")
     {
         const TestFolder folder;
@@ -675,6 +1220,47 @@ namespace vlx::tests
         check(SurfaceInput::Roughness, "orm.png", 2, TextureContent::Numbers);
         check(SurfaceInput::Metallic, "orm.png", 3, TextureContent::Numbers);
         CHECK_FALSE(graph.isJoined(SurfaceInput::Glow));
+    }
+
+    TEST_CASE("Make shader: a leaf keeps its holes from the alpha of its color texture")
+    {
+        MaterialFile material;
+        material.surface = engine::assets::AlphaMode::Mask;
+        CHECK_FALSE(editor::makeShader(material).isJoined(SurfaceInput::CutOut));
+
+        material.baseColorTexture = AssetReference{{}, "leaf.png"};
+        const ShaderGraph graph = editor::makeShader(material);
+        const std::optional<uint32_t> leaf = graph.findCutOutTexture();
+        REQUIRE(leaf);
+        CHECK(graph.find(*leaf)->texture == AssetReference{{}, "leaf.png"});
+        CHECK(graph.findSource(surface(SurfaceInput::BaseColor))->node == *leaf);
+
+        material.color.a = 0.5f;
+        const ShaderGraph weak = editor::makeShader(material);
+        CHECK(weak.find(weak.findSource(surface(SurfaceInput::CutOut))->node)->type == ShaderNodeType::Multiply);
+
+        material.surface = engine::assets::AlphaMode::Opaque;
+        CHECK_FALSE(editor::makeShader(material).isJoined(SurfaceInput::CutOut));
+    }
+
+    TEST_CASE("Make shader: a decal keeps the shape from the alpha of its color texture")
+    {
+        MaterialFile material;
+        material.baseColorTexture = AssetReference{{}, "dirt.png"};
+        CHECK_FALSE(editor::makeShader(material).isJoined(SurfaceInput::Opacity));
+
+        material.setSurface(engine::assets::AlphaMode::Decal);
+        const ShaderGraph graph = editor::makeShader(material);
+        const std::optional<ShaderEnd> source = graph.findSource(surface(SurfaceInput::Opacity));
+        REQUIRE(source);
+        CHECK(source->pin == 4);
+        CHECK(graph.find(source->node)->texture == AssetReference{{}, "dirt.png"});
+        CHECK(graph.find(source->node)->content == TextureContent::Color);
+        CHECK(graph.findSource(surface(SurfaceInput::BaseColor))->node == source->node);
+
+        material.opacity = 0.5f;
+        const ShaderGraph weak = editor::makeShader(material);
+        CHECK(weak.find(weak.findSource(surface(SurfaceInput::Opacity))->node)->type == ShaderNodeType::Multiply);
     }
 
     TEST_CASE("Make shader: colors and numbers become boxes of their own")

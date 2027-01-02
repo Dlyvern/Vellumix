@@ -9,6 +9,12 @@ namespace vlx::engine
         return std::abs(direction.y) > 0.99f ? math::Vec3(0.0f, 0.0f, 1.0f) : math::Vec3(0.0f, 1.0f, 0.0f);
     }
 
+    math::Vec3 getSunPosition(const math::Vec3& sunDirection)
+    {
+        constexpr float k_farAway = 1e7f;
+        return sunDirection * k_farAway;
+    }
+
     math::Mat4 makeSunMatrix(const math::Vec3& center, float radius, const math::Vec3& sunDirection, uint32_t resolution, float extraRange)
     {
         const float texelsPerUnit = static_cast<float>(resolution) * 0.5f;

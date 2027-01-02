@@ -12,6 +12,11 @@ namespace vlx::project
         return getRoot() / "assets";
     }
 
+    std::filesystem::path Project::getScriptsDirectory() const
+    {
+        return getRoot() / "scripts";
+    }
+
     std::filesystem::path Project::getSettingsFile() const
     {
         return getRoot() / "Config" / "settings.ini";

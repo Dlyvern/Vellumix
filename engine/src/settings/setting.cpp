@@ -1,6 +1,7 @@
 #include "engine/settings/setting.hpp"
 
 #include "engine/settings/setting_levels.hpp"
+#include "engine/srgb.hpp"
 
 #include "vellumix/core/text.hpp"
 
@@ -126,6 +127,7 @@ namespace vlx::engine
             case Type::Option: return joinWithOr(m_options);
             case Type::Text: return std::format("{} or a name", k_automatic);
             case Type::Size: return std::format("a width and a height like 1920x1080, each from {} to {}", formatNumber(m_minimum), formatNumber(m_maximum));
+            case Type::Color: return "a color like #ffc080";
         }
 
         return {};
@@ -205,6 +207,16 @@ namespace vlx::engine
                 const uint32_t largest = static_cast<uint32_t>(m_maximum);
                 return formatSize({std::clamp(size->width, smallest, largest), std::clamp(size->height, smallest, largest)});
             }
+
+            case Type::Color:
+            {
+                const std::string* text = std::get_if<std::string>(&value);
+
+                if(const std::optional<math::Vec3> color = text ? readColor(*text) : std::nullopt)
+                    return formatColor(*color);
+
+                break;
+            }
         }
 
         refuse(format(value));
@@ -260,6 +272,14 @@ namespace vlx::engine
 
                 break;
             }
+
+            case Type::Color:
+            {
+                if(const std::optional<math::Vec3> color = readColor(word))
+                    return formatColor(*color);
+
+                break;
+            }
         }
 
         refuse(text);
@@ -278,6 +298,32 @@ namespace vlx::engine
 
         const std::string& text = std::get<std::string>(value);
         return text.empty() ? std::string(k_automatic) : text;
+    }
+
+    std::string Setting::formatColor(const math::Vec3& linear)
+    {
+        const auto convert = [](float channel) { return static_cast<uint32_t>(std::lround(std::clamp(linearToSrgb(channel), 0.0f, 1.0f) * 255.0f)); };
+
+        return std::format("#{:02x}{:02x}{:02x}", convert(linear.x), convert(linear.y), convert(linear.z));
+    }
+
+    std::optional<math::Vec3> Setting::readColor(std::string_view text)
+    {
+        constexpr size_t k_digits = 6;
+        constexpr int k_hexadecimal = 16;
+
+        if(text.starts_with('#'))
+            text.remove_prefix(1);
+
+        uint32_t rgb = 0;
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), rgb, k_hexadecimal);
+
+        if(text.size() != k_digits || error != std::errc{} || end != text.data() + text.size())
+            return std::nullopt;
+
+        const auto convert = [rgb](uint32_t shift) { return srgbToLinear(static_cast<float>(rgb >> shift & 0xFFu) / 255.0f); };
+
+        return math::Vec3(convert(16), convert(8), convert(0));
     }
 
     std::string Setting::formatSize(gpu::Extent2D size)

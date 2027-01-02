@@ -32,10 +32,13 @@ namespace vlx::editor
         void showTexture();
         void showColor();
         void showNumber();
-        void showText(std::string_view text);
+        void showInputs(std::string_view text);
 
         PropertyList& addList(std::string title);
+        void addName();
         engine::assets::ShaderNode getNode() const;
+        float getInputNumber(uint32_t pin) const;
+        bool isJoined(uint32_t pin) const;
         void change(std::string_view label, const std::function<void(engine::assets::ShaderNode&)>& edit);
 
         MaterialDocument& m_document;

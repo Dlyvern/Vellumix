@@ -6,6 +6,7 @@
 #include "vellumix/ui/dock_area.hpp"
 #include "vellumix/ui/widget.hpp"
 
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,7 +23,11 @@ namespace vlx::editor
         void show(const std::vector<BuildError>& errors);
         void close();
 
+        std::function<void(const BuildError&)> onErrorClicked;
+
     private:
+        class Row;
+
         void addPanel();
         void addError(ui::Widget& list, const BuildError& error) const;
         static std::string breakLines(std::string_view text);

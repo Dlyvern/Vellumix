@@ -24,6 +24,7 @@ namespace vlx::engine::assets
         ++m_revision;
         m_paths.clear();
         m_ids.clear();
+        m_materialParents.clear();
         m_textures.clear();
 
         std::vector<std::filesystem::path> files;
@@ -84,12 +85,23 @@ namespace vlx::engine::assets
         });
 
         std::vector<std::optional<AssetMeta>> metas(files.size());
-        forEachFileInParallel(files.size(), [&](size_t i) { metas[i] = readMeta(files[i]); });
+        std::vector<std::optional<AssetReference>> parents(files.size());
+
+        forEachFileInParallel(files.size(), [&](size_t i)
+        {
+            metas[i] = readMeta(files[i]);
+
+            if(files[i].extension() == k_materialExtension)
+                parents[i] = findParentMaterial(files[i]);
+        });
 
         for(size_t i = 0; i < files.size(); ++i)
         {
             if(metas[i])
                 addAsset(files[i], std::move(*metas[i]));
+
+            if(parents[i])
+                m_materialParents.emplace(files[i], std::move(*parents[i]));
         }
 
         VLX_INFO("Asset database: {} assets, {} textures", m_paths.size(), m_textures.size());
@@ -198,6 +210,37 @@ namespace vlx::engine::assets
     AssetReference AssetDatabase::makeReference(const std::filesystem::path& path) const
     {
         return {findId(path).value_or(AssetId{}), core::toUtf8(path.lexically_normal().lexically_relative(m_root).generic_u8string())};
+    }
+
+    MaterialPath AssetDatabase::getMaterialPath(const std::filesystem::path& material) const
+    {
+        const auto reference = m_materialParents.find(material.lexically_normal());
+
+        if(reference == m_materialParents.end())
+            return material;
+
+        const std::optional<std::filesystem::path> parent = findPath(reference->second);
+        const bool isUsable = parent && parent->extension() == k_materialExtension && !isChildMaterial(*parent);
+        return {material, isUsable ? *parent : std::filesystem::path()};
+    }
+
+    std::vector<std::filesystem::path> AssetDatabase::findChildMaterials(const std::filesystem::path& parent) const
+    {
+        const std::filesystem::path path = parent.lexically_normal();
+        std::vector<std::filesystem::path> children;
+
+        for(const auto& [material, reference] : m_materialParents)
+        {
+            if(findPath(reference) == path)
+                children.push_back(material);
+        }
+
+        return children;
+    }
+
+    bool AssetDatabase::isChildMaterial(const std::filesystem::path& material) const
+    {
+        return m_materialParents.contains(material.lexically_normal());
     }
 
     std::optional<std::filesystem::path> AssetDatabase::findTexture(const std::filesystem::path& path) const

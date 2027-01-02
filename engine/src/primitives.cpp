@@ -1,10 +1,34 @@
 #include "engine/primitives.hpp"
 
+#include "engine/asset_store.hpp"
+
 #include <array>
 #include <cmath>
 
 namespace vlx::engine
 {
+    assets::MeshData Primitives::make(Primitive primitive)
+    {
+        constexpr float k_sphereRadius = 0.5f;
+
+        switch(primitive)
+        {
+            case Primitive::Cube: return cube();
+            case Primitive::Sphere: return sphere(k_sphereRadius);
+            case Primitive::None: break;
+        }
+
+        return {};
+    }
+
+    Material Primitives::makeMaterial()
+    {
+        Material material;
+        material.name = k_material;
+        material.baseColorFactor = math::Vec4(0.8f, 0.8f, 0.8f, 1.0f);
+        return material;
+    }
+
     assets::MeshData Primitives::cube(float size)
     {
         struct Face
@@ -97,6 +121,29 @@ namespace vlx::engine
                 if(ring > 0)
                     mesh.indices.insert(mesh.indices.end(), {topRight, topLeft, bottomLeft});
             }
+        }
+
+        assets::MeshPart& part = mesh.parts.emplace_back();
+        part.indexCount = static_cast<uint32_t>(mesh.indices.size());
+        part.materialIndex = 0;
+
+        return mesh;
+    }
+
+    assets::MeshData Primitives::plane(float size)
+    {
+        const float half = size * 0.5f;
+
+        assets::MeshData mesh;
+        mesh.name = "Plane";
+        mesh.indices = {0, 1, 2, 2, 3, 0};
+
+        for(const math::Vec2 corner : {math::Vec2(-half, half), math::Vec2(half, half), math::Vec2(half, -half), math::Vec2(-half, -half)})
+        {
+            assets::MeshVertex& vertex = mesh.vertices.emplace_back();
+            vertex.position = {corner.x, 0.0f, corner.y};
+            vertex.normal = {0.0f, 1.0f, 0.0f};
+            vertex.uv = corner;
         }
 
         assets::MeshPart& part = mesh.parts.emplace_back();

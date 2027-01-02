@@ -1,6 +1,8 @@
 #include "vellumix/core/thread_pool.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <exception>
 
 namespace vlx::core
 {
@@ -24,6 +26,49 @@ namespace vlx::core
 
         for(std::thread& thread : m_threads)
             thread.join();
+    }
+
+    void ThreadPool::forEach(uint32_t count, const std::function<void(uint32_t)>& task)
+    {
+        struct Work
+        {
+            std::atomic<uint32_t> next{0};
+            std::atomic<uint32_t> finished{0};
+            std::atomic<bool> hasFailed{false};
+            std::exception_ptr error;
+        };
+
+        const auto work = std::make_shared<Work>();
+
+        const auto run = [work, count, &task]
+        {
+            for(uint32_t i = work->next++; i < count; i = work->next++)
+            {
+                try
+                {
+                    task(i);
+                }
+                catch(...)
+                {
+                    if(!work->hasFailed.exchange(true))
+                        work->error = std::current_exception();
+                }
+
+                if(++work->finished == count)
+                    work->finished.notify_all();
+            }
+        };
+
+        for(uint32_t i = 1; i < std::min(count, getThreadCount()); ++i)
+            enqueue(run);
+
+        run();
+
+        for(uint32_t finished = work->finished; finished < count; finished = work->finished)
+            work->finished.wait(finished);
+
+        if(work->error)
+            std::rethrow_exception(work->error);
     }
 
     uint32_t ThreadPool::getThreadCount() const

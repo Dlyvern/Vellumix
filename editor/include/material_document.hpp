@@ -6,6 +6,7 @@
 
 #include "engine/assets/asset_reference.hpp"
 #include "engine/assets/material_file.hpp"
+#include "engine/assets/shader_graph.hpp"
 
 #include "vellumix/math/math.hpp"
 
@@ -31,10 +32,12 @@ namespace vlx::editor
         MaterialDocument(const MaterialDocument&) = delete;
         MaterialDocument& operator=(const MaterialDocument&) = delete;
 
-        bool open(const std::filesystem::path& path);
-        bool refresh();
+        bool open(const engine::assets::MaterialPath& path);
+        bool refresh(const engine::assets::MaterialPath& path);
         bool save();
 
+        void changeValue(uint32_t box, const engine::assets::ShaderValue& value);
+        void resetValue(uint32_t box);
         void change(std::string_view label, const engine::assets::MaterialFile& material);
         void setGlow(const Glow& glow);
         void addColorNode();
@@ -52,6 +55,8 @@ namespace vlx::editor
         uint64_t getRevision() const;
 
         bool isOpen() const;
+        bool isChild() const;
+        bool isChanged(uint32_t box) const;
         bool hasChanges() const;
         bool hasColorNode() const;
         bool canRemove(MaterialNode node) const;
@@ -68,8 +73,12 @@ namespace vlx::editor
         static void adaptValues(State& state, MaterialNode changedTexture);
         void setState(const State& state, std::string_view label);
         void apply(const State& state);
+        void readParent(const std::filesystem::path& path);
+        engine::assets::MaterialFile followParent(const engine::assets::MaterialFile& material) const;
+        const engine::assets::ShaderNode* findBox(uint32_t box) const;
 
         std::filesystem::path m_path;
+        engine::assets::MaterialFile m_parent;
         engine::assets::MaterialFile m_saved;
         State m_state;
         Glow m_glow;

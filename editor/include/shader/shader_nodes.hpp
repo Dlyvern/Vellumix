@@ -60,15 +60,18 @@ namespace vlx::editor
         void setTexture(uint32_t node, const std::filesystem::path& file);
         void pickTexture(std::optional<uint32_t> node, math::Vec2 position);
         void removeSelected();
+        void renameSelected();
         void moveLine(const ui::WireMove& move);
         void changeNumber(const engine::assets::ShaderEnd& pin, float number);
         void changeGraph(std::string_view label, engine::assets::ShaderGraph graph);
 
+        bool canRename(uint32_t node) const;
         bool canDrop(const ui::DragData& data, const ui::NodeBox* box) const;
         void drop(const std::filesystem::path& file, const ui::NodeBox* box, math::Vec2 position);
 
         void select(uint32_t node);
         void reportSelection();
+        void updateActions();
         void removeMissing(const engine::assets::ShaderGraph& graph);
         void showNode(const engine::assets::ShaderNode& node);
         void showPins(const engine::assets::ShaderGraph& graph, const engine::assets::ShaderNode& node, engine::assets::ShaderValueType result);
@@ -79,7 +82,7 @@ namespace vlx::editor
         std::optional<engine::assets::ShaderEnd> findEnd(const ui::NodePin* pin) const;
         std::string findProblem(const ui::NodePin& output, const ui::NodePin& input) const;
         std::string getTitle(const engine::assets::ShaderNode& node) const;
-        std::optional<ui::NodeNumber> findNumber(engine::assets::SurfaceInput input) const;
+        std::optional<ui::NodeNumber> findNumber(const engine::assets::ShaderNode& node, uint32_t pin) const;
         ui::Color getColor(engine::assets::ShaderValueType type) const;
 
         MaterialDocument& m_document;
@@ -93,6 +96,7 @@ namespace vlx::editor
 
         ui::Menu* m_menu{nullptr};
         math::Vec2 m_menuPosition{0.0f};
+        ui::Action* m_rename{nullptr};
         ui::Action* m_remove{nullptr};
 
         TexturePicker* m_picker{nullptr};

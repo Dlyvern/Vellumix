@@ -18,8 +18,14 @@ namespace vlx::editor::icons
     void drawLightProbes(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawFog(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawWind(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawTerrain(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawTerrainShape(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawPostProcessVolume(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawDecal(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawLifeSpan(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawRigidBody(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawCollider(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
+    void drawCharacter(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
     void drawScript(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);
 
     void drawFolder(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color);

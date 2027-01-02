@@ -172,13 +172,21 @@ bool leavesScreen(vec4 from, inout vec4 to)
     return true;
 }
 
+float findSlope(Background background, vec2 uv, vec2 pixel, float seen)
+{
+    float next = loadCloseness(background, uv + pixel);
+    float afterNext = loadCloseness(background, uv + 2.0 * pixel);
+
+    return min(min(abs(next - seen), abs(afterNext - next)), 0.5 * abs(afterNext - seen));
+}
+
 bool isTouching(Background background, vec4 free, vec4 behind)
 {
     vec2 path = behind.xy - free.xy;
     vec2 pixel = path / max(length(path * getSize(background)), 1e-4);
     float freeSeen = loadCloseness(background, free.xy);
     float behindSeen = loadCloseness(background, behind.xy);
-    float slope = abs(loadCloseness(background, free.xy - pixel) - freeSeen) + abs(loadCloseness(background, behind.xy + pixel) - behindSeen);
+    float slope = findSlope(background, free.xy, -pixel, freeSeen) + findSlope(background, behind.xy, pixel, behindSeen);
     float jump = max(free.z - freeSeen, 0.0) + behindSeen - behind.z;
 
     return jump <= 2.0 * (abs(free.z - behind.z) + slope) + behindSeen * k_touching;
@@ -337,7 +345,10 @@ BentBackground findBentBackground(Background background, mat4 viewProjection, Be
     float pixelsPerRadian = 0.5 * getSize(background).y * length(vec3(viewProjection[0][1], viewProjection[1][1], viewProjection[2][1]));
     float size = 1.0 + bendPerPixel * pixelsPerRadian * clamp(1.0 - seen / start.z, 0.0, 1.0);
 
-    return BentBackground(blendPicture(background, uv, size, search.nearestShown), share, insideShare);
+    float reach = min(size, k_largestBlend) / max(length((uv - start.xy) * getSize(background)), 1.0);
+    float front = min(search.nearestShown, seen * (1.0 + k_touching) + reach * max(start.z - seen, 0.0));
+
+    return BentBackground(blendPicture(background, uv, size, front), share, insideShare);
 }
 
 #endif

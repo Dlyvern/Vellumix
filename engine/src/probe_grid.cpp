@@ -89,6 +89,7 @@ namespace vlx::engine
         data.lookTime = time;
         data.hasNewPictures = true;
         data.hasChanged = false;
+        data.isIncomplete = false;
     }
 
     void ProbeGrid::markRestored(uint32_t slot, const math::Vec3& position, double time)
@@ -116,6 +117,27 @@ namespace vlx::engine
     {
         m_slots[slot].needsPlaceCheck = false;
         m_slots[slot].isPlaced = true;
+    }
+
+    void ProbeGrid::markIncomplete(uint32_t slot)
+    {
+        m_slots[slot].isIncomplete = true;
+    }
+
+    void ProbeGrid::finishIncomplete(const WorldGaps& gaps)
+    {
+        for(uint32_t i = 0; i < getSlotCount(); ++i)
+        {
+            if(m_slots[i].isIncomplete && !gaps.contains(getPosition(i)))
+                lookAgain(m_slots[i]);
+        }
+    }
+
+    void ProbeGrid::lookAgain(Slot& slot)
+    {
+        slot.hasChanged = true;
+        slot.needsPlaceCheck = true;
+        slot.moves = 0;
     }
 
     bool ProbeGrid::move(uint32_t slot, const math::Vec3& offset)
@@ -152,12 +174,7 @@ namespace vlx::engine
             for(int32_t y = low.y; y <= high.y; ++y)
             {
                 for(int32_t x = low.x; x <= high.x; ++x)
-                {
-                    Slot& slot = m_slots[getIndex({x, y, z})];
-                    slot.hasChanged = true;
-                    slot.needsPlaceCheck = true;
-                    slot.moves = 0;
-                }
+                    lookAgain(m_slots[getIndex({x, y, z})]);
             }
         }
     }
@@ -206,6 +223,11 @@ namespace vlx::engine
     bool ProbeGrid::isReady(uint32_t slot) const
     {
         return m_slots[slot].readyTime != k_never && m_slots[slot].isPlaced;
+    }
+
+    bool ProbeGrid::isIncomplete(uint32_t slot) const
+    {
+        return m_slots[slot].isIncomplete;
     }
 
     bool ProbeGrid::hasSavedLight(uint32_t slot) const
@@ -285,6 +307,11 @@ namespace vlx::engine
     uint32_t ProbeGrid::getSlotCount() const
     {
         return static_cast<uint32_t>(m_slots.size());
+    }
+
+    math::AABB ProbeGrid::getBounds() const
+    {
+        return {(math::Vec3(m_firstCell) - 0.5f) * m_spacing, (math::Vec3(m_firstCell + m_count) - 0.5f) * m_spacing};
     }
 
     uint32_t ProbeGrid::getLookedCount() const

@@ -4,6 +4,7 @@
 #include "draw_list.hpp"
 #include "gpu_draw_list.hpp"
 #include "look_pipelines.hpp"
+#include "program_pipelines.hpp"
 #include "render_scene.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
@@ -26,7 +27,7 @@ namespace vlx::engine
         void addPipelines(LookPipelines& looks) const;
         void setViewProjection(const math::Mat4& viewProjection);
         uint64_t writeData(gpu::CommandList& commands, const RenderScene& scene) const;
-        void draw(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList, uint32_t view, const math::Mat4& jitteredViewProjection) const;
+        void draw(gpu::CommandList& commands, const RenderScene& scene, const ScenePrograms& programs, const GpuDrawList& drawList, uint32_t view, const math::Mat4& jitteredViewProjection);
 
     private:
         struct MotionGpuData
@@ -39,7 +40,7 @@ namespace vlx::engine
 
         ObjectMotion() = default;
 
-        MeshPipelines m_pipelines;
+        ProgramPipelines m_pipelines;
         math::Mat4 m_viewProjection{1.0f};
         math::Mat4 m_previousViewProjection{1.0f};
     };

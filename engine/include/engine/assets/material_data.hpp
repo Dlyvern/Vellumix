@@ -12,7 +12,18 @@ namespace vlx::engine::assets
     {
         Opaque,
         Mask,
-        Translucent
+        Translucent,
+        Decal
+    };
+
+    struct DecalChanges
+    {
+        bool color{true};
+        bool normal{true};
+        bool roughness{true};
+        bool glow{false};
+
+        bool operator==(const DecalChanges&) const = default;
     };
 
     enum class SpecularPacking
@@ -48,6 +59,9 @@ namespace vlx::engine::assets
         float metallic{0.0f};
         float roughness{0.5f};
         // name, base colour factor, base colour texture index, alpha mode Opaque/Mask, alpha cutoff
+
+        static constexpr float getUsualOpacity(AlphaMode surface) { return surface == AlphaMode::Decal ? 1.0f : k_usualOpacity; }
+        static constexpr float getUsualRoughness(AlphaMode surface) { return surface == AlphaMode::Translucent ? 0.0f : 0.5f; }
 
         AlphaMode getSurface() const;
         float getOpacity() const;

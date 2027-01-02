@@ -30,7 +30,8 @@ namespace vlx::editor
         addMesh({}, getName(nullptr));
         m_assets.eachMesh([this](engine::MeshId id, const engine::Mesh& mesh)
         {
-            addMesh(id, getName(&mesh));
+            if(!mesh.isTerrain)
+                addMesh(id, getName(&mesh));
         });
     }
 

@@ -20,6 +20,7 @@ namespace vlx::editor
     using engine::assets::ShaderNode;
     using engine::assets::ShaderNodeKind;
     using engine::assets::ShaderNodeType;
+    using engine::assets::ShaderPin;
     using engine::assets::TextureContent;
 
     static constexpr float k_nameWidth = 116.0f;
@@ -50,9 +51,13 @@ namespace vlx::editor
             case ShaderNodeType::Texture: showTexture(); break;
             case ShaderNodeType::Color: showColor(); break;
             case ShaderNodeType::Number: showNumber(); break;
-            case ShaderNodeType::Multiply: showText("A \xC3\x97 B"); break;
-            case ShaderNodeType::Add: showText("A + B"); break;
-            case ShaderNodeType::Mix: showText("Amount 0 = A, 1 = B"); break;
+            case ShaderNodeType::Multiply: showInputs("A \xC3\x97 B"); break;
+            case ShaderNodeType::Add: showInputs("A + B"); break;
+            case ShaderNodeType::Mix: showInputs("Amount 0 = A, 1 = B"); break;
+            case ShaderNodeType::Time: showInputs("Wave goes from 0 to 1 and back"); break;
+            case ShaderNodeType::MoveTexture: showInputs("1 = one whole texture further"); break;
+            case ShaderNodeType::Noise: showInputs("Bigger number = bigger spots"); break;
+            case ShaderNodeType::EdgeGlow: showInputs("Bigger number = thinner edge"); break;
             case ShaderNodeType::Surface: break;
         }
 
@@ -76,7 +81,11 @@ namespace vlx::editor
 
     void ShaderValues::showTexture()
     {
-        m_texture = &m_content->add<ui::Section>("Texture").getContent().add<TextureField>(m_database, m_pictures, m_assetPictures, k_nameWidth);
+        ui::Widget& section = m_content->add<ui::Section>("Texture").getContent();
+        m_list = &section.add<PropertyList>(k_nameWidth);
+        addName();
+
+        m_texture = &section.add<TextureField>(m_database, m_pictures, m_assetPictures, k_nameWidth);
         m_texture->getTexture = [this] { return getNode().texture; };
 
         m_texture->onPicked = [this](const std::filesystem::path& file)
@@ -96,7 +105,10 @@ namespace vlx::editor
 
     void ShaderValues::showColor()
     {
-        addList("Color").addColor("Color",
+        PropertyList& list = addList("Color");
+        addName();
+
+        list.addColor("Color",
             [this] { return getNode().color; },
             [this](math::Vec3 color) { change("Change Color", [&color](ShaderNode& node) { node.color = color; }); });
     }
@@ -110,14 +122,35 @@ namespace vlx::editor
             return NumberLimits{range.min, range.max};
         };
 
-        addList("Number").addNumber("Number", {.speed = 0.005f, .findLimits = findLimits},
+        PropertyList& list = addList("Number");
+        addName();
+
+        list.addNumber("Number", {.speed = 0.005f, .findLimits = findLimits},
             [this] { return getNode().number; },
             [this](float number) { change("Change Number", [number](ShaderNode& node) { node.number = number; }); });
     }
 
-    void ShaderValues::showText(std::string_view text)
+    void ShaderValues::showInputs(std::string_view text)
     {
-        addList(std::string(ShaderNodeKind::get(getNode().type).name)).addText([text = std::string(text)] { return text; });
+        const ShaderNodeKind& kind = ShaderNodeKind::get(getNode().type);
+        PropertyList& list = addList(std::string(kind.name));
+        list.addText([text = std::string(text)] { return text; });
+
+        for(uint32_t pin = 0; pin < kind.inputs.size(); ++pin)
+        {
+            const ShaderPin& input = kind.inputs[pin];
+
+            if(!input.hasNumber())
+                continue;
+
+            const NumberRange range = input.getRange();
+
+            list.addNumber(std::string(input.name), {.min = range.min, .max = range.max, .speed = input.dragSpeed},
+                [this, pin] { return getInputNumber(pin); },
+                [this, pin](float number) { change("Change Number", [&](ShaderNode& node) { node.setInputNumber(pin, number); }); })
+                .describe("Counts while no line goes into this input")
+                .showIf([this, pin] { return !isJoined(pin); });
+        }
     }
 
     PropertyList& ShaderValues::addList(std::string title)
@@ -126,11 +159,40 @@ namespace vlx::editor
         return *m_list;
     }
 
+    void ShaderValues::addName()
+    {
+        const auto rename = [this](const std::string& name)
+        {
+            MaterialFile material = m_document.getMaterial();
+
+            if(!material.shader)
+                return;
+
+            material.shader->setName(m_node, name);
+            m_document.change("Rename Box", material);
+        };
+
+        m_list->addTextField("Name", "No name", [this] { return getNode().name; }, rename)
+            .describe("Your own name for this box, for example Fire color. The box shows it as its title.");
+    }
+
     ShaderNode ShaderValues::getNode() const
     {
         const std::optional<ShaderGraph>& shader = m_document.getMaterial().shader;
         const ShaderNode* node = shader ? shader->find(m_node) : nullptr;
         return node ? *node : ShaderNode{};
+    }
+
+    float ShaderValues::getInputNumber(uint32_t pin) const
+    {
+        const ShaderNode node = getNode();
+        return pin < ShaderNodeKind::get(node.type).inputs.size() ? node.getInputNumber(pin) : 0.0f;
+    }
+
+    bool ShaderValues::isJoined(uint32_t pin) const
+    {
+        const std::optional<ShaderGraph>& shader = m_document.getMaterial().shader;
+        return shader && shader->findSource({m_node, pin}).has_value();
     }
 
     void ShaderValues::change(std::string_view label, const std::function<void(ShaderNode&)>& edit)

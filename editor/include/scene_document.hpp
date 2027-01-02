@@ -8,11 +8,13 @@
 #include "engine/assets/asset_id.hpp"
 #include "engine/camera.hpp"
 #include "engine/cell_place.hpp"
+#include "engine/far_versions.hpp"
 #include "engine/model_loader.hpp"
 #include "engine/scene.hpp"
 #include "engine/streaming/file_streamer.hpp"
 #include "engine/world_cells.hpp"
 
+#include "vellumix/core/thread_pool.hpp"
 #include "vellumix/math/math.hpp"
 #include "vellumix/project/project.hpp"
 
@@ -54,7 +56,7 @@ namespace vlx::editor
 
         static constexpr float k_startRadius = 256.0f;
 
-        SceneDocument(const engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& database, engine::FileStreamer& streamer, std::filesystem::path areasFile);
+        SceneDocument(const engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& database, engine::FileStreamer& streamer, core::ThreadPool& threadPool, std::filesystem::path areasFile);
         SceneDocument(const SceneDocument&) = delete;
         SceneDocument& operator=(const SceneDocument&) = delete;
 
@@ -71,6 +73,10 @@ namespace vlx::editor
         void loadCells(std::span<const engine::CellPlace> places, const math::Vec3& viewer);
         void loadAllCells();
         void unloadCells(std::span<const engine::CellPlace> places);
+        void setFarVersions(bool shown);
+        bool showsFarVersions() const;
+        bool isMakingFarVersions() const;
+        const engine::FarWorld& getFarWorld() const;
         void updateCells();
         void finishCells();
         bool takeUnloaded();
@@ -143,10 +149,16 @@ namespace vlx::editor
         static std::vector<engine::CellPlace> findAround(std::span<const engine::CellStatus> cells, const math::Vec3& center, float radius);
         std::vector<engine::CellPlace> chooseCells(const engine::WorldStart& world, const std::filesystem::path& path, std::optional<WorldView>& view) const;
         void rememberArea() const;
+        void openFarWorld();
+        void reloadFarVersions();
+        void updateFarVersions();
 
         engine::ModelLoader& m_models;
         engine::assets::AssetDatabase& m_database;
         engine::WorldCells m_cells;
+        engine::FarVersions m_farVersions;
+        bool m_needsFarVersions{false};
+        bool m_showsFarVersions{true};
         RememberedAreas m_areas;
 
         project::Project* m_project{nullptr};

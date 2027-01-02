@@ -6,6 +6,7 @@
 #include "engine/components/camera.hpp"
 #include "engine/components/missing_mesh.hpp"
 #include "engine/components/name.hpp"
+#include "engine/components/saved_object.hpp"
 #include "engine/components/static_mesh.hpp"
 #include "engine/scene.hpp"
 #include "engine/streaming/file_streamer.hpp"
@@ -15,6 +16,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -39,7 +41,7 @@ namespace vlx::tests
         static constexpr CellPlace k_far{8, 0};
         static constexpr float k_farX = 1024.0f;
 
-        TestWorld() : m_cube(addCube(m_assets)), m_scene("Main"), m_cells(m_streamer, m_assets, m_database, {[this](engine::Primitive) { return m_cube; }, [this](std::span<const engine::assets::AssetId> models) { m_requested.push_back({models.begin(), models.end()}); }, [] {}})
+        TestWorld() : m_cube(addCube(m_assets)), m_scene("Main"), m_cells(m_streamer, m_assets, m_database, {[this](engine::Primitive) { return m_cube; }, [this](std::span<const engine::assets::AssetId> models) { m_requested.push_back({models.begin(), models.end()}); }, [] {}, [](std::span<const Entity>) {}, [this](Entity entity) { return m_isLoading && entity.get<engine::components::MissingMesh>(); }})
         {
             m_cells.setScene(&m_scene);
         }
@@ -102,6 +104,16 @@ namespace vlx::tests
             return m_cells;
         }
 
+        void setLoading(bool isLoading)
+        {
+            m_isLoading = isLoading;
+        }
+
+        bool isPresent(const CellPlace& place) const
+        {
+            return m_scene.getPresentCells().isComplete(place);
+        }
+
         std::vector<std::vector<engine::assets::AssetId>> takeRequestedModels()
         {
             return std::exchange(m_requested, {});
@@ -122,6 +134,7 @@ namespace vlx::tests
         engine::FileStreamer m_streamer{2};
         engine::MeshId m_cube;
         std::vector<std::vector<engine::assets::AssetId>> m_requested;
+        bool m_isLoading{false};
         engine::Scene m_scene;
         WorldCells m_cells;
     };
@@ -477,6 +490,85 @@ namespace vlx::tests
         }
 
         CHECK(count == 5000);
+    }
+
+    TEST_CASE("World cells: the scene knows which of its cells are there completely")
+    {
+        const TestFolder folder;
+        const std::filesystem::path file = folder.getPath() / "world.vlxscene";
+
+        TestWorld world;
+        world.add("A", 0.0f);
+        world.add("B", TestWorld::k_farX);
+        CHECK(world.getScene().getPresentCells().getAll().empty());
+
+        REQUIRE(world.getCells().save(file));
+        CHECK(world.isPresent(TestWorld::k_near));
+        CHECK(world.isPresent(TestWorld::k_far));
+        CHECK(world.getScene().getPresentCells().getAssignment() == 1);
+        CHECK(world.find("B").get<engine::components::SavedObject>()->cell == TestWorld::k_far);
+
+        const auto& cells = world.getScene().getPresentCells().getAll();
+        REQUIRE(cells.at(TestWorld::k_far).bounds.has_value());
+        CHECK(cells.at(TestWorld::k_far).bounds->min.x == doctest::Approx(TestWorld::k_farX - 1.0f));
+
+        const uint64_t revision = world.getScene().getPresentCells().getRevision();
+        world.getCells().update();
+        CHECK(world.getScene().getPresentCells().getRevision() == revision);
+
+        world.unload(TestWorld::k_far);
+        world.getCells().update();
+        CHECK(world.isPresent(TestWorld::k_near));
+        CHECK_FALSE(world.isPresent(TestWorld::k_far));
+        CHECK(world.getScene().getPresentCells().getAll().size() == 2);
+
+        world.load(TestWorld::k_far);
+        world.getCells().update();
+        CHECK(world.isPresent(TestWorld::k_far));
+        CHECK(world.find("B").get<engine::components::SavedObject>()->cell == TestWorld::k_far);
+
+        world.find("B").transform().position.x = 1.0f;
+        REQUIRE(world.getCells().save(file));
+        CHECK(world.find("B").get<engine::components::SavedObject>()->cell == TestWorld::k_near);
+        CHECK(world.getScene().getPresentCells().getAll().size() == 1);
+
+        world.getCells().setScene(nullptr);
+        world.getScene().clear();
+        CHECK(world.getScene().getPresentCells().getAll().empty());
+    }
+
+    TEST_CASE("World cells: a cell whose models still load is not there yet")
+    {
+        const TestFolder folder;
+        const std::filesystem::path file = folder.getPath() / "world.vlxscene";
+
+        TestWorld world;
+        world.add("A", 0.0f);
+        world.addGroup("Tree", TestWorld::k_farX).add<engine::components::MissingMesh>({engine::assets::AssetId{7}, "Tree", "tree.fbx"});
+        REQUIRE(world.getCells().save(file));
+        world.unload(TestWorld::k_far);
+
+        world.setLoading(true);
+        world.load(TestWorld::k_far);
+        world.getCells().update();
+        CHECK(world.getCells().getState(TestWorld::k_far) == CellState::Loaded);
+        CHECK_FALSE(world.isPresent(TestWorld::k_far));
+        CHECK(world.isPresent(TestWorld::k_near));
+
+        world.setLoading(false);
+        world.getCells().update();
+        CHECK(world.isPresent(TestWorld::k_far));
+
+        TestWorld opened;
+        opened.setLoading(true);
+        REQUIRE(opened.getCells().open(file));
+        opened.getCells().update();
+        CHECK(opened.isPresent(TestWorld::k_near));
+        CHECK_FALSE(opened.isPresent(TestWorld::k_far));
+
+        opened.setLoading(false);
+        opened.getCells().update();
+        CHECK(opened.isPresent(TestWorld::k_far));
     }
 
     TEST_CASE("World cells: a damaged cell stays unloaded and its file is not touched")

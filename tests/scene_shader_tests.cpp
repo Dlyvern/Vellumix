@@ -1,3 +1,4 @@
+#include "test_fire.hpp"
 #include "test_folder.hpp"
 #include "wait_for.hpp"
 
@@ -114,6 +115,13 @@ namespace vlx::tests
         return glass;
     }
 
+    static MaterialFile makeDecal(SurfaceInput input)
+    {
+        MaterialFile decal = makePaint(input);
+        decal.setSurface(AlphaMode::Decal);
+        return decal;
+    }
+
     static std::vector<BoxValueGpuData> makeValues(size_t count, float value)
     {
         return std::vector<BoxValueGpuData>(count, {.value = math::Vec3(value)});
@@ -157,7 +165,7 @@ namespace vlx::tests
 
     TEST_CASE("Scene programs: every material with boxes asks for its program")
     {
-        for(const AlphaMode surface : {AlphaMode::Opaque, AlphaMode::Mask, AlphaMode::Translucent})
+        for(const AlphaMode surface : {AlphaMode::Opaque, AlphaMode::Mask, AlphaMode::Translucent, AlphaMode::Decal})
         {
             CHECK(engine::Material{.alphaMode = surface, .shader = "boxes"}.usesProgram());
             CHECK_FALSE(engine::Material{.alphaMode = surface}.usesProgram());
@@ -199,6 +207,37 @@ namespace vlx::tests
         CHECK(table.getAll().size() == 8);
     }
 
+    TEST_CASE("Mesh pipelines: only the ground reads the steep material, and a pass without ground pipelines draws it like always")
+    {
+        MeshPipelines pipelines;
+        pipelines.opaque.vertexShader = makeShader(1);
+        pipelines.masked.vertexShader = makeShader(1);
+        pipelines.masked.constants = {{engine::k_alphaMaskConstant, 1}};
+        pipelines.addSwaying();
+
+        CHECK(&pipelines.get(false, false, false, true) == &pipelines.opaque);
+        CHECK(&pipelines.get(true, false, true, true) == &pipelines.swayingMasked);
+
+        pipelines.addGround();
+
+        const auto readsGround = [&pipelines](bool isMasked, bool sways, bool isGround)
+        {
+            const auto& constants = pipelines.get(isMasked, true, sways, isGround).constants;
+            return std::ranges::any_of(constants, [](const auto& constant) { return constant.id == engine::k_groundConstant && constant.value == 1; });
+        };
+
+        for(const bool isMasked : {false, true})
+        {
+            for(const bool sways : {false, true})
+            {
+                CHECK(readsGround(isMasked, sways, true));
+                CHECK_FALSE(readsGround(isMasked, sways, false));
+            }
+        }
+
+        CHECK(pipelines.get(true, false, false, true).constants.size() == 2);
+    }
+
     TEST_CASE("Program pipelines: a group draws with its own shader, without one like always")
     {
         MeshPipelines normal;
@@ -213,9 +252,10 @@ namespace vlx::tests
         normal.subsurface.constants = {{engine::k_subsurfaceConstant, 1}};
         normal.maskedSubsurface.constants = {{engine::k_alphaMaskConstant, 1}, {engine::k_subsurfaceConstant, 1}};
         normal.addSwaying();
+        normal.addGround();
 
         ScenePrograms programs;
-        const ProgramId red = programs.add({.setup = "red", .lit = makeShader(10), .surface = makeShader(11), .surfaceWithSubsurface = makeShader(12)});
+        const ProgramId red =programs.add({.setup = "red", .lit = makeShader(10), .surface = makeShader(11), .surfaceWithSubsurface = makeShader(12)});
         const std::vector<DrawBatch> batches{DrawBatch{}, DrawBatch{.program = red}};
 
         ProgramPipelines pipelines(normal, &SceneProgram::surface);
@@ -230,14 +270,18 @@ namespace vlx::tests
             {
                 for(const bool sways : {false, true})
                 {
-                    CAPTURE(isMasked);
-                    CAPTURE(hasSubsurface);
-                    CAPTURE(sways);
-                    const gpu::GraphicsPipelineDesc& own = pipelines.get(red).get(isMasked, hasSubsurface, sways);
-                    gpu::GraphicsPipelineDesc expected = normal.get(isMasked, hasSubsurface, sways);
-                    CHECK(own.fragmentShader == makeShader(11));
-                    expected.fragmentShader = makeShader(11);
-                    CHECK(own == expected);
+                    for(const bool isGround : {false, true})
+                    {
+                        CAPTURE(isMasked);
+                        CAPTURE(hasSubsurface);
+                        CAPTURE(sways);
+                        CAPTURE(isGround);
+                        const gpu::GraphicsPipelineDesc& own = pipelines.get(red).get(isMasked, hasSubsurface, sways, isGround);
+                        gpu::GraphicsPipelineDesc expected = normal.get(isMasked, hasSubsurface, sways, isGround);
+                        CHECK(own.fragmentShader == makeShader(11));
+                        expected.fragmentShader = makeShader(11);
+                        CHECK(own == expected);
+                    }
                 }
             }
         }
@@ -253,6 +297,22 @@ namespace vlx::tests
         pipelines.update(std::vector<DrawBatch>{DrawBatch{.program = blue}}, programs);
         CHECK(&pipelines.get(red) == &pipelines.getNormal());
         CHECK(pipelines.get(blue).opaque.fragmentShader == makeShader(21));
+    }
+
+    TEST_CASE("Program pipelines: a pipeline without a pixel shader never gets one")
+    {
+        MeshPipelines normal;
+        normal.opaque.vertexShader = makeShader(1);
+        normal.masked.vertexShader = makeShader(1);
+        normal.masked.fragmentShader = makeShader(2);
+
+        ScenePrograms programs;
+        const ProgramId holes = programs.add({.setup = "holes", .cutOut = makeShader(50)});
+
+        ProgramPipelines pipelines(normal, &SceneProgram::cutOut);
+        pipelines.update(std::vector<DrawBatch>{DrawBatch{.program = holes}}, programs);
+        CHECK(pipelines.get(holes).opaque.fragmentShader.empty());
+        CHECK(pipelines.get(holes).masked.fragmentShader == makeShader(50));
     }
 
     TEST_CASE("Program pipelines: glass draws with its own shader, a program without one draws like always")
@@ -347,17 +407,174 @@ namespace vlx::tests
         CHECK_FALSE(seeThrough->hasRoughness);
         CHECK_FALSE(seeThrough->translucent == rough->translucent);
 
+        const gpu::Shader shared = scene.programs.get(scene.programs.find(getSetup(wall)))->lit;
+        CHECK(rough->translucentAsSolid == shared);
+
         scene.shaders->setUsed({{getSetup(wall), AssetId{1}}, {getSetup(dirty), AssetId{3}}});
         CHECK(scene.programs.getAll().size() == 2);
-        CHECK(scene.unused.size() == 4);
+        CHECK(scene.unused.size() == 3);
         CHECK(std::ranges::none_of(scene.unused, &gpu::Shader::empty));
+        CHECK(std::ranges::count(scene.unused, shared) == 0);
+    }
+
+    TEST_CASE("Scene shaders: holes from boxes get shaders for depth, movement and clicking")
+    {
+        PaintedScene scene;
+        const MaterialFile wall = makePaint(SurfaceInput::Roughness);
+        MaterialFile still = makePaint(SurfaceInput::CutOut);
+        still.surface = AlphaMode::Mask;
+
+        MaterialFile moving = still;
+        const uint32_t time = moving.shader->add({.type = ShaderNodeType::Time});
+        moving.shader->join({{time}, {ShaderGraph::k_surface, static_cast<uint32_t>(SurfaceInput::CutOut)}});
+
+        const MaterialFile glass = makeGlass(SurfaceInput::CutOut);
+        scene.addMaterial(1, "wall", wall);
+        scene.addMaterial(2, "still", still);
+        scene.addMaterial(3, "moving", moving);
+        scene.addMaterial(4, "glass", glass);
+        scene.shaders->setUsed({{getSetup(wall), AssetId{1}}, {getSetup(still), AssetId{2}}, {getSetup(moving), AssetId{3}}, {getSetup(glass), AssetId{4}}});
+        scene.finish();
+
+        const auto get = [&scene](const MaterialFile& material) { return scene.programs.get(scene.programs.find(getSetup(material))); };
+        REQUIRE(get(wall));
+        REQUIRE(get(still));
+        REQUIRE(get(moving));
+        REQUIRE(get(glass));
+
+        for(const SceneProgram* holes : {get(still), get(moving)})
+        {
+            CHECK_FALSE(holes->lit.empty());
+            CHECK_FALSE(holes->probeLook.empty());
+            CHECK_FALSE(holes->cutOut.empty());
+            CHECK_FALSE(holes->cutOutMotion.empty());
+            CHECK_FALSE(holes->cutOutMask.empty());
+        }
+
+        CHECK_FALSE(get(still)->movesHoles);
+        CHECK(get(moving)->movesHoles);
+
+        for(const SceneProgram* solid : {get(wall), get(glass)})
+        {
+            CHECK(solid->cutOut.empty());
+            CHECK(solid->cutOutMotion.empty());
+            CHECK(solid->cutOutMask.empty());
+            CHECK_FALSE(solid->movesHoles);
+        }
+    }
+
+    TEST_CASE("Scene shaders: a shader that another material still uses stays")
+    {
+        PaintedScene scene;
+        MaterialFile plain = makePaint(SurfaceInput::CutOut);
+        plain.surface = AlphaMode::Mask;
+
+        MaterialFile rough = plain;
+        const ShaderEnd number = *rough.shader->findSource({ShaderGraph::k_surface, static_cast<uint32_t>(SurfaceInput::CutOut)});
+        rough.shader->join({number, {ShaderGraph::k_surface, static_cast<uint32_t>(SurfaceInput::Roughness)}});
+
+        scene.addMaterial(1, "plain", plain);
+        scene.addMaterial(2, "rough", rough);
+        scene.shaders->setUsed({{getSetup(plain), AssetId{1}}, {getSetup(rough), AssetId{2}}});
+        scene.finish();
+
+        const SceneProgram* stays = scene.programs.get(scene.programs.find(getSetup(plain)));
+        REQUIRE(stays);
+        const SceneProgram kept = *stays;
+        const SceneProgram gone = *scene.programs.get(scene.programs.find(getSetup(rough)));
+        REQUIRE(gone.cutOut == kept.cutOut);
+
+        scene.shaders->setUsed({{getSetup(plain), AssetId{1}}});
+        CHECK(std::ranges::count(scene.unused, gone.lit) == 1);
+        CHECK(std::ranges::count(scene.unused, kept.cutOut) == 0);
+
+        scene.shaders->setUsed({});
+        CHECK(std::ranges::count(scene.unused, kept.cutOut) == 1);
+    }
+
+    TEST_CASE("Scene shaders: the boxes of a decal become one shader of their own")
+    {
+        PaintedScene scene;
+        const MaterialFile wall = makePaint(SurfaceInput::Roughness);
+        const MaterialFile dirt = makeDecal(SurfaceInput::Roughness);
+        scene.addMaterial(1, "wall", wall);
+        scene.addMaterial(2, "dirt", dirt);
+
+        scene.shaders->setUsed({{getSetup(wall), AssetId{1}}, {getSetup(dirt), AssetId{2}}});
+        scene.finish();
+        REQUIRE(scene.programs.getAll().size() == 2);
+
+        const SceneProgram* program = scene.programs.get(scene.programs.find(getSetup(dirt)));
+        REQUIRE(program);
+        CHECK_FALSE(program->decal.empty());
+        CHECK(program->lit.empty());
+        CHECK(program->surface.empty());
+        CHECK(program->probeLook.empty());
+        CHECK(program->translucent.empty());
+        CHECK(program->backgroundScatter.empty());
+        CHECK(scene.programs.get(scene.programs.find(getSetup(wall)))->decal.empty());
+    }
+
+    TEST_CASE("Scene shaders: a moving texture works on walls, glass and decals")
+    {
+        PaintedScene scene;
+        uint64_t id = 0;
+
+        for(const AlphaMode surface : {AlphaMode::Opaque, AlphaMode::Translucent, AlphaMode::Decal})
+        {
+            MaterialFile water;
+            water.setSurface(surface);
+            ShaderGraph& graph = water.shader.emplace();
+            const uint32_t time = graph.add({.type = ShaderNodeType::Time});
+            const uint32_t move = graph.add({.type = ShaderNodeType::MoveTexture});
+            const uint32_t texture = graph.add({.type = ShaderNodeType::Texture});
+            graph.join({{time}, {move, 0}});
+            graph.join({{move}, {texture, 0}});
+            graph.join({{texture}, {ShaderGraph::k_surface, static_cast<uint32_t>(SurfaceInput::BaseColor)}});
+            graph.join({{texture}, {ShaderGraph::k_surface, static_cast<uint32_t>(SurfaceInput::Normal)}});
+
+            const std::string setup = getSetup(water);
+            const std::filesystem::path path = scene.addMaterial(++id, "water" + std::to_string(id), water);
+            const editor::ShaderCompiler compiler(VLX_TESTS_SHADER_SOURCES);
+            const SceneShaders::Result result = SceneShaders::compile(compiler, engine::assets::ShaderCache(scene.database.getCacheDirectory()), path, setup);
+
+            CAPTURE(setup);
+            CHECK(result.error == "");
+            CHECK(result.program);
+        }
+    }
+
+    TEST_CASE("Scene shaders: noise and edge glow work on walls, glass and decals")
+    {
+        PaintedScene scene;
+        uint64_t id = 0;
+
+        for(const AlphaMode surface : {AlphaMode::Opaque, AlphaMode::Translucent, AlphaMode::Decal})
+        {
+            MaterialFile hologram;
+            hologram.setSurface(surface);
+            ShaderGraph& graph = hologram.shader.emplace();
+            const uint32_t noise = graph.add({.type = ShaderNodeType::Noise});
+            const uint32_t edge = graph.add({.type = ShaderNodeType::EdgeGlow});
+            graph.join({{noise}, {ShaderGraph::k_surface, static_cast<uint32_t>(SurfaceInput::BaseColor)}});
+            graph.join({{edge}, {ShaderGraph::k_surface, static_cast<uint32_t>(SurfaceInput::Roughness)}});
+
+            const std::string setup = getSetup(hologram);
+            const std::filesystem::path path = scene.addMaterial(++id, "hologram" + std::to_string(id), hologram);
+            const editor::ShaderCompiler compiler(VLX_TESTS_SHADER_SOURCES);
+            const SceneShaders::Result result = SceneShaders::compile(compiler, engine::assets::ShaderCache(scene.database.getCacheDirectory()), path, setup);
+
+            CAPTURE(setup);
+            CHECK(result.error == "");
+            CHECK(result.program);
+        }
     }
 
     TEST_CASE("Scene shaders: a finished game gets the same shaders as the scene, with an error none")
     {
         PaintedScene scene;
 
-        for(const MaterialFile& paint : {makePaint(SurfaceInput::Roughness), makeGlass(SurfaceInput::Opacity)})
+        for(const MaterialFile& paint : {makePaint(SurfaceInput::Roughness), makePaint(SurfaceInput::CutOut), makeGlass(SurfaceInput::Opacity), makeDecal(SurfaceInput::Opacity)})
         {
             const std::string setup = getSetup(paint);
             const std::filesystem::path path = scene.addMaterial(1, "paint", paint);
@@ -374,8 +591,11 @@ namespace vlx::tests
             CHECK(made->hasRoughness == program->hasRoughness);
             CHECK(made->lit == program->lit);
             CHECK(made->probeLook == program->probeLook);
+            CHECK(made->cutOut == program->cutOut);
+            CHECK(made->cutOutMotion == program->cutOutMotion);
             CHECK(made->translucent == program->translucent);
             CHECK(made->backgroundScatter == program->backgroundScatter);
+            CHECK(made->decal == program->decal);
         }
 
         const std::filesystem::path sources = scene.folder.getPath() / "sources";
@@ -481,6 +701,36 @@ namespace vlx::tests
             CHECK(scene.ready.size() == 2);
             CHECK(scene.programs.find(getSetup(glass)).valid());
         }
+    }
+
+    TEST_CASE("Scene shaders: a saved parent shows its children too, all of them with one shader")
+    {
+        PaintedScene scene;
+        const MaterialFile fire = makeFire();
+        const engine::assets::AssetReference link{{}, "Fire.vlxmaterial"};
+        const std::filesystem::path parent = scene.addMaterial(1, "Fire", fire);
+        const std::filesystem::path blue = scene.addMaterial(2, "Blue", makeChild(fire, link, {0.0f, 0.0f, 1.0f}));
+        const std::filesystem::path green = scene.addMaterial(3, "Green", makeChild(fire, link, {0.0f, 1.0f, 0.0f}));
+        scene.addMaterial(4, "Other", makePaint(SurfaceInput::Metallic));
+        REQUIRE(scene.database.scan(parent.parent_path()));
+
+        SUBCASE("the parent")
+        {
+            scene.shaders->showSaved(parent);
+            scene.finish();
+            std::ranges::sort(scene.ready);
+            CHECK(scene.ready == std::vector{blue, parent, green});
+        }
+
+        SUBCASE("one child")
+        {
+            scene.shaders->showSaved(blue);
+            scene.finish();
+            CHECK(scene.ready == std::vector{blue});
+        }
+
+        CHECK(scene.programs.getAll().size() == 1);
+        CHECK(scene.programs.find(getSetup(fire)).valid());
     }
 
     TEST_CASE("Scene shaders: with an error the scene keeps its look, the next save tries again")

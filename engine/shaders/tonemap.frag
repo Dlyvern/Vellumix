@@ -1,9 +1,12 @@
 #version 460
 
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_GOOGLE_include_directive : require
 
 #include "bindless.glsl"
+#include "color_grading.glsl"
 #include "local_exposure.glsl"
 #include "tonemap.glsl"
 
@@ -15,19 +18,20 @@ layout(push_constant) uniform PushConstants
     uint curve;
     uint writeLuma;
     LocalExposure localExposure;
+    ColorGrading colorGrading;
 } pc;
 
 vec3 develop(vec3 hdr)
 {
     if(pc.localExposure.grid == k_noTexture)
-        return applyCurve(hdr, pc.curve);
+        return applyCurve(gradeColor(pc.colorGrading, hdr), pc.curve);
 
     vec2 uv = gl_FragCoord.xy / vec2(textureSize(sampler2D(textures[pc.inputTexture], samplers[k_samplerNearestClamp]), 0));
 
     if(pc.localExposure.showMap != 0u)
         return showLocalExposure(pc.localExposure, hdr, uv);
 
-    return applyCurve(applyLocalExposure(pc.localExposure, hdr, uv), pc.curve);
+    return applyCurve(gradeColor(pc.colorGrading, applyLocalExposure(pc.localExposure, hdr, uv)), pc.curve);
 }
 
 void main()

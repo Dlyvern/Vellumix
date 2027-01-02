@@ -32,6 +32,7 @@ namespace vlx::engine
             double time{0.0};
             uint32_t moves{0};
             bool fillsScene{false};
+            bool isIncomplete{false};
         };
 
         struct Layout

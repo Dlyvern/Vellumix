@@ -7,14 +7,21 @@
 
 #include "engine/components/always_loaded.hpp"
 #include "engine/components/camera.hpp"
+#include "engine/components/decal.hpp"
 #include "engine/components/fog.hpp"
+#include "engine/components/life_span.hpp"
 #include "engine/components/light.hpp"
 #include "engine/components/light_probes.hpp"
 #include "engine/components/name.hpp"
+#include "engine/components/no_decals.hpp"
 #include "engine/components/physics.hpp"
+#include "engine/components/post_process_volume.hpp"
 #include "engine/components/scripts.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
+#include "engine/components/terrain.hpp"
+#include "engine/components/terrain_generator.hpp"
+#include "engine/components/terrain_shape.hpp"
 #include "engine/components/wind.hpp"
 #include "engine/scene.hpp"
 
@@ -113,6 +120,24 @@ namespace vlx::editor::tools
             if(entity.get<engine::components::Wind>())
                 components.push_back("Wind");
 
+            if(entity.get<engine::components::Terrain>())
+                components.push_back("Terrain");
+
+            if(entity.get<engine::components::TerrainGenerator>())
+                components.push_back("TerrainGenerator");
+
+            if(entity.get<engine::components::TerrainShape>())
+                components.push_back("TerrainShape");
+
+            if(entity.get<engine::components::PostProcessVolume>())
+                components.push_back("PostProcessVolume");
+
+            if(entity.get<engine::components::Decal>())
+                components.push_back("Decal");
+
+            if(entity.get<engine::components::LifeSpan>())
+                components.push_back("LifeSpan");
+
             if(entity.get<engine::components::RigidBody>())
                 components.push_back("RigidBody");
 
@@ -125,11 +150,17 @@ namespace vlx::editor::tools
             if(entity.get<engine::components::CapsuleCollider>())
                 components.push_back("CapsuleCollider");
 
+            if(entity.get<engine::components::Character>())
+                components.push_back("Character");
+
             if(entity.get<engine::components::Scripts>())
                 components.push_back("Scripts");
 
             if(entity.get<engine::components::AlwaysLoaded>())
                 components.push_back("AlwaysLoaded");
+
+            if(entity.get<engine::components::NoDecals>())
+                components.push_back("NoDecals");
 
             const engine::Entity parent = entity.getParent();
 

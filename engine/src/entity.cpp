@@ -148,6 +148,12 @@ namespace vlx::engine
         return false;
     }
 
+    void Entity::copyFrom(Entity source)
+    {
+        if(isValid() && source.isValid())
+            m_scene->copyComponents(*source.m_scene, source.m_id, m_id);
+    }
+
     void Entity::destroy()
     {
         if(m_scene)

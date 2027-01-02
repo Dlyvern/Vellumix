@@ -3,6 +3,7 @@
 
 const uint k_cascadeCount = 4u;
 const float k_cascadeBlend = 0.1;
+const float k_leastFacing = 0.25;
 
 struct ShadowTile
 {
@@ -38,6 +39,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Sh
     float sunTangent;
     uint fogSunTexture;
     float fogSunRadius;
+    float surfaceError;
     mat4 fogSunMatrix;
 };
 

@@ -109,13 +109,12 @@ namespace vlx::engine
 
         line = line.substr(0, line.find(';'));
         line.remove_prefix(std::min(line.find_first_not_of(k_space), line.size()));
-        line = line.substr(0, line.find_last_not_of(k_space) + 1);
-        return line.starts_with('#') ? std::string_view() : line;
+        return line.substr(0, line.find_last_not_of(k_space) + 1);
     }
 
     void SettingsFile::parseLine(std::string_view line, int number, Section& section)
     {
-        if(line.empty())
+        if(line.empty() || line.starts_with('#'))
             return;
 
         if(line.starts_with('['))
@@ -170,6 +169,8 @@ namespace vlx::engine
                 m_problems.push_back({number, std::format("There is no setting \"{}\", the line is ignored", name)});
             else if(place && section.level)
                 m_problems.push_back({number, std::format("{} can not be part of a level, the line is ignored", name)});
+            else if(place && place->scope == SettingScope::Editor)
+                m_problems.push_back({number, std::format("{} works only in the settings of the editor, the line is ignored", name)});
             else if(place)
                 m_problems.push_back({number, std::format("{} works only in the settings of {}, the line is ignored", name, m_layer == SettingsLayer::Project ? "a person" : "a project")});
 
@@ -208,6 +209,7 @@ namespace vlx::engine
             case SettingScope::Person: return m_layer != SettingsLayer::Project;
             case SettingScope::Project: return m_layer == SettingsLayer::Project;
             case SettingScope::Game: return m_layer != SettingsLayer::Person;
+            case SettingScope::Editor: return m_layer == SettingsLayer::Person;
         }
 
         return false;

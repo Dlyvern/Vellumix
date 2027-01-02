@@ -10,7 +10,7 @@ namespace vlx::engine
     using assets::BinaryWriter;
     using assets::ModelCache;
 
-    static constexpr uint32_t k_formatVersion = 3;
+    static constexpr uint32_t k_formatVersion = 7;
 
     template<typename T>
     static void writeOptional(BinaryWriter& writer, const std::optional<T>& value)
@@ -29,8 +29,9 @@ namespace vlx::engine
 
     void PackModel::writeMaterial(BinaryWriter& writer, const MaterialTextures::UsedMaterial& material)
     {
-        const auto& [data, settings, source, orm, occlusion, repeat, opacity, tint, refraction, thickness, hasFile, shader, boxValues] = material;
+        const auto& [data, settings, source, orm, occlusion, repeat, opacity, tint, refraction, thickness, decalChanges, hasFile, shader, boxValues] = material;
         const auto& [file, alphaMode, doubleSided, compressTextures, subsurface, subsurfaceColor, flutter] = settings;
+        const auto& [changesColor, changesNormal, changesRoughness, changesGlow] = decalChanges;
 
         ModelCache::writeMaterial(writer, data);
         writeOptional(writer, alphaMode);
@@ -46,15 +47,21 @@ namespace vlx::engine
         writer.write(tint);
         writer.write(refraction);
         writer.write(thickness);
+        writer.write(changesColor);
+        writer.write(changesNormal);
+        writer.write(changesRoughness);
+        writer.write(changesGlow);
         writer.write(hasFile);
         writer.writeText(shader);
         writer.writeCount(boxValues.size());
 
-        for(const auto& [value, texture, content] : boxValues)
+        for(const auto& [value, texture, content, smallestRepeat, cutsHoles] : boxValues)
         {
             writer.write(value);
             writeOptional(writer, texture);
             writer.write(content);
+            writer.write(smallestRepeat);
+            writer.write(cutsHoles);
         }
     }
 
@@ -75,6 +82,10 @@ namespace vlx::engine
         material.tint = reader.read<math::Vec3>();
         material.refraction = reader.read<float>();
         material.thickness = reader.read<float>();
+        material.decalChanges.color = reader.read<bool>();
+        material.decalChanges.normal = reader.read<bool>();
+        material.decalChanges.roughness = reader.read<bool>();
+        material.decalChanges.glow = reader.read<bool>();
         material.hasFile = reader.read<bool>();
         material.shader = reader.readText();
 
@@ -86,6 +97,8 @@ namespace vlx::engine
             box.value = reader.read<math::Vec3>();
             box.texture = readOptional<uint32_t>(reader);
             box.content = reader.read<assets::TextureContent>();
+            box.smallestRepeat = reader.read<float>();
+            box.cutsHoles = reader.read<bool>();
         }
 
         return material;

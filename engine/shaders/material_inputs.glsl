@@ -15,22 +15,21 @@ struct MaterialInputs
     vec3 emissive;
     vec3 subsurface;
     float opacity;
+    float alpha;
 };
 
-vec3 sampleNormalTexture(uint index, vec2 uv)
+vec4 sampleMaterialTexture(uint index, vec2 uv)
 {
-    vec2 xy = sampleMaterialTexture(index, uv).rg * 2.0 - 1.0;
+    return sampleMaterialTexture(index, uv, 1.0);
+}
+
+vec3 sampleNormalTexture(uint index, vec2 uv, float repeat)
+{
+    vec2 xy = sampleMaterialTexture(index, uv, repeat).rg * 2.0 - 1.0;
     return vec3(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)));
 }
 
-#ifdef VLX_CUSTOM_MATERIAL
-
-#include "material_boxes.glsl"
-#include "custom_material.glsl"
-
-#else
-
-MaterialInputs loadMaterialInputs(MaterialData material, vec2 uv)
+MaterialInputs loadPlainInputs(MaterialData material, vec2 uv)
 {
     MaterialInputs inputs;
     inputs.baseColor = material.baseColorFactor.rgb;
@@ -42,12 +41,17 @@ MaterialInputs loadMaterialInputs(MaterialData material, vec2 uv)
     inputs.emissive = material.emissive;
     inputs.subsurface = material.subsurfaceColor * material.subsurface;
     inputs.opacity = material.opacity;
+    inputs.alpha = material.baseColorFactor.a;
 
     if(material.baseColorTexture != k_noTexture)
-        inputs.baseColor *= sampleMaterialTexture(material.baseColorTexture, uv).rgb;
+    {
+        vec4 color = sampleMaterialTexture(material.baseColorTexture, uv);
+        inputs.baseColor *= color.rgb;
+        inputs.alpha *= color.a;
+    }
 
     if(inputs.hasNormal)
-        inputs.normal = sampleNormalTexture(material.normalTexture, uv);
+        inputs.normal = sampleNormalTexture(material.normalTexture, uv, 1.0);
 
     if(material.ormTexture != k_noTexture)
     {
@@ -61,6 +65,18 @@ MaterialInputs loadMaterialInputs(MaterialData material, vec2 uv)
         inputs.emissive *= sampleMaterialTexture(material.emissiveTexture, uv).rgb;
 
     return inputs;
+}
+
+#ifdef VLX_CUSTOM_MATERIAL
+
+#include "material_boxes.glsl"
+#include "custom_material.glsl"
+
+#else
+
+MaterialInputs loadMaterialInputs(MaterialData material, vec2 uv)
+{
+    return loadPlainInputs(material, uv);
 }
 
 #endif

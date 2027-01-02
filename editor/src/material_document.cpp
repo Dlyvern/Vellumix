@@ -4,12 +4,15 @@
 #include "vellumix/math/math.hpp"
 
 #include <array>
+#include <format>
 #include <memory>
 #include <optional>
 
 namespace vlx::editor
 {
     using engine::assets::MaterialFile;
+    using engine::assets::MaterialPath;
+    using engine::assets::ShaderNode;
 
     class MaterialDocument::StateChange final : public history::Change
     {
@@ -46,26 +49,34 @@ namespace vlx::editor
         State m_after;
     };
 
-    bool MaterialDocument::open(const std::filesystem::path& path)
+    bool MaterialDocument::open(const MaterialPath& path)
     {
         MaterialFile material;
         m_open = engine::assets::loadMaterial(path, material);
-        m_path = path;
+        m_path = path.file;
         m_saved = material;
         m_glow = {};
         m_history.clear();
+        readParent(path.parent);
         apply({material, MaterialGraph::needsColorNode(material)});
         return m_open;
     }
 
-    bool MaterialDocument::refresh()
+    bool MaterialDocument::refresh(const MaterialPath& path)
     {
+        if(isChild())
+        {
+            readParent(path.parent);
+            m_saved = followParent(m_saved);
+            apply(m_state);
+        }
+
         MaterialFile material;
 
-        if(hasChanges() || (engine::assets::loadMaterial(m_path, material) == m_open && material == m_saved))
+        if(hasChanges() || (engine::assets::loadMaterial(path, material) == m_open && material == m_saved))
             return false;
 
-        open(m_path);
+        open(path);
         return true;
     }
 
@@ -79,9 +90,33 @@ namespace vlx::editor
         return true;
     }
 
+    void MaterialDocument::changeValue(uint32_t box, const engine::assets::ShaderValue& value)
+    {
+        const ShaderNode* node = findBox(box);
+
+        if(!node || !isChild() || !node->accepts(value))
+            return;
+
+        MaterialFile material = m_state.material;
+        material.parent->change(*node, value);
+        change(std::format("Change {}", node->name), material);
+    }
+
+    void MaterialDocument::resetValue(uint32_t box)
+    {
+        const ShaderNode* node = findBox(box);
+
+        if(!node || !isChild())
+            return;
+
+        MaterialFile material = m_state.material;
+        material.parent->reset(node->name);
+        change(std::format("Reset {}", node->name), material);
+    }
+
     void MaterialDocument::change(std::string_view label, const MaterialFile& material)
     {
-        if(material != m_state.material)
+        if(followParent(material) != m_state.material)
             setState({material, m_state.colorNode || MaterialGraph::needsColorNode(material)}, label);
     }
 
@@ -190,6 +225,17 @@ namespace vlx::editor
         return m_open;
     }
 
+    bool MaterialDocument::isChild() const
+    {
+        return m_state.material.parent.has_value();
+    }
+
+    bool MaterialDocument::isChanged(uint32_t box) const
+    {
+        const ShaderNode* node = findBox(box);
+        return node && isChild() && m_state.material.parent->isChanged(*node);
+    }
+
     bool MaterialDocument::hasChanges() const
     {
         return m_state.material != m_saved;
@@ -253,9 +299,28 @@ namespace vlx::editor
         m_history.push(std::move(change), label);
     }
 
+    void MaterialDocument::readParent(const std::filesystem::path& path)
+    {
+        m_parent = {};
+
+        if(!path.empty())
+            engine::assets::loadMaterial(path, m_parent);
+    }
+
+    MaterialFile MaterialDocument::followParent(const MaterialFile& material) const
+    {
+        return material.parent ? engine::assets::makeChildMaterial(m_parent, *material.parent) : material;
+    }
+
+    const ShaderNode* MaterialDocument::findBox(uint32_t box) const
+    {
+        const std::optional<engine::assets::ShaderGraph>& shader = m_state.material.shader;
+        return shader ? shader->find(box) : nullptr;
+    }
+
     void MaterialDocument::apply(const State& state)
     {
-        m_state = state;
+        m_state = {followParent(state.material), state.colorNode};
         ++m_revision;
 
         const MaterialFile& material = m_state.material;

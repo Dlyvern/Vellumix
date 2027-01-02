@@ -10,6 +10,7 @@
 #include "vellumix/ui/label.hpp"
 #include "vellumix/ui/text_field.hpp"
 
+#include <filesystem>
 #include <functional>
 #include <string>
 
@@ -21,8 +22,10 @@ namespace vlx::folio
         explicit SettingsDialog(const ui::Font& titleFont);
 
         void show(const Settings& settings);
+        void setFolder(std::filesystem::path folder);
 
         std::function<void(const Settings&)> onSaved;
+        std::function<void(const std::filesystem::path& startFolder)> onBrowse;
 
     private:
         ui::Widget& addRow(std::string label);

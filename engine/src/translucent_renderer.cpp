@@ -346,7 +346,7 @@ namespace vlx::engine
         static_assert(offsetof(PushConstants, drawOrderAndPart) == 104 && offsetof(PushConstants, closenessScale) == 124 && sizeof(PushConstants) == 128, "PushConstants must match the push block in static_mesh.glsl");
 
         if(!previous || previous->sways != draw.sways || previous->program != draw.program)
-            commands.bindPipeline(pipelines.get(false, false, draw.sways));
+            commands.bindPipeline(pipelines.get(false, false, draw.sways, false));
 
         push.drawOrderAndPart |= draw.order;
         commands.pushConstants(&push, sizeof(push));

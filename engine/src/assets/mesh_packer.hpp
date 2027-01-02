@@ -17,13 +17,19 @@ namespace vlx::engine::assets
         void snapPositions();
         PackedMesh pack();
 
-    private:
         static VertexGrid makeGrid(const math::AABB& bounds);
+        static math::Vec3 snapPosition(const VertexGrid& grid, const math::Vec3& position);
+        static PackedVertex packVertex(const VertexGrid& grid, const MeshVertex& vertex);
+
+        static MeshVertex unpackVertex(const PackedMesh& mesh, uint32_t vertex);
+        static uint32_t unpackIndex(const PackedMesh& mesh, uint32_t index);
+
+    private:
         static uint32_t packNormal(const math::Vec3& normal);
         static math::Vec3 unpackNormal(float x, float z);
+        static std::array<uint32_t, 3> getSteps(const VertexGrid& grid, const math::Vec3& position);
 
         math::AABB getBounds() const;
-        std::array<uint32_t, 3> getSteps(const math::Vec3& position) const;
         std::vector<uint32_t> packIndices() const;
 
         MeshData& m_mesh;

@@ -150,10 +150,11 @@ namespace vlx::tests
         const size_t bus = scene.addMesh("Bus", {500.0f, 0.0f, 0.0f});
         scene.add("Driver", {500.0f, 1.0f, 0.0f}, bus, {{"camera", nlohmann::json::object()}});
         scene.add("Sun", {500.0f, 0.0f, 0.0f}, {}, {{"directionalLight", nlohmann::json::object()}});
+        scene.add("Mood", {500.0f, 0.0f, 0.0f}, {}, {{"postProcessVolume", nlohmann::json::object()}});
         scene.add("Marker", {500.0f, 0.0f, 0.0f});
 
         const SceneText text = scene.split();
-        CHECK(getNames(text.main) == std::vector<std::string>{"City", "Bus", "Driver", "Sun"});
+        CHECK(getNames(text.main) == std::vector<std::string>{"City", "Bus", "Driver", "Sun", "Mood"});
         REQUIRE(text.cells.size() == 2);
         CHECK(getNames(text.cells.at({0, 0}).text) == std::vector<std::string>{"House", "Car", "Wheel"});
         CHECK(getNames(text.cells.at({4, 0}).text) == std::vector<std::string>{"Village", "Barn", "Fence", "Marker"});

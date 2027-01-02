@@ -34,6 +34,7 @@ struct SunMap
     float texelSize;
     float radiusPerMetre;
     float widest;
+    float ownSurface;
 };
 
 SunMap openSunMap(uint cascade, vec3 position)
@@ -50,6 +51,7 @@ SunMap openSunMap(uint cascade, vec3 position)
     map.texelSize = pc.shadows.cascadeTexelSizes[cascade];
     map.radiusPerMetre = pc.shadows.sunTangent / map.texelSize;
     map.widest = pc.shadows.cascadeWidestRadii[cascade];
+    map.ownSurface = k_ownSurfaceTexels * map.texelSize + pc.shadows.surfaceError * distance(position, pc.cameraPosition) / k_leastFacing;
 
     return map;
 }
@@ -86,7 +88,7 @@ float findRadius(SunMap map, vec2 turns, out bool isCovered, out bool isOpen)
 
         radiusSum += dot(radii, isFar);
         count += dot(isFar, vec4(1.0));
-        isOpen = isOpen || any(lessThan(distances, vec4((k_ownSurfaceTexels + away) * map.texelSize)));
+        isOpen = isOpen || any(lessThan(distances, vec4(map.ownSurface + away * map.texelSize)));
         isCovered = isCovered || (i == 0u && !isOpen);
     }
 
@@ -119,7 +121,7 @@ float findLit(uint cascade, vec3 position, vec2 turns)
         float away = length(offset);
         Blockers blockers = loadBlockers(map, offset);
         vec4 isFar = step(max(map.nearest, away * k_filterSlack / map.radiusPerMetre), blockers.distances);
-        vec4 isOwn = 1.0 - step((k_ownSurfaceTexels + away) * map.texelSize, blockers.distances);
+        vec4 isOwn = 1.0 - step(map.ownSurface + away * map.texelSize, blockers.distances);
 
         blocked += dot(isFar, blockers.weights);
         open += dot(isOwn * (1.0 - isFar), blockers.weights);

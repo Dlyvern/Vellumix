@@ -35,6 +35,8 @@ namespace vlx::core
             return result;
         }
 
+        void forEach(uint32_t count, const std::function<void(uint32_t)>& task);
+
         uint32_t getThreadCount() const;
 
         static uint32_t chooseThreadCount();

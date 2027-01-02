@@ -20,7 +20,8 @@ namespace vlx::editor
             Model,
             Scene,
             Texture,
-            Material
+            Material,
+            Script
         };
 
         struct Item
@@ -30,6 +31,7 @@ namespace vlx::editor
             std::string name;
             std::filesystem::path path;
             std::string id;
+            std::filesystem::path header;
 
             bool operator==(const Item&) const = default;
         };
@@ -41,12 +43,18 @@ namespace vlx::editor
             std::vector<Item> files;
         };
 
+        static constexpr const char* k_contentKey = "";
+        static constexpr const char* k_scriptsKey = "/Scripts";
+
         static std::string getParent(const std::string& key);
         static std::string getShownPath(const std::filesystem::path& folder, const std::filesystem::path& root);
+        static bool isTopFolder(const std::string& key);
+        static bool isInScripts(const std::string& key);
 
-        void rebuild(const engine::assets::AssetDatabase& database);
+        void rebuild(const engine::assets::AssetDatabase& database, const std::filesystem::path& scripts);
         void clear();
 
+        std::string getKey(const std::filesystem::path& path) const;
         bool contains(const std::string& key) const;
         const Folder& get(const std::string& key) const;
         std::vector<std::string> getKeys() const;
@@ -54,9 +62,12 @@ namespace vlx::editor
 
     private:
         void addFolder(const std::string& key);
-        void addFile(ItemType type, const std::filesystem::path& path, const std::filesystem::path& root, std::string id = {});
+        void addFile(ItemType type, const std::filesystem::path& path, std::string id = {}, std::filesystem::path header = {});
+        void addScripts();
         void collectItems(const std::string& key, std::string_view search, std::vector<Item>& items) const;
 
+        std::filesystem::path m_assets;
+        std::filesystem::path m_scripts;
         std::map<std::string, Folder> m_folders;
     };
 } //namespace vlx::editor

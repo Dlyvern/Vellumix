@@ -83,13 +83,16 @@ namespace vlx::engine
     class BackgroundPicture;
     class BouncedLight;
     class ContactShadows;
+    class DecalRenderer;
     class DrawCounters;
+    class FarWorld;
     class FileStreamer;
     class FogRenderer;
     class GpuDrawList;
     class LightClusters;
     class LookPipelines;
     class ObjectMotion;
+    class PlacedMeshes;
     class PlantLeans;
     class ProbeArchive;
     class ProbeRenderer;
@@ -105,6 +108,7 @@ namespace vlx::engine
     class SoftSunShadows;
     class TextureViewer;
     class TranslucentRenderer;
+    class WorldGaps;
     struct LightBounds;
     struct ScenePipelines;
     struct RenderLight;
@@ -130,6 +134,7 @@ namespace vlx::engine
         void setScene(Scene* scene);
         void setCamera(const Camera* camera);
         void setSky(SkyRenderer* sky);
+        void setFarWorld(FarWorld* farWorld);
 
         void setJitter(const math::Vec2& pixels);
         const math::Vec2& getJitter() const;
@@ -161,6 +166,18 @@ namespace vlx::engine
 
         std::optional<MovingPlant> findMovingPlant(Entity entity) const;
 
+        struct DrawnObject
+        {
+            uint64_t objects{0};
+            uint64_t materials{0};
+            uint64_t boxValues{0};
+            float materialTime{0.0f};
+            uint32_t object{0};
+        };
+
+        std::optional<DrawnObject> findDrawnObject(Entity entity) const;
+        std::optional<uint32_t> findMaterialIndex(MaterialId material) const;
+
         graph::TargetHandle getDepthTarget() const;
 
         void setAmbientIlluminance(const math::Vec3& illuminance);
@@ -174,6 +191,7 @@ namespace vlx::engine
 
         void setModelDetail(DetailLevel detail);
         DetailLevel getModelDetail() const;
+        void setFarDetail(DetailLevel detail);
 
         void setShadowSettings(const ShadowSettings& settings);
         const ShadowSettings& getShadowSettings() const;
@@ -277,7 +295,9 @@ namespace vlx::engine
         std::vector<std::string> takeMaterialsNotReady();
 
         void gather(gpu::CommandList& commands);
+        void updateFarView();
         bool isSceneUnfinished() const;
+        WorldGaps findGaps() const;
         void updateProbes(std::span<const math::AABB> changes);
         void updateProbeLighting();
         void fillProbes(gpu::CommandList& commands);
@@ -286,6 +306,7 @@ namespace vlx::engine
         bool castsSunShadow() const;
         bool hasSunRays() const;
         math::Vec2 getScreenShift() const;
+        math::Mat4 getJitteredProjection(const Camera& camera) const;
         math::Mat4 getJitteredViewProjection(const Camera& camera) const;
         void cull(gpu::CommandList& commands, const Camera& camera);
         void cullSunShadows(gpu::CommandList& commands, const Camera& camera);
@@ -295,6 +316,7 @@ namespace vlx::engine
         bool usesContactShadows() const;
         void renderContactShadows(gpu::CommandList& commands);
         void renderSoftSunShadows(gpu::CommandList& commands);
+        void renderDecals(gpu::CommandList& commands);
         bool usesSoftLightPass() const;
         void prepareSurface();
         ProgramPipelines& getLitPipelines() const;
@@ -328,6 +350,7 @@ namespace vlx::engine
         const Camera* m_camera{nullptr};
         Camera m_viewer;
         SkyRenderer* m_sky{nullptr};
+        FarWorld* m_farWorld{nullptr};
         graph::RenderGraph* m_graph{nullptr};
         graph::TargetHandle m_output;
         graph::TargetHandle m_depth;
@@ -344,6 +367,7 @@ namespace vlx::engine
         std::unique_ptr<ScreenRays> m_screenRays;
         std::unique_ptr<ContactShadows> m_contactShadows;
         std::unique_ptr<SoftSunShadows> m_softSunShadows;
+        std::unique_ptr<DecalRenderer> m_decals;
         std::unique_ptr<BouncedLight> m_bouncedLight;
         std::unique_ptr<Reflections> m_reflections;
         std::unique_ptr<FogRenderer> m_fog;
@@ -376,6 +400,7 @@ namespace vlx::engine
         bool m_occlusionReady{false};
         bool m_contactShadowsReady{false};
         bool m_softSunReady{false};
+        bool m_decalsReady{false};
         bool m_savesSurface{false};
         bool m_savesSoftReflection{false};
         bool m_savesSoftLight{false};
@@ -391,6 +416,8 @@ namespace vlx::engine
         float m_emissiveStrength{1.0f};
         DebugView m_debugView{DebugView::Lit};
         DetailLevel m_modelDetail{DetailLevel::Normal};
+        DetailLevel m_farDetail{DetailLevel::Full};
+        bool m_hasNewDetail{false};
     };
 } //namespace vlx::engine
 

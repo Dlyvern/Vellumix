@@ -14,6 +14,7 @@ namespace vlx::editor
         constexpr float k_focusMargin = 1.1f;
         constexpr float k_minFocusRadius = 0.05f;
         constexpr float k_emptyEntityRadius = 0.5f;
+        constexpr float k_viewDistance = 10000.0f;
 
         void addBounds(engine::Entity entity, const engine::AssetStore& assets, std::optional<math::AABB>& bounds)
         {
@@ -28,6 +29,11 @@ namespace vlx::editor
             entity.eachChild([&](engine::Entity child) { addBounds(child, assets, bounds); });
         }
     } //namespace
+
+    EditorCamera::EditorCamera()
+    {
+        m_camera.setFar(k_viewDistance);
+    }
 
     void EditorCamera::animate(float dt)
     {

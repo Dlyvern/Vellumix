@@ -9,7 +9,7 @@
 #include "probe_light.hpp"
 #include "probe_loader.hpp"
 #include "probe_writer.hpp"
-#include "scene_look.hpp"
+#include "world_look.hpp"
 
 #include "engine/streaming/file_streamer.hpp"
 
@@ -39,8 +39,8 @@ namespace vlx::engine
         void stopLoading();
         void forget(const math::AABB& area);
 
-        void setScene(const SceneLook& scene);
-        void save(const ProbeKind& kind, const ProbeLighting& lighting, const SceneLook& scene, ProbeCache& cache, double changedBefore);
+        void setScene(const WorldLook& scene);
+        void save(const ProbeKind& kind, const ProbeLighting& lighting, const WorldLook& scene, ProbeCache& cache, double changedBefore);
         void saveFill(ProbeFillResult fill);
         void moveTo(const ProbeFile& file);
 
@@ -50,7 +50,7 @@ namespace vlx::engine
 
         const ProbeFile& getFile() const;
         const ProbeIndex* findIndex(const ProbeKind& kind) const;
-        const SceneLook& getScene() const;
+        const WorldLook& getScene() const;
         uint32_t getPhotoCount() const;
 
     private:

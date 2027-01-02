@@ -15,6 +15,7 @@ layout(location = 0) out vec2 outUv;
 layout(location = 1) out vec3 outNormal;
 layout(location = 2) out vec3 outWorldPosition;
 layout(location = 3) flat out uint outMaterialIndex;
+layout(location = 4) flat out uint outObjectFlags;
 
 invariant gl_Position;
 
@@ -49,4 +50,5 @@ void main()
     outNormal = normal;
     outWorldPosition = worldPosition.xyz;
     outMaterialIndex = instance.materialIndex;
+    outObjectFlags = object.swayAndFlags;
 }

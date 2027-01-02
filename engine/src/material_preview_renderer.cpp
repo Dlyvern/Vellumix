@@ -76,12 +76,23 @@ namespace vlx::engine
 
         const gpu::GraphicsPipelineDesc& findPipeline(const MeshPipelines& pipelines, const Material& material)
         {
-            return pipelines.get(material.alphaMode == assets::AlphaMode::Mask, material.subsurface > 0.0f, false);
+            return pipelines.get(material.alphaMode == assets::AlphaMode::Mask, material.subsurface > 0.0f, false, false);
         }
 
         bool isTranslucent(const Material& material)
         {
             return material.alphaMode == assets::AlphaMode::Translucent;
+        }
+
+        bool isDecal(const Material& material)
+        {
+            return material.alphaMode == assets::AlphaMode::Decal;
+        }
+
+        uint32_t findShapeTexture(std::span<const BoxValueGpuData> boxValues)
+        {
+            const auto found = std::ranges::find_if(boxValues, [](const BoxValueGpuData& value) { return value.texture != k_noTexture; });
+            return found != boxValues.end() ? found->texture : k_noTexture;
         }
     } //namespace
 
@@ -143,6 +154,7 @@ namespace vlx::engine
         m_meshPipelines->subsurface = withConstants({{k_subsurfaceConstant, 1}});
         m_meshPipelines->maskedSubsurface = withConstants({{k_alphaMaskConstant, 1}, {k_subsurfaceConstant, 1}});
         m_translucentPipeline = withConstants({{k_translucentConstant, 1}});
+        m_decalPipeline = withConstants({{k_decalConstant, 1}});
 
         const auto makeFullscreen = [](const char* shader, gpu::Format format)
         {
@@ -166,7 +178,7 @@ namespace vlx::engine
 
     void MaterialPreviewRenderer::preparePipelines()
     {
-        for(const gpu::GraphicsPipelineDesc* pipeline : {&m_surroundingsPipeline, &m_floorPipeline, &m_picturePipeline, &m_translucentPipeline, &m_shadowPipelines->opaque, &m_shadowPipelines->masked})
+        for(const gpu::GraphicsPipelineDesc* pipeline : {&m_surroundingsPipeline, &m_floorPipeline, &m_picturePipeline, &m_translucentPipeline, &m_decalPipeline, &m_shadowPipelines->opaque, &m_shadowPipelines->masked})
             m_device.preparePipeline(*pipeline);
 
         for(const gpu::GraphicsPipelineDesc* pipeline : {&m_meshPipelines->opaque, &m_meshPipelines->masked, &m_meshPipelines->subsurface, &m_meshPipelines->maskedSubsurface})
@@ -175,9 +187,11 @@ namespace vlx::engine
 
     bool MaterialPreviewRenderer::prepareBallPipeline(const Material& material, const MaterialProgram* program)
     {
-        const gpu::GraphicsPipelineDesc pipeline = makeBallPipeline(material, program);
-        m_device.preparePipeline(pipeline, gpu::PipelinePriority::High);
-        return m_device.isPipelineReady(pipeline);
+        const gpu::GraphicsPipelineDesc ball = makeBallPipeline(material, program);
+        const gpu::GraphicsPipelineDesc shadow = makeShadowPipeline(material, program);
+        m_device.preparePipeline(ball, gpu::PipelinePriority::High);
+        m_device.preparePipeline(shadow, gpu::PipelinePriority::High);
+        return m_device.isPipelineReady(ball) && m_device.isPipelineReady(shadow);
     }
 
     bool MaterialPreviewRenderer::loadBall()
@@ -275,17 +289,22 @@ namespace vlx::engine
 
         const uint64_t boxValuesAddress = boxValues.empty() ? 0 : writeFrameBytes(commands, std::as_bytes(std::span(boxValues)));
 
+        MaterialGpuData materialData = MaterialGpuData::make(material, preview.m_assets, look.emissiveStrength);
+
+        if(program && isDecal(material))
+            materialData.baseColorTexture = findShapeTexture(boxValues);
+
         BallPush push;
         MeshPushConstants& mesh = push.mesh;
         mesh.objects = writeFrameData(commands, object);
-        mesh.materials = writeFrameData(commands, MaterialGpuData::make(material, preview.m_assets, look.emissiveStrength));
+        mesh.materials = writeFrameData(commands, materialData);
         mesh.instances = writeFrameData(commands, InstanceGpuData{});
-        mesh.scene = writeScene(commands, view, look.light, lightMatrix, boxValuesAddress);
+        mesh.scene = writeScene(commands, view, look.light, lightMatrix, boxValuesAddress, preview.m_clock.getTime());
         mesh.viewProjection = lightMatrix;
 
         const bool hasBoxValues = boxValues.empty() || boxValuesAddress != 0;
         const bool hasData = hasBoxValues && mesh.objects != 0 && mesh.materials != 0 && mesh.instances != 0 && mesh.scene != 0;
-        bool isDrawn = hasData && drawSurroundings(commands, look.light) && drawShadow(commands, material, push);
+        bool isDrawn = hasData && drawSurroundings(commands, look.light) && drawShadow(commands, material, makeShadowPipeline(material, program), push);
 
         mesh.viewProjection = view.viewProjection;
 
@@ -333,7 +352,7 @@ namespace vlx::engine
         return view;
     }
 
-    uint64_t MaterialPreviewRenderer::writeScene(gpu::CommandList& commands, const View& view, const PreviewLight& light, const math::Mat4& lightMatrix, uint64_t boxValues) const
+    uint64_t MaterialPreviewRenderer::writeScene(gpu::CommandList& commands, const View& view, const PreviewLight& light, const math::Mat4& lightMatrix, uint64_t boxValues, float materialTime) const
     {
         constexpr float k_exposure = 1.0f / 670.0f;
         constexpr float k_lampTangent = 0.06f;
@@ -354,6 +373,7 @@ namespace vlx::engine
         scene.shadows = writeFrameData(commands, shadows);
         scene.probes = writeFrameData(commands, ProbeGpuData{});
         scene.boxValues = boxValues;
+        scene.materialTime = materialTime;
 
         return scene.shadows != 0 && scene.probes != 0 ? writeFrameData(commands, scene) : 0;
     }
@@ -377,7 +397,12 @@ namespace vlx::engine
 
     gpu::GraphicsPipelineDesc MaterialPreviewRenderer::makeBallPipeline(const Material& material, const MaterialProgram* program) const
     {
-        gpu::GraphicsPipelineDesc pipeline = isTranslucent(material) ? m_translucentPipeline : findPipeline(*m_meshPipelines, material);
+        gpu::GraphicsPipelineDesc pipeline = findPipeline(*m_meshPipelines, material);
+
+        if(isTranslucent(material))
+            pipeline = m_translucentPipeline;
+        else if(isDecal(material))
+            pipeline = m_decalPipeline;
 
         if(program)
             pipeline.fragmentShader = program->preview;
@@ -385,13 +410,23 @@ namespace vlx::engine
         return pipeline;
     }
 
-    bool MaterialPreviewRenderer::drawShadow(gpu::CommandList& commands, const Material& material, const BallPush& push) const
+    gpu::GraphicsPipelineDesc MaterialPreviewRenderer::makeShadowPipeline(const Material& material, const MaterialProgram* program) const
+    {
+        gpu::GraphicsPipelineDesc pipeline = findPipeline(*m_shadowPipelines, material);
+
+        if(program && !program->cutOut.empty() && !pipeline.fragmentShader.empty())
+            pipeline.fragmentShader = program->cutOut;
+
+        return pipeline;
+    }
+
+    bool MaterialPreviewRenderer::drawShadow(gpu::CommandList& commands, const Material& material, const gpu::GraphicsPipelineDesc& pipeline, const BallPush& push) const
     {
         if(!commands.beginRendering(std::span<const gpu::ColorAttachment>{}, {.texture = m_shadowMap->getHandle(), .store = true}))
             return false;
 
         if(!isTranslucent(material))
-            drawBall(commands, findPipeline(*m_shadowPipelines, material), material.doubleSided ? gpu::CullMode::None : gpu::CullMode::Back, push);
+            drawBall(commands, pipeline, material.doubleSided ? gpu::CullMode::None : gpu::CullMode::Back, push);
 
         commands.endRendering();
         commands.transition(m_shadowMap->getHandle(), gpu::TextureState::Sampled);

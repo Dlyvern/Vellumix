@@ -9,11 +9,6 @@ namespace vlx::engine
 
     }
 
-    void LookPipelines::addSolid(const MeshPipelines& pipelines)
-    {
-        m_solid.push_back({&pipelines, nullptr});
-    }
-
     void LookPipelines::addSolid(const ProgramPipelines& pipelines)
     {
         m_solid.push_back({&pipelines.getNormal(), pipelines.getShader()});
@@ -29,6 +24,11 @@ namespace vlx::engine
         m_translucent.push_back({&pipelines.getNormal(), pipelines.getShader()});
     }
 
+    void LookPipelines::addDecal(const ProgramPipelines& pipelines)
+    {
+        m_decal.push_back({&pipelines.getNormal(), pipelines.getShader()});
+    }
+
     void LookPipelines::prepareNormalLooks()
     {
         for(const bool sways : {false, true})
@@ -41,6 +41,9 @@ namespace vlx::engine
 
             findMissing({{}, false, false, sways, true}, gpu::PipelinePriority::Normal);
         }
+
+        findMissing({.decal = true}, gpu::PipelinePriority::Normal);
+        findMissing({.ground = true}, gpu::PipelinePriority::Normal);
     }
 
     void LookPipelines::update()
@@ -123,12 +126,20 @@ namespace vlx::engine
         return m_revision;
     }
 
+    const std::vector<LookPipelines::Set>& LookPipelines::getSets(const MeshLook& look) const
+    {
+        if(look.decal)
+            return m_decal;
+
+        return look.translucent ? m_translucent : m_solid;
+    }
+
     gpu::GraphicsPipelineDesc LookPipelines::makePipeline(const Set& set, const MeshLook& look) const
     {
-        gpu::GraphicsPipelineDesc pipeline = set.pipelines->get(look.masked, look.subsurface, look.sways);
+        gpu::GraphicsPipelineDesc pipeline = set.pipelines->get(look.masked, look.subsurface, look.sways, look.ground);
         const SceneProgram* program = set.shader ? m_programs.get(look.program) : nullptr;
 
-        if(program && !(program->*set.shader).empty())
+        if(program && !(program->*set.shader).empty() && !pipeline.fragmentShader.empty())
             pipeline.fragmentShader = program->*set.shader;
 
         return pipeline;
@@ -138,7 +149,7 @@ namespace vlx::engine
     {
         std::vector<gpu::GraphicsPipelineDesc> missing;
 
-        for(const Set& set : look.translucent ? m_translucent : m_solid)
+        for(const Set& set : getSets(look))
         {
             gpu::GraphicsPipelineDesc pipeline = makePipeline(set, look);
             m_device.preparePipeline(pipeline, priority);

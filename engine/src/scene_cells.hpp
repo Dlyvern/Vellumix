@@ -4,6 +4,7 @@
 #include "engine/assets/asset_id.hpp"
 #include "engine/components/saved_object.hpp"
 #include "engine/scene_text.hpp"
+#include "engine/world_settings.hpp"
 
 #include "vellumix/math/aabb.hpp"
 #include "vellumix/math/math.hpp"
@@ -44,6 +45,7 @@ namespace vlx::engine
     {
         std::vector<ArrangedObject> objects;
         std::optional<size_t> activeCamera;
+        WorldSettings world;
 
         size_t countOrphans() const;
     };
@@ -61,15 +63,17 @@ namespace vlx::engine
         };
 
         static Places findPlaces(std::span<const SceneObject> objects, const std::unordered_set<assets::AssetId>& keptGroups = {});
-        static SceneText split(std::span<SceneObject> objects, const Places& places, std::optional<size_t> activeCamera);
+        static SceneText split(std::span<SceneObject> objects, const Places& places, std::optional<size_t> activeCamera, const WorldSettings& world = {});
         static ArrangedScene arrange(const nlohmann::json& scene);
         static ArrangedScene arrangeParts(std::span<const nlohmann::json* const> parts);
+        static std::vector<bool> findSplit(const ArrangedScene& scene);
         static std::vector<double> findOrders(std::span<const std::optional<double>> orders, double lastOrder = std::numeric_limits<double>::lowest());
 
     private:
         static bool isGroup(const nlohmann::json& object);
         static bool isAlwaysLoaded(const nlohmann::json& object);
 
+        static WorldSettings readWorld(const nlohmann::json& scene);
         static ArrangedScene arrangeOneFile(const nlohmann::json& scene);
     };
 } //namespace vlx::engine

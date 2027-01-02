@@ -23,6 +23,7 @@ namespace vlx::folio
         explicit ProjectList(std::filesystem::path file);
 
         bool load();
+        bool reloadIfChanged();
         bool add(const project::Project& project);
         bool remove(const std::filesystem::path& file);
         bool markOpened(const std::filesystem::path& file);
@@ -32,9 +33,11 @@ namespace vlx::folio
     private:
         std::vector<ProjectEntry>::iterator find(const std::filesystem::path& file);
         void sort();
-        bool save() const;
+        bool save();
+        std::filesystem::file_time_type getSavedTime() const;
 
         std::filesystem::path m_file;
+        std::filesystem::file_time_type m_savedTime;
         std::vector<ProjectEntry> m_entries;
         bool m_canSave{false};
     };

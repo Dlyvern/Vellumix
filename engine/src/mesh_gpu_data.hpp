@@ -16,17 +16,41 @@ namespace vlx::engine
 
     struct ObjectGpuData
     {
+        static constexpr uint32_t k_swayMask = 0xFFFFu;
+        static constexpr uint32_t k_receivesNoDecals = 1u << 16;
+
         math::Mat4 model{1.0f};
         math::Vec3 normalX{1.0f, 0.0f, 0.0f};
-        float sway{0.0f};
+        uint32_t swayAndFlags{0};
         math::Vec3 normalY{0.0f, 1.0f, 0.0f};
         float foot{0.0f};
         math::Vec3 normalZ{0.0f, 0.0f, 1.0f};
         float height{0.0f};
         assets::VertexGrid grid;
+
+        void setSway(float sway);
+        void setReceivesDecals(bool receivesDecals);
+
+        float getSway() const;
+        bool receivesDecals() const;
     };
 
     static_assert(sizeof(ObjectGpuData) == 128, "ObjectGpuData must match ObjectData in mesh_data.glsl and Object in cull_data.glsl");
+
+    struct GroundGpuData
+    {
+        static constexpr uint32_t k_noMaterial = 0xFFFFFFFFu;
+        static constexpr float k_softAngle = 5.0f;
+
+        uint32_t steepMaterial{k_noMaterial};
+        float steepCosine{0.0f};
+        float gentleCosine{1.0f};
+        float uvPerMetre{0.0f};
+
+        static GroundGpuData make(uint32_t steepMaterial, float steepAngle, float uvPerMetre);
+    };
+
+    static_assert(sizeof(GroundGpuData) == 16, "GroundGpuData must match GroundData in ground_data.glsl");
 
     struct InstanceGpuData
     {
@@ -59,12 +83,12 @@ namespace vlx::engine
         float thickness{0.0f};
         float glowBrightness{0.0f};
         uint32_t firstBoxValue{0};
-        uint32_t padding{0};
+        uint32_t decalChanges{0};
 
         static MaterialGpuData make(const Material& material, const AssetStore& assets, float emissiveStrength);
     };
 
-    static_assert(sizeof(MaterialGpuData) == 128 && offsetof(MaterialGpuData, flutter) == 80 && offsetof(MaterialGpuData, repeat) == 88 && offsetof(MaterialGpuData, tint) == 96 && offsetof(MaterialGpuData, thickness) == 112 && offsetof(MaterialGpuData, glowBrightness) == 116 && offsetof(MaterialGpuData, firstBoxValue) == 120, "MaterialGpuData must match the shader MaterialData struct");
+    static_assert(sizeof(MaterialGpuData) == 128 && offsetof(MaterialGpuData, flutter) == 80 && offsetof(MaterialGpuData, repeat) == 88 && offsetof(MaterialGpuData, tint) == 96 && offsetof(MaterialGpuData, thickness) == 112 && offsetof(MaterialGpuData, glowBrightness) == 116 && offsetof(MaterialGpuData, firstBoxValue) == 120 && offsetof(MaterialGpuData, decalChanges) == 124, "MaterialGpuData must match the shader MaterialData struct");
 
     struct BoxValueGpuData
     {

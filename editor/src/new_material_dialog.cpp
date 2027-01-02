@@ -4,6 +4,7 @@
 
 #include "engine/assets/material_file.hpp"
 
+#include "vellumix/core/path.hpp"
 #include "vellumix/core/text.hpp"
 
 #include <system_error>
@@ -39,7 +40,22 @@ namespace vlx::editor
     void NewMaterialDialog::show(const std::filesystem::path& folder)
     {
         m_folder = folder;
-        m_name->setText(engine::assets::suggestMaterialName(folder));
+        m_parentMaterial.clear();
+        setTitle("New Material");
+        start(engine::assets::suggestMaterialName(folder));
+    }
+
+    void NewMaterialDialog::showForChild(const std::filesystem::path& parent)
+    {
+        m_folder = parent.parent_path();
+        m_parentMaterial = parent;
+        setTitle("Make Child Material");
+        start(engine::assets::suggestMaterialName(m_folder, core::toUtf8(parent.stem()) + "_Child"));
+    }
+
+    void NewMaterialDialog::start(const std::string& name)
+    {
+        m_name->setText(name);
         checkName();
 
         open();
@@ -78,8 +94,12 @@ namespace vlx::editor
             return;
 
         const std::filesystem::path file = m_file->lexically_normal();
+        engine::assets::MaterialFile material;
 
-        if(!engine::assets::saveMaterial(file, {}))
+        if(!m_parentMaterial.empty())
+            material.parent = engine::assets::MaterialParent{m_database.makeReference(m_parentMaterial)};
+
+        if(!engine::assets::saveMaterial(file, material))
         {
             warn("The material could not be saved. The log says why.");
             return;

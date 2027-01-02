@@ -1,7 +1,9 @@
 #ifndef VLX_PHYSICS_WORLD_IMPL_HPP
 #define VLX_PHYSICS_WORLD_IMPL_HPP
 
+#include "character_mover.hpp"
 #include "collision_layers.hpp"
+#include "touch_tracker.hpp"
 
 #include "vellumix/physics/world.hpp"
 
@@ -15,6 +17,7 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace vlx::physics
@@ -25,12 +28,19 @@ namespace vlx::physics
         {
             JPH::Body* body{nullptr};
             uint64_t movedInStep{0};
+            CharacterId character;
         };
+
+        class QueryFilter;
 
         explicit Impl(const WorldDesc& desc);
 
         static JPH::Body* find(const Body& body);
         static JPH::Body* findDynamic(const Body& body);
+        static CharacterMover* find(const Character& character);
+        static BodyId getId(const JPH::Body& body);
+        static Body getHandle(World& world, const JPH::Body& body);
+        JPH::Vec3 getPointVelocity(const JPH::Body& body, JPH::Vec3Arg point) const;
 
         void wake(const JPH::Body& body);
         void wakeTouching(const JPH::Body& body);
@@ -38,6 +48,8 @@ namespace vlx::physics
 
         void addNewBodies();
         void collectMovedBodies(World& world);
+        void moveCharacters(float deltaTime);
+        void placeBody(const CharacterMover& mover);
 
         LayerTrees layerTrees;
         LayerPairFilter layerPairFilter;
@@ -45,8 +57,10 @@ namespace vlx::physics
         JPH::TempAllocatorImplWithMallocFallback stepMemory;
         JPH::JobSystemThreadPool jobs;
         JPH::PhysicsSystem system;
+        TouchTracker touches{system};
 
         core::Pool<BodySlot, BodyId> bodies;
+        core::Pool<std::unique_ptr<CharacterMover>, CharacterId> characters;
         std::vector<BodyId> newBodies;
         std::vector<Body> movedBodies;
         uint32_t substeps{1};

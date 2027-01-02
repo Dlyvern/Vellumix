@@ -34,6 +34,7 @@ namespace vlx::engine
             bool srgb{false};
             bool isCutout{false};
             bool alwaysFullSize{false};
+            bool alwaysStreams{false};
         };
 
         StreamedTextures(gpu::Device& device, AssetStore& assets, FileStreamer& streamer, core::ThreadPool& threadPool);
@@ -84,11 +85,13 @@ namespace vlx::engine
             bool srgb{false};
             bool isCutout{false};
             bool alwaysFullSize{false};
+            bool alwaysStreams{false};
             bool isVisible{false};
             bool hasFailed{false};
             std::optional<Swap> swap;
         };
 
+        bool needsView() const;
         void removeUnused();
         void setLimits(size_t index);
         void findNeeds(const TextureNeeds& needs);

@@ -70,4 +70,21 @@ namespace vlx::editor
 
         return capsule;
     }
+
+    components::Character ColliderFit::getCharacter() const
+    {
+        constexpr float k_minRadius = 0.01f;
+
+        components::Character character;
+
+        if(m_bounds)
+        {
+            const math::Vec3 half = math::extents(*m_bounds);
+            character.center = math::center(*m_bounds);
+            character.radius = std::max(std::min(half.x, half.z), k_minRadius);
+            character.height = std::max(half.y, character.radius) * 2.0f;
+        }
+
+        return character;
+    }
 } //namespace vlx::editor

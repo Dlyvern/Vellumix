@@ -7,7 +7,7 @@ struct ObjectData
 {
     mat4 model;
     vec3 normalX;
-    float sway;
+    uint swayAndFlags;
     vec3 normalY;
     float foot;
     vec3 normalZ;
@@ -17,7 +17,7 @@ struct ObjectData
 
 Plant getPlant(ObjectData object, vec3 position)
 {
-    return makePlant(object.model[3].xz, position.xz, object.sway, object.foot, object.height);
+    return makePlant(object.model[3].xz, position.xz, unpackUnorm2x16(object.swayAndFlags).x, object.foot, object.height);
 }
 
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Objects

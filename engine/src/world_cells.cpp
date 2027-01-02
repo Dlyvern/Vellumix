@@ -1,5 +1,6 @@
 #include "engine/world_cells.hpp"
 
+#include "far/hidden_objects.hpp"
 #include "object_json.hpp"
 #include "scene_cells.hpp"
 #include "scene_folder.hpp"
@@ -8,6 +9,7 @@
 
 #include "engine/components/missing_mesh.hpp"
 #include "engine/components/saved_object.hpp"
+#include "engine/far_world.hpp"
 
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
@@ -45,6 +47,15 @@ namespace vlx::engine
         std::unique_ptr<Content> content;
         size_t nextObject{0};
         bool leavesNext{false};
+
+        bool isHidden{false};
+        std::vector<Entity> incomplete;
+        bool isPresent{false};
+
+        bool isComplete() const
+        {
+            return state == CellState::Loaded && !isHidden && incomplete.empty();
+        }
     };
 
     WorldCells::WorldCells(FileStreamer& streamer, const AssetStore& assets, const assets::AssetDatabase& database, SceneMeshes meshes) : m_streamer(streamer), m_meshes(std::move(meshes)), m_writer(std::make_unique<SceneWriter>(assets, database))
@@ -66,6 +77,7 @@ namespace vlx::engine
         m_folder.clear();
         m_busy.clear();
         m_cells.clear();
+        m_hasNewCells = true;
         m_refused.clear();
         m_damaged.clear();
         m_saved.clear();
@@ -131,6 +143,7 @@ namespace vlx::engine
             m_scene->clear();
             m_busy.clear();
             m_cells.clear();
+            m_hasNewCells = true;
             m_refused.clear();
             m_damaged.clear();
             ++m_revision;
@@ -157,8 +170,15 @@ namespace vlx::engine
 
                 const CellPlace& place = places[part - 1];
                 Entity entity = entities[i];
-                m_cells.at(place)->entities.push_back(entity);
-                m_saved.at(entity.get<components::SavedObject>()->id).place = place;
+                Cell& cell = *m_cells.at(place);
+                auto& saved = *entity.get<components::SavedObject>();
+
+                saved.cell = place;
+                m_saved.at(saved.id).place = place;
+                cell.entities.push_back(entity);
+
+                if(entity.get<components::MissingMesh>())
+                    cell.incomplete.push_back(entity);
             }
 
             loadMeshes(entities);
@@ -210,12 +230,14 @@ namespace vlx::engine
 
             const size_t lostMeshes = written.countLostMeshes();
             const SceneFolder folder(path);
-            const SceneText text = SceneCells::split(written.objects, places, written.activeCamera);
+            const SceneText text = SceneCells::split(written.objects, places, written.activeCamera, m_scene->getWorldSettings());
             const size_t changedCount = folder.write(text, kept);
             const SceneFolder::Main main = folder.readMain();
 
             ++m_revision;
             m_folder = main.folder;
+            HiddenObjects::show(*m_scene);
+            m_hasNewCells = true;
             m_cells.clear();
             m_refused.clear();
 
@@ -231,12 +253,21 @@ namespace vlx::engine
 
             for(size_t i = 0; i < written.entities.size(); ++i)
             {
+                Entity entity = written.entities[i].entity;
+                entity.get<components::SavedObject>()->cell = places.cells[i];
+
                 if(!places.cells[i])
                     continue;
 
-                m_cells.at(*places.cells[i])->entities.push_back(written.entities[i].entity);
+                Cell& cell = *m_cells.at(*places.cells[i]);
+                cell.entities.push_back(entity);
                 m_saved.at(written.objects[i].saved.id).place = places.cells[i];
+
+                if(entity.get<components::MissingMesh>() && m_meshes.isLoadingFor(entity))
+                    cell.incomplete.push_back(entity);
             }
+
+            updatePresentCells(true);
 
             if(lostMeshes > 0)
                 VLX_WARN("{} entities were saved without their mesh, it is neither a primitive nor a project asset", lostMeshes);
@@ -255,6 +286,9 @@ namespace vlx::engine
     {
         if(!m_scene)
             return false;
+
+        if(m_scene->getWorldSettings() != m_savedWorld)
+            return true;
 
         const WrittenScene written = m_writer->write(*m_scene, findLastOrder());
         const std::optional<assets::AssetId> camera = written.activeCamera ? std::optional(written.objects[*written.activeCamera].saved.id) : std::nullopt;
@@ -339,6 +373,15 @@ namespace vlx::engine
     {
         if(isBusy())
             advance(Clock::now() + k_workTime);
+
+        for(const auto& [place, cell] : m_cells)
+        {
+            if(cell->state == CellState::Loaded)
+                finishObjects(place, *cell);
+        }
+
+        updatePresentCells();
+        updateFarWorld();
     }
 
     void WorldCells::finish()
@@ -377,6 +420,52 @@ namespace vlx::engine
     {
         const auto found = m_cells.find(place);
         return found != m_cells.end() ? found->second->state : CellState::Unloaded;
+    }
+
+    std::vector<PlayedCell> WorldCells::findPlayedCells() const
+    {
+        const WrittenScene written = m_writer->write(*m_scene, findLastOrder());
+        const SceneCells::Places places = SceneCells::findPlaces(written.objects, findKeptGroups());
+
+        std::map<CellPlace, std::vector<CellObject>> loaded;
+        std::vector<size_t> numbers(written.objects.size());
+
+        for(size_t i = 0; i < written.objects.size(); ++i)
+        {
+            if(!places.cells[i])
+                continue;
+
+            const std::optional<size_t>& parent = written.objects[i].parent;
+            std::vector<CellObject>& objects = loaded[*places.cells[i]];
+            numbers[i] = objects.size();
+
+            CellObject& object = objects.emplace_back();
+            object.source = written.entities[i].entity;
+            object.isTop = !parent || places.isSplit[*parent];
+            object.isGroup = places.isSplit[i];
+
+            if(!object.isTop)
+                object.parent = numbers[*parent];
+            else if(parent)
+                object.group = written.objects[*parent].saved.id;
+        }
+
+        std::vector<PlayedCell> cells;
+        cells.reserve(loaded.size() + m_cells.size());
+
+        for(auto& [place, objects] : loaded)
+        {
+            const auto known = m_cells.find(place);
+            cells.push_back({place, {}, std::move(objects), known != m_cells.end() ? std::optional(known->second->info.bounds) : std::nullopt});
+        }
+
+        for(const auto& [place, cell] : m_cells)
+        {
+            if(cell->state != CellState::Loaded)
+                cells.push_back({place, {m_folder / SceneFolder::getFileName(place)}, {}, cell->info.bounds});
+        }
+
+        return cells;
     }
 
     uint64_t WorldCells::getRevision() const
@@ -474,7 +563,7 @@ namespace vlx::engine
             if(cell.state != CellState::Unloading)
                 return true;
 
-            if(Clock::now() >= end)
+            if(Clock::now() >= end || !canUnload(place, end))
                 return false;
 
             if(isChanged(place, cell))
@@ -523,6 +612,9 @@ namespace vlx::engine
             if(count % k_objectsPerCheck == 0 && Clock::now() >= end)
                 return false;
 
+            if(cell.nextObject == 0)
+                cell.isHidden = m_meshes.farWorld && m_meshes.farWorld->isShown(place);
+
             addObject(place, cell, objects[cell.nextObject++]);
         }
 
@@ -533,7 +625,8 @@ namespace vlx::engine
 
     void WorldCells::addObject(const CellPlace& place, Cell& cell, const ArrangedObject& object)
     {
-        const components::SavedObject& saved = *object.saved;
+        components::SavedObject saved = *object.saved;
+        saved.cell = place;
 
         if(m_saved.contains(saved.id))
             return;
@@ -558,7 +651,7 @@ namespace vlx::engine
                 VLX_WARN("The parent of an object in {} is missing, it is at the top of the scene now", place.getName());
         }
 
-        const size_t index = object.parent ? std::numeric_limits<size_t>::max() : findSiblingIndex(parent, saved.order);
+        const size_t index = object.parent ? std::numeric_limits<size_t>::max() : findSiblingIndex(*m_scene, parent, saved.order);
         Entity entity = m_scene->createEntity();
         entity.setParent(parent, index);
         entity.add<components::SavedObject>(saved);
@@ -567,35 +660,12 @@ namespace vlx::engine
         m_saved.emplace(saved.id, Saved{entity, m_writer->findHash(entity), place});
         cell.entities.push_back(entity);
         m_added.push_back(entity);
-    }
 
-    size_t WorldCells::findSiblingIndex(Entity parent, double order) const
-    {
-        const auto getOrder = [&](size_t index)
-        {
-            Entity sibling = parent.isValid() ? parent.getChild(index) : m_scene->getRoot(index);
-            const auto* saved = sibling.get<components::SavedObject>();
-            return saved ? saved->order : std::numeric_limits<double>::infinity();
-        };
+        if(cell.isHidden)
+            HiddenObjects::hide(entity, place);
 
-        size_t first = 0;
-        size_t count = parent.isValid() ? parent.getChildCount() : m_scene->getRootCount();
-
-        while(count > 0)
-        {
-            const size_t half = count / 2;
-
-            if(getOrder(first + half) > order)
-            {
-                count = half;
-                continue;
-            }
-
-            first += half + 1;
-            count -= half + 1;
-        }
-
-        return first;
+        if(entity.get<components::MissingMesh>())
+            cell.incomplete.push_back(entity);
     }
 
     void WorldCells::loadMeshes(std::span<const Entity> entities) const
@@ -650,6 +720,74 @@ namespace vlx::engine
             m_saved.erase(entity.get<components::SavedObject>()->id);
             entity.destroy();
         }
+
+        cell.incomplete.clear();
+        cell.isHidden = false;
+    }
+
+    void WorldCells::updateFarWorld()
+    {
+        if(!m_meshes.farWorld)
+            return;
+
+        for(const auto& [place, cell] : m_cells)
+            m_meshes.farWorld->use(place, findFarUse(place, *cell));
+    }
+
+    void WorldCells::finishObjects(const CellPlace& place, Cell& cell)
+    {
+        constexpr size_t k_objectsPerFrame = 256;
+
+        for(size_t count = 0; !cell.incomplete.empty(); ++count)
+        {
+            const Entity entity = cell.incomplete.back();
+
+            if(m_meshes.isLoadingFor(entity) || (count == k_objectsPerFrame && !cell.isHidden))
+                return;
+
+            m_meshes.loadFor({&entity, 1});
+            cell.incomplete.pop_back();
+        }
+
+        if(std::exchange(cell.isHidden, false))
+            HiddenObjects::show(*m_scene, place);
+    }
+
+    void WorldCells::updatePresentCells(bool isReassigned)
+    {
+        for(const auto& [place, cell] : m_cells)
+        {
+            const bool isComplete = cell->isComplete();
+            m_hasNewCells |= std::exchange(cell->isPresent, isComplete) != isComplete;
+        }
+
+        if(!m_scene || !std::exchange(m_hasNewCells, false))
+            return;
+
+        PresentCells::Cells cells;
+
+        for(const auto& [place, cell] : m_cells)
+            cells.emplace_hint(cells.end(), place, PresentCell{cell->info.bounds, cell->isPresent});
+
+        if(isReassigned)
+            m_scene->presentCells().reassign(std::move(cells));
+        else
+            m_scene->presentCells().set(std::move(cells));
+    }
+
+    FarUse WorldCells::findFarUse(const CellPlace& place, const Cell& cell) const
+    {
+        const bool isStarting = cell.state == CellState::Loading && cell.nextObject == 0;
+
+        if(cell.state == CellState::Unloaded || cell.isHidden || (isStarting && m_meshes.farWorld->isShown(place)))
+            return FarUse::Shown;
+
+        return cell.state == CellState::Unloading ? FarUse::Prepared : FarUse::Unused;
+    }
+
+    bool WorldCells::canUnload(const CellPlace& place, Clock::time_point end) const
+    {
+        return !m_meshes.farWorld || end == Clock::time_point::max() || m_meshes.farWorld->isReady(place);
     }
 
     double WorldCells::findLastOrder() const
@@ -730,6 +868,7 @@ namespace vlx::engine
         m_saved.clear();
         m_groups.clear();
         m_savedCamera = written.activeCamera ? std::optional(written.objects[*written.activeCamera].saved.id) : std::nullopt;
+        m_savedWorld = m_scene->getWorldSettings();
 
         for(size_t i = 0; i < written.objects.size(); ++i)
         {

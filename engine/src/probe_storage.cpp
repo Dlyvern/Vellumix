@@ -68,12 +68,12 @@ namespace vlx::engine
         m_writer.forget(area, m_index.getKind().spacing);
     }
 
-    void ProbeStorage::setScene(const SceneLook& scene)
+    void ProbeStorage::setScene(const WorldLook& scene)
     {
         m_index.setScene(scene);
     }
 
-    void ProbeStorage::save(const ProbeKind& kind, const ProbeLighting& lighting, const SceneLook& scene, ProbeCache& cache, double changedBefore)
+    void ProbeStorage::save(const ProbeKind& kind, const ProbeLighting& lighting, const WorldLook& scene, ProbeCache& cache, double changedBefore)
     {
         std::vector<ProbeCache::Changes> changes;
 
@@ -138,7 +138,7 @@ namespace vlx::engine
         return !m_reading.valid() && m_index.getKind() == kind ? &m_index : nullptr;
     }
 
-    const SceneLook& ProbeStorage::getScene() const
+    const WorldLook& ProbeStorage::getScene() const
     {
         return m_index.getScene();
     }

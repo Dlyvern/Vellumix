@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -67,6 +68,7 @@ namespace vlx::tests
             case Setting::Type::Number: return std::get<float>(value) == setting.getMaximum() ? setting.getMinimum() : setting.getMaximum();
             case Setting::Type::Text: return std::string("A graphics card (TM)");
             case Setting::Type::Size: return std::string("2560x1080");
+            case Setting::Type::Color: return std::string("#b4c8ff");
             case Setting::Type::Whole:
             {
                 const int64_t largest = static_cast<int64_t>(setting.getMaximum());
@@ -113,7 +115,7 @@ namespace vlx::tests
         const std::map<SettingsLayer, std::set<SettingScope>> scopes
         {
             {SettingsLayer::Project, {SettingScope::Everywhere, SettingScope::Project, SettingScope::Game}},
-            {SettingsLayer::Person, {SettingScope::Everywhere, SettingScope::Person}},
+            {SettingsLayer::Person, {SettingScope::Everywhere, SettingScope::Person, SettingScope::Editor}},
             {SettingsLayer::Player, {SettingScope::Everywhere, SettingScope::Person, SettingScope::Game}}
         };
 
@@ -229,7 +231,11 @@ namespace vlx::tests
         const Settings low = resolve("", "overall = low");
         CHECK(low.renderScale == 100);
         CHECK(low.textureQuality == engine::DetailLevel::Low);
+        CHECK(low.farDetail == engine::DetailLevel::High);
 
+        CHECK(resolve("", "").farDetail == engine::DetailLevel::Full);
+        CHECK(resolve("far_detail = low", "overall = medium").farDetail == engine::DetailLevel::Full);
+        CHECK(resolve("", "overall = ultra\nfar_detail = normal").farDetail == engine::DetailLevel::Normal);
         CHECK(resolve("", "").textureQuality == engine::DetailLevel::Full);
         CHECK(resolve("", "overall = low\nrender_scale = 25").renderScale == 25);
     }
@@ -408,6 +414,41 @@ namespace vlx::tests
         CHECK(changed.shaders.whenMissing == engine::WhenMissing::ShowLater);
     }
 
+    TEST_CASE("Settings: a player picks how far the world loads, the project what happens when it is not ready")
+    {
+        CHECK(Settings().world.distancePercent == 100);
+        CHECK(Settings().world.whenMissing == engine::WhenMissing::Wait);
+
+        const TestFolder folder;
+        const std::filesystem::path path = folder.getPath() / "settings.ini";
+        const SettingsFile chosen = parse(SettingsLayer::Project, "world_distance = 75\nworld_not_ready = show_later");
+        CHECK(chosen.getProblems().empty());
+
+        const Settings untouched = game::openPlayerSettings("Test game", chosen, path).getSettings();
+        CHECK(untouched.world.getDistanceShare() == doctest::Approx(0.75f));
+        CHECK(untouched.world.whenMissing == engine::WhenMissing::ShowLater);
+        CHECK(readText(path).find("world_distance") != std::string::npos);
+        CHECK(readText(path).find("world_not_ready") == std::string::npos);
+
+        std::ofstream(path) << "world_distance = 50\nworld_not_ready = wait\n";
+        const Settings changed = game::openPlayerSettings("Test game", chosen, path).getSettings();
+        CHECK(changed.world.distancePercent == 50);
+        CHECK(changed.world.whenMissing == engine::WhenMissing::ShowLater);
+    }
+
+    TEST_CASE("Settings: only the editor knows the code editor, neither a project nor a player")
+    {
+        CHECK(Settings().codeEditor == engine::CodeEditor::Automatic);
+        CHECK(resolve("", "code_editor = system").codeEditor == engine::CodeEditor::System);
+
+        const SettingsFile project = parse(SettingsLayer::Project, "code_editor = vscode");
+        REQUIRE(project.getProblems().size() == 1);
+        CHECK(project.getProblems().front().text == "code_editor works only in the settings of the editor, the line is ignored");
+        CHECK(parse(SettingsLayer::Project, "").format().find("code_editor") == std::string::npos);
+        CHECK(parse(SettingsLayer::Player, "").format().find("code_editor") == std::string::npos);
+        CHECK(parse(SettingsLayer::Person, "").format().find("\ncode_editor = default\n") != std::string::npos);
+    }
+
     TEST_CASE("Settings: files from other text editors are read")
     {
         const Settings settings = resolve("", "\xEF\xBB\xBF[DISPLAY]\r\n\tVSync =\tOff ; my own note\r\n# max_fps = 10\r\n; max_fps = 20\r\nMAX_FPS=30\r\nshadow_detail = FULL\r\ngpu = Some Card 780M");
@@ -416,6 +457,37 @@ namespace vlx::tests
         CHECK(settings.maxFps == 30);
         CHECK(settings.shadows.detail == engine::DetailLevel::Full);
         CHECK(settings.gpu == "Some Card 780M");
+    }
+
+    TEST_CASE("Settings: a color is written like on a web page, and white changes nothing")
+    {
+        const Setting& setting = engine::getSetting("color_shadows");
+        CHECK(setting.parse("#FFC080") == SettingValue(std::string("#ffc080")));
+        CHECK(setting.parse("ffc080") == SettingValue(std::string("#ffc080")));
+        CHECK_THROWS(setting.parse("#ffc08"));
+        CHECK_THROWS(setting.parse("#ffc08z"));
+        CHECK_THROWS(setting.parse("orange"));
+
+        for(uint32_t value = 0; value < 256; ++value)
+        {
+            const std::string text = std::format("#{:02x}{:02x}{:02x}", value, 255 - value, value / 2);
+            CAPTURE(text);
+            CHECK(setting.parse(text) == SettingValue(text));
+        }
+
+        CHECK_FALSE(resolve("color_shadows = #ffffff", "").colorGrading.changesPicture());
+
+        const SettingsFile file = parse(SettingsLayer::Project, "color_shadows = #804020 ; brown\n# color_midtones = #000000\ncolor_highlights = blue");
+        REQUIRE(file.find("color_shadows"));
+        CHECK(*file.find("color_shadows") == SettingValue(std::string("#804020")));
+        CHECK(file.find("color_midtones") == nullptr);
+        REQUIRE(file.getProblems().size() == 1);
+        CHECK(file.getProblems().front().text == "color_highlights must be a color like #ffc080, not \"blue\", using the default");
+
+        const math::Vec3 brown = resolve("color_shadows = #804020", "").colorGrading.shadows.color;
+        CHECK(brown.r == doctest::Approx(0.2159f).epsilon(0.001));
+        CHECK(brown.g == doctest::Approx(0.0513f).epsilon(0.001));
+        CHECK(brown.b == doctest::Approx(0.0144f).epsilon(0.01));
     }
 
     TEST_CASE("Settings: saving keeps what was written by hand and lines that Vellumix does not know")

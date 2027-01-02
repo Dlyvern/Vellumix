@@ -34,12 +34,14 @@ namespace vlx::engine
     {
         math::Vec3 value{0.0f};
         std::optional<TextureId> texture;
+        float smallestRepeat{1.0f};
     };
 
     struct Material
     {
         std::string name;
         assets::AssetId source;
+        bool isForFarMeshes{false};
         TextureId baseColor;
         TextureId normal;
         TextureId orm;
@@ -61,10 +63,12 @@ namespace vlx::engine
         math::Vec3 tint{1.0f};
         float refraction{assets::MaterialData::k_usualRefraction};
         float thickness{0.0f};
+        assets::DecalChanges decalChanges;
         std::string shader;
         std::vector<ShaderValue> shaderValues;
 
         bool usesProgram() const { return !shader.empty(); }
+        bool canBeFound() const { return source.isValid() && !isForFarMeshes; }
     };
 
     struct SectionLevel
@@ -83,6 +87,8 @@ namespace vlx::engine
         MaterialId material;
         float textureDensity{0.0f};
         std::vector<SectionLevel> levels;
+        uint32_t vertexOffset{0};
+        std::optional<math::AABB> bounds;
     };
 
     enum class Primitive
@@ -106,6 +112,7 @@ namespace vlx::engine
         math::AABB bounds;
         DetailLevel detail{DetailLevel::Normal};
         float sway{0.0f};
+        bool isTerrain{false};
     };
 
     class AssetStore
@@ -123,11 +130,14 @@ namespace vlx::engine
         MaterialId add(Material material)
         {
             const assets::AssetId source = material.source;
+            const bool canBeFound = material.canBeFound();
             const MaterialId id = m_materials.add(std::move(material));
 
             if(source.isValid())
-            {
                 ++m_revision;
+
+            if(canBeFound)
+            {
                 ++m_sourceRevision;
                 m_materialsBySource.emplace(source, id);
             }
@@ -154,7 +164,7 @@ namespace vlx::engine
                 ++m_sourceRevision;
                 forgetSource(id);
 
-                if(material.source.isValid())
+                if(material.canBeFound())
                     m_materialsBySource.emplace(material.source, id);
             }
 
@@ -307,7 +317,7 @@ namespace vlx::engine
         {
             const Material* material = m_materials.get(id);
 
-            if(!material || !material->source.isValid())
+            if(!material || !material->canBeFound())
                 return;
 
             const auto [first, last] = m_materialsBySource.equal_range(material->source);

@@ -121,7 +121,7 @@ namespace vlx::editor
         return {.content = content, .picture = std::move(picture)};
     }
 
-    AssetPictures::Result AssetPictures::readMaterial(const std::filesystem::path& material)
+    AssetPictures::Result AssetPictures::readMaterial(const engine::assets::MaterialPath& material)
     {
         Result result;
 
@@ -134,6 +134,9 @@ namespace vlx::editor
     std::future<AssetPictures::Result> AssetPictures::checkMaterial(const std::filesystem::path& asset, MaterialFile material)
     {
         std::vector<PictureCache::Source> sources{{asset, {}}};
+
+        if(const std::filesystem::path parent = m_database.getMaterialPath(asset).parent; !parent.empty())
+            sources.push_back({parent, {}});
 
         for(const engine::assets::AssetReference& reference : material.getTextures())
         {
@@ -224,7 +227,7 @@ namespace vlx::editor
             entry.busy = true;
 
             if(asset.extension() == engine::assets::k_materialExtension)
-                m_reading.emplace(asset, Reading{m_threadPool.submit([asset] { return readMaterial(asset); }), m_version});
+                m_reading.emplace(asset, Reading{m_threadPool.submit([path = m_database.getMaterialPath(asset)] { return readMaterial(path); }), m_version});
             else
                 m_reading.emplace(asset, Reading{m_threadPool.submit([asset, cache = makeCache(), known = entry.content] { return readTexture(cache, asset, known); }), m_version});
         }

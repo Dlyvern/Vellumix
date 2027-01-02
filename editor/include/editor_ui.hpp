@@ -4,6 +4,7 @@
 #include "asset_pictures.hpp"
 #include "build_game_dialog.hpp"
 #include "content_browser_view.hpp"
+#include "decal_placer.hpp"
 #include "editor_settings.hpp"
 #include "file_menu.hpp"
 #include "gizmo.hpp"
@@ -86,6 +87,7 @@ namespace vlx::editor
         core::ThreadPool& threadPool;
         const engine::script::ScriptRegistry& scripts;
         SceneSelection& selection;
+        DecalPlacer& decalPlacer;
         history::History& history;
         SceneDocument& document;
         LightProbeFill& probeFill;
@@ -113,8 +115,11 @@ namespace vlx::editor
         void setSceneRenderer(const engine::SceneRenderer* sceneRenderer);
         void setPipelines(const engine::Pipelines* pipelines);
         void setPlayState(PlayState state);
+        void setPlayedWorld(const engine::PlayedWorld* playedWorld);
         void setScripts(const ProjectScripts* scripts);
+        void setVsCodeInstalled(bool installed);
         void showScriptErrors();
+        void refreshContentBrowser();
 
         bool isViewportVisible() const;
         bool isViewportHovered() const;
@@ -150,6 +155,9 @@ namespace vlx::editor
         std::function<void()> onStepRequested;
         std::function<void()> onScriptsBuildRequested;
         std::function<void(const std::filesystem::path&)> onScriptCreated;
+        std::function<void(const std::filesystem::path& file, uint32_t line)> onSourceRequested;
+        std::function<void(const std::filesystem::path&)> onShowInFolderRequested;
+        std::function<void()> onVsCodeRequested;
 
     private:
         enum class InputTarget
@@ -259,6 +267,8 @@ namespace vlx::editor
         const ProjectScripts* m_scripts{nullptr};
         std::optional<ProjectScripts::State> m_scriptState;
         ui::Action* m_newScript{nullptr};
+        ui::Action* m_openVsCode{nullptr};
+        bool m_vsCodeInstalled{false};
         ui::Action* m_buildScripts{nullptr};
         NewScriptDialog* m_newScriptDialog{nullptr};
         ui::Dialog* m_missingLinesDialog{nullptr};

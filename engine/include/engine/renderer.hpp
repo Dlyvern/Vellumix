@@ -7,6 +7,7 @@
 
 #include "vellumix/core/thread_pool.hpp"
 #include "vellumix/gpu/device.hpp"
+#include "vellumix/gpu/texture.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
 
 #include <memory>
@@ -41,6 +42,7 @@ namespace vlx::engine
 
         void setEnabled(bool enabled);
         bool isEnabled() const;
+        void holdPicture(bool hold);
         bool isPicturePaused() const;
 
         float adaptExposure(float seconds);
@@ -54,13 +56,26 @@ namespace vlx::engine
     private:
         Renderer(gpu::Device& device, graph::RenderGraph& graph);
 
+        struct PictureSize
+        {
+            gpu::Extent2D color;
+            gpu::Extent2D output;
+
+            bool operator==(const PictureSize&) const = default;
+        };
+
         void addPasses(graph::TargetHandle output);
+        PictureSize getPictureSize() const;
+        bool isHolding() const;
         void updateGroups();
         void preparePipelines() const;
         bool usesFsr() const;
+        ColorGradingSettings findColorGrading() const;
 
         gpu::Device& m_device;
         graph::RenderGraph& m_graph;
+        Scene* m_scene{nullptr};
+        const Camera* m_camera{nullptr};
         std::unique_ptr<SceneRenderer> m_sceneRenderer;
         std::unique_ptr<SkyRenderer> m_skyRenderer;
         std::unique_ptr<AutoExposure> m_autoExposure;
@@ -76,10 +91,13 @@ namespace vlx::engine
         graph::PassGroupHandle m_emptyPasses;
         graph::PassGroupHandle m_lightingPasses;
         graph::PassGroupHandle m_picturePasses;
+        graph::PassGroupHandle m_outputPasses;
         Settings m_settings;
         DebugView m_debugView{DebugView::Lit};
         bool m_enabled{true};
         bool m_picturePaused{false};
+        bool m_wantsHold{false};
+        PictureSize m_lastPicture;
     };
 } //namespace vlx::engine
 

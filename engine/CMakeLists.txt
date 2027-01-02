@@ -7,13 +7,17 @@ vlx_add_engine_library(vellumix_engine
     src/bounced_light.cpp
     src/box_values.cpp
     src/camera.cpp
+    src/cell_content.cpp
     src/cell_place.cpp
+    src/color_grading.cpp
     src/contact_shadows.cpp
+    src/decal_renderer.cpp
     src/entity.cpp
     src/fog_renderer.cpp
     src/game_libraries.cpp
     src/game_pack.cpp
     src/game_packer.cpp
+    src/game_physics.cpp
     src/geometry_buffer.cpp
     src/json_number.cpp
     src/map_tile.cpp
@@ -41,9 +45,11 @@ vlx_add_engine_library(vellumix_engine
     src/draw_list.cpp
     src/gpu_draw_list.cpp
     src/kept_shadow.cpp
+    src/life_spans.cpp
     src/light_clusters.cpp
     src/local_exposure.cpp
     src/look_pipelines.cpp
+    src/material_clock.cpp
     src/material_look.cpp
     src/material_preview.cpp
     src/material_preview_renderer.cpp
@@ -54,6 +60,10 @@ vlx_add_engine_library(vellumix_engine
     src/pipeline_progress.cpp
     src/pipelines.cpp
     src/plant_leans.cpp
+    src/played_world.cpp
+    src/present_cells.cpp
+    src/post_process_blend.cpp
+    src/post_process_box.cpp
     src/primitives.cpp
     src/probe_archive.cpp
     src/probe_block.cpp
@@ -76,10 +86,14 @@ vlx_add_engine_library(vellumix_engine
     src/probe_writer.cpp
     src/program_pipelines.cpp
     src/reflections.cpp
+    src/render_decal.cpp
     src/render_scene.cpp
     src/renderer.cpp
     src/saved_light.cpp
     src/scene_look.cpp
+    src/arrived_cells.cpp
+    src/world_gaps.cpp
+    src/world_look.cpp
     src/scene_programs.cpp
     src/scene_renderer.cpp
     src/scene_surface.cpp
@@ -91,17 +105,34 @@ vlx_add_engine_library(vellumix_engine
     src/sky_renderer.cpp
     src/soft_light.cpp
     src/soft_sun_shadows.cpp
+    src/spawn_decal.cpp
     src/streamed_textures.cpp
     src/sun_projection.cpp
     src/temporal_anti_aliasing.cpp
+    src/terrain_heights.cpp
+    src/terrain_hills.cpp
+    src/terrain_mesh_builder.cpp
+    src/terrain_meshes.cpp
+    src/terrain_shapes.cpp
     src/texture_levels.cpp
     src/texture_needs.cpp
     src/texture_viewer.cpp
     src/tonemapper.cpp
+    src/touch_list.cpp
     src/translucent_renderer.cpp
     src/upload.cpp
     src/upscaler.cpp
     src/wide_sun_shadow.cpp
+    src/far/far_cache.cpp
+    src/far/far_levels.cpp
+    src/far/far_maker.cpp
+    src/far/far_materials.cpp
+    src/far/far_meshes.cpp
+    src/far/far_scene.cpp
+    src/far/far_simplifier.cpp
+    src/far/far_versions.cpp
+    src/far/far_world.cpp
+    src/far/hidden_objects.cpp
     src/assets/asset_database.cpp
     src/assets/asset_id.cpp
     src/assets/asset_json.cpp
@@ -112,6 +143,7 @@ vlx_add_engine_library(vellumix_engine
     src/assets/imported_texture.cpp
     src/assets/material_data.cpp
     src/assets/material_file.cpp
+    src/assets/material_parent.cpp
     src/assets/material_unpacker.cpp
     src/assets/model_cache.cpp
     src/assets/model_data.cpp
@@ -139,11 +171,14 @@ vlx_add_engine_library(vellumix_engine
     src/events/events.cpp
     src/input/game_input.cpp
     src/input/input_map.cpp
+    src/pack/pack_far_cell.cpp
     src/pack/pack_file.cpp
     src/pack/pack_model.cpp
     src/pack/pack_program.cpp
     src/pack/pack_scene.cpp
     src/pack/pack_texture.cpp
+    src/script/script.cpp
+    src/script/script_materials.cpp
     src/script/script_registry.cpp
     src/script/script_runner.cpp
     src/settings/setting.cpp
@@ -234,6 +269,8 @@ vlx_compile_shaders(vellumix_engine
     shaders/contact_shadow_blur.frag
     shaders/soft_sun_trace.frag
     shaders/soft_sun_blur.frag
+    shaders/decal.vert
+    shaders/decal.frag
     shaders/fog_sun.comp
     shaders/fog_probes.comp
     shaders/fog_soft.comp
@@ -278,6 +315,7 @@ file(GLOB included_shaders CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders
 
 vlx_copy_shader_sources(vellumix_shader_sources
     ${included_shaders}
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/decal.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/preview_material.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/static_mesh.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/static_mesh_surface.frag
@@ -286,4 +324,8 @@ vlx_copy_shader_sources(vellumix_shader_sources
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/translucent_motion.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/background_scatter.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/probe_look.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow_masked.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/object_motion.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/object_mask.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/preview_cutout.frag
 )

@@ -21,6 +21,16 @@ namespace vlx::engine::assets
     static constexpr uint32_t k_largestId = 1000000;
     static constexpr float k_farthestPlace = 100000.0f;
 
+    static math::Vec3 readBoxColor(const nlohmann::json& json)
+    {
+        return glm::clamp(readColor(json, "color", math::Vec3(1.0f)), math::Vec3(0.0f), math::Vec3(1.0f));
+    }
+
+    static float readBoxNumber(const nlohmann::json& json)
+    {
+        return std::clamp(json.value("number", 1.0f), -ShaderGraph::k_largestNumber, ShaderGraph::k_largestNumber);
+    }
+
     static ShaderNode readNode(const nlohmann::json& json)
     {
         const std::string type = json.at("type").get<std::string>();
@@ -34,13 +44,24 @@ namespace vlx::engine::assets
         ShaderNode node;
         node.id = json.value("id", ShaderGraph::k_surface);
         node.type = kind->type;
+        node.name = json.value("name", "");
         node.place = {std::clamp(place[0], -k_farthestPlace, k_farthestPlace), std::clamp(place[1], -k_farthestPlace, k_farthestPlace)};
-        node.color = glm::clamp(readColor(json, "color", node.color), math::Vec3(0.0f), math::Vec3(1.0f));
-        node.number = std::clamp(json.value("number", node.number), -ShaderGraph::k_largestNumber, ShaderGraph::k_largestNumber);
+        node.color = readBoxColor(json);
+        node.number = readBoxNumber(json);
         node.content = readOption(json, "content", k_contentOptions).value_or(node.content);
 
         if(const auto texture = json.find("texture"); texture != json.end())
             node.texture = readReference(*texture);
+
+        const nlohmann::json numbers = json.value("inputs", nlohmann::json::object());
+
+        for(uint32_t pin = 0; pin < kind->inputs.size(); ++pin)
+        {
+            const auto number = numbers.find(kind->inputs[pin].key);
+
+            if(number != numbers.end() && kind->inputs[pin].hasNumber())
+                node.setInputNumber(pin, number->get<float>());
+        }
 
         return node;
     }
@@ -139,11 +160,17 @@ namespace vlx::engine::assets
             json["type"] = ShaderNodeKind::get(node.type).key;
             json["place"] = {toNumber(node.place.x), toNumber(node.place.y)};
 
+            if(!node.name.empty())
+                json["name"] = node.name;
+
             if(node.type == ShaderNodeType::Color)
                 json["color"] = toJson(node.color);
 
             if(node.type == ShaderNodeType::Number)
                 json["number"] = toNumber(node.number);
+
+            for(const auto& [pin, number] : node.inputNumbers)
+                json["inputs"][ShaderNodeKind::get(node.type).inputs[pin].key] = toNumber(number);
 
             if(node.type != ShaderNodeType::Texture)
                 continue;
@@ -156,5 +183,61 @@ namespace vlx::engine::assets
 
         for(const ShaderLine& line : graph.getLines())
             lines.push_back({{"from", writeEnd(graph, line.from, &ShaderNodeKind::outputs)}, {"to", writeEnd(graph, line.to, &ShaderNodeKind::inputs)}});
+    }
+
+    static std::optional<ShaderValue> readValue(const nlohmann::json& json)
+    {
+        if(json.contains("color"))
+            return readBoxColor(json);
+
+        if(json.contains("number"))
+            return readBoxNumber(json);
+
+        const auto texture = json.find("texture");
+        const std::optional<AssetReference> reference = texture != json.end() ? readReference(*texture) : std::nullopt;
+        return reference ? std::optional<ShaderValue>(*reference) : std::nullopt;
+    }
+
+    std::optional<MaterialParent> readParent(const nlohmann::json& material)
+    {
+        const auto file = material.find("parent");
+
+        if(file == material.end())
+            return std::nullopt;
+
+        MaterialParent parent;
+        parent.file = readReference(*file).value_or(AssetReference{});
+
+        for(const nlohmann::json& json : material.value("changes", nlohmann::json::array()))
+        {
+            const std::string name = json.value("name", "");
+
+            if(std::optional<ShaderValue> value = readValue(json))
+                parent.changes.push_back({json.value("box", 0u), name, std::move(*value)});
+            else
+                VLX_WARN("A changed value of a child material can not be read and is left out: {}", name);
+        }
+
+        return parent;
+    }
+
+    void writeParent(const MaterialParent& parent, nlohmann::json& material)
+    {
+        writeReference(parent.file, material["parent"]);
+        nlohmann::json& changes = material["changes"] = nlohmann::json::array();
+
+        for(const MaterialParent::Change& change : parent.changes)
+        {
+            nlohmann::json& json = changes.emplace_back();
+            json["box"] = change.box;
+            json["name"] = change.name;
+
+            if(const auto* color = std::get_if<math::Vec3>(&change.value))
+                json["color"] = toJson(*color);
+            else if(const auto* number = std::get_if<float>(&change.value))
+                json["number"] = toNumber(*number);
+            else
+                writeReference(std::get<AssetReference>(change.value), json["texture"]);
+        }
     }
 } //namespace vlx::engine::assets

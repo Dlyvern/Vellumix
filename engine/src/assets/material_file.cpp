@@ -40,6 +40,19 @@ namespace vlx::engine::assets
         }};
     } //namespace
 
+    void MaterialFile::setSurface(AlphaMode newSurface)
+    {
+        if(opacity == MaterialData::getUsualOpacity(surface))
+            opacity = MaterialData::getUsualOpacity(newSurface);
+
+        const bool hasRoughnessTexture = roughnessTexture || occlusionRoughnessMetalTexture;
+
+        if(!hasRoughnessTexture && roughness == MaterialData::getUsualRoughness(surface))
+            roughness = MaterialData::getUsualRoughness(newSurface);
+
+        surface = newSurface;
+    }
+
     std::vector<AssetReference> MaterialFile::getTextures() const
     {
         std::vector<AssetReference> textures;
@@ -62,7 +75,7 @@ namespace vlx::engine::assets
         return textures;
     }
 
-    bool loadMaterial(const std::filesystem::path& path, MaterialFile& out)
+    static bool readMaterial(const std::filesystem::path& path, MaterialFile& out)
     {
         std::ifstream stream(path);
 
@@ -83,19 +96,31 @@ namespace vlx::engine::assets
                 return false;
             }
 
+            if(std::optional<MaterialParent> parent = readParent(json))
+            {
+                out = MaterialFile{.parent = std::move(parent)};
+                return true;
+            }
+
             const auto readShare = [&json](const char* key, float fallback) { return std::clamp(json.value(key, fallback), 0.0f, 1.0f); };
 
             MaterialFile material;
             material.surface = readOption(json, "surface", k_surfaceOptions).value_or(material.surface);
             material.alphaCutoff = readShare("alphaCutoff", material.alphaCutoff);
             material.doubleSided = json.value("doubleSided", material.doubleSided);
-            material.opacity = readShare("opacity", material.opacity);
+            material.opacity = readShare("opacity", MaterialData::getUsualOpacity(material.surface));
             material.tint = readColor(json, "tint", material.tint);
             material.refraction = std::clamp(json.value("refraction", material.refraction), k_weakestRefraction, k_strongestRefraction);
             material.thickness = std::clamp(json.value("thickness", material.thickness), 0.0f, k_largestThickness);
 
             if(json.value("transparent", false))
                 material.surface = AlphaMode::Translucent;
+
+            const nlohmann::json decal = json.value("decal", nlohmann::json::object());
+            material.decalChanges.color = decal.value("color", material.decalChanges.color);
+            material.decalChanges.normal = decal.value("normal", material.decalChanges.normal);
+            material.decalChanges.roughness = decal.value("roughness", material.decalChanges.roughness);
+            material.decalChanges.glow = decal.value("glow", material.decalChanges.glow);
 
             const auto color = json.value("color", std::array{1.0f, 1.0f, 1.0f, 1.0f});
             material.color = {color[0], color[1], color[2], color[3]};
@@ -130,10 +155,77 @@ namespace vlx::engine::assets
         }
     }
 
+    bool loadMaterial(const MaterialPath& path, MaterialFile& out)
+    {
+        MaterialFile material;
+
+        if(!readMaterial(path.file, material))
+            return false;
+
+        if(material.parent)
+        {
+            MaterialFile parent;
+
+            if(path.parent.empty() || !readMaterial(path.parent, parent) || parent.parent)
+            {
+                VLX_WARN("The parent of the material {} is missing, it gets a plain look: {}", core::toUtf8(path.file), material.parent->file.lastPath);
+                parent = {};
+            }
+
+            material = makeChildMaterial(parent, *std::move(material.parent));
+        }
+
+        out = std::move(material);
+        return true;
+    }
+
+    MaterialFile makeChildMaterial(const MaterialFile& parent, MaterialParent link)
+    {
+        MaterialFile child = parent;
+
+        if(child.shader)
+            link.applyTo(*child.shader);
+
+        child.parent = std::move(link);
+        return child;
+    }
+
+    std::optional<AssetReference> findParentMaterial(const std::filesystem::path& material)
+    {
+        std::ifstream stream(material);
+        const std::string text{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+
+        if(text.find("\"parent\"") == std::string::npos)
+            return std::nullopt;
+
+        const nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
+        const auto parent = json.find("parent");
+
+        if(!json.is_object() || parent == json.end() || !parent->is_object())
+            return std::nullopt;
+
+        return readReference(*parent).value_or(AssetReference{});
+    }
+
+    static bool saveMaterial(const std::filesystem::path& path, const nlohmann::json& json)
+    {
+        if(saveJson(path, json))
+            return true;
+
+        VLX_ERROR("Failed to write material: {}", core::toUtf8(path));
+        return false;
+    }
+
     bool saveMaterial(const std::filesystem::path& path, const MaterialFile& material)
     {
         nlohmann::json json;
         json["formatVersion"] = k_formatVersion;
+
+        if(material.parent)
+        {
+            writeParent(*material.parent, json);
+            return saveMaterial(path, json);
+        }
 
         json["surface"] = getOptionText(material.surface, k_surfaceOptions);
         json["alphaCutoff"] = toNumber(material.alphaCutoff);
@@ -142,6 +234,7 @@ namespace vlx::engine::assets
         json["tint"] = toJson(material.tint);
         json["refraction"] = toNumber(material.refraction);
         json["thickness"] = toNumber(material.thickness);
+        json["decal"] = {{"color", material.decalChanges.color}, {"normal", material.decalChanges.normal}, {"roughness", material.decalChanges.roughness}, {"glow", material.decalChanges.glow}};
 
         json["color"] = {toNumber(material.color.r), toNumber(material.color.g), toNumber(material.color.b), toNumber(material.color.a)};
         json["roughness"] = toNumber(material.roughness);
@@ -163,16 +256,12 @@ namespace vlx::engine::assets
         if(material.shader)
             writeShader(*material.shader, json);
 
-        if(saveJson(path, json))
-            return true;
-
-        VLX_ERROR("Failed to write material: {}", core::toUtf8(path));
-        return false;
+        return saveMaterial(path, json);
     }
 
     MaterialFiles loadMaterials(const MaterialPaths& paths)
     {
-        const std::vector<std::pair<std::string, std::filesystem::path>> sources(paths.begin(), paths.end());
+        const std::vector<std::pair<std::string, MaterialPath>> sources(paths.begin(), paths.end());
         std::vector<std::optional<MaterialFile>> loaded(sources.size());
 
         forEachFileInParallel(sources.size(), [&](size_t i)
@@ -194,14 +283,14 @@ namespace vlx::engine::assets
         return files;
     }
 
-    std::string suggestMaterialName(const std::filesystem::path& folder)
+    std::string suggestMaterialName(const std::filesystem::path& folder, std::string_view wanted)
     {
         for(int number = 1;; ++number)
         {
-            std::string name = number == 1 ? "New Material" : std::format("New Material {}", number);
+            std::string name = number == 1 ? std::string(wanted) : std::format("{} {}", wanted, number);
             std::error_code error;
 
-            if(!std::filesystem::exists(folder / (name + std::string(k_materialExtension)), error))
+            if(!std::filesystem::exists(folder / core::fromUtf8(name + std::string(k_materialExtension)), error))
                 return name;
         }
     }

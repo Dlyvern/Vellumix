@@ -5,6 +5,7 @@
 #include "draw_list.hpp"
 #include "gpu_draw_list.hpp"
 #include "kept_shadow.hpp"
+#include "program_pipelines.hpp"
 #include "render_scene.hpp"
 
 #include "engine/camera.hpp"
@@ -45,7 +46,7 @@ namespace vlx::engine
 
         void update(const Camera& camera, const RenderSun& sun, float radius, uint32_t windInterval);
         void addViews(GpuDrawList& drawList, const DrawCounters& counters, const RenderScene& scene, DetailLevel detail);
-        void render(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList, const MeshPipelines& pipelines);
+        void render(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList, const ProgramPipelines& pipelines);
 
         uint32_t getTextureIndex() const;
         const math::Mat4& getMatrix() const;

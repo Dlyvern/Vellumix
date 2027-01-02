@@ -4,6 +4,8 @@
 #include "engine/assets/asset_meta.hpp"
 #include "engine/assets/asset_reference.hpp"
 #include "engine/assets/material_data.hpp"
+#include "engine/assets/material_parent.hpp"
+#include "engine/assets/material_path.hpp"
 #include "engine/assets/shader_graph.hpp"
 
 #include "vellumix/math/math.hpp"
@@ -34,6 +36,7 @@ namespace vlx::engine::assets
         math::Vec3 tint{1.0f};
         float refraction{MaterialData::k_usualRefraction};
         float thickness{0.0f};
+        DecalChanges decalChanges;
 
         math::Vec4 color{1.0f};
         float roughness{0.5f};
@@ -55,21 +58,25 @@ namespace vlx::engine::assets
         std::optional<AssetReference> glowTexture;
 
         std::optional<ShaderGraph> shader;
+        std::optional<MaterialParent> parent;
 
+        void setSurface(AlphaMode newSurface);
         std::vector<AssetReference> getTextures() const;
 
         bool operator==(const MaterialFile&) const = default;
     };
 
-    using MaterialPaths = std::unordered_map<std::string, std::filesystem::path>;
     using MaterialFiles = std::unordered_map<std::string, MaterialFile>;
 
-    bool loadMaterial(const std::filesystem::path& path, MaterialFile& out);
+    bool loadMaterial(const MaterialPath& path, MaterialFile& out);
     bool saveMaterial(const std::filesystem::path& path, const MaterialFile& material);
 
     MaterialFiles loadMaterials(const MaterialPaths& paths);
 
-    std::string suggestMaterialName(const std::filesystem::path& folder);
+    MaterialFile makeChildMaterial(const MaterialFile& parent, MaterialParent link);
+    std::optional<AssetReference> findParentMaterial(const std::filesystem::path& material);
+
+    std::string suggestMaterialName(const std::filesystem::path& folder, std::string_view wanted = "New Material");
     std::optional<std::filesystem::path> makeMaterialPath(const std::filesystem::path& folder, std::string_view name);
 
     std::string suggestMaterialFolder(const std::filesystem::path& model, const ImportSettings& settings);

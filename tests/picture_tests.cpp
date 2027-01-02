@@ -1,3 +1,4 @@
+#include "test_fire.hpp"
 #include "test_folder.hpp"
 #include "test_textures.hpp"
 
@@ -479,6 +480,32 @@ namespace vlx::tests
         writeTga(wall, 1, {{1, 2, 3, 255}, {1, 2, 3, 255}});
         tester.pictures.refresh();
         CHECK(tester.waitForDrawing(brick).content != drawing.content);
+    }
+
+    TEST_CASE("Pictures: a child material is drawn again when its parent changes")
+    {
+        constexpr math::Vec3 k_blue{0.0f, 0.0f, 1.0f};
+
+        PictureTester tester;
+        const std::filesystem::path parent = tester.assets / "fire.vlxmaterial";
+        const std::filesystem::path child = tester.assets / "blue.vlxmaterial";
+        MaterialFile fire = makeFire();
+        REQUIRE(saveMaterial(parent, fire));
+        REQUIRE(saveMaterial(child, makeChild(fire, {{}, "fire.vlxmaterial"}, k_blue)));
+        REQUIRE(tester.database.scan(tester.assets));
+
+        const editor::AssetPictures::Drawing drawing = tester.waitForDrawing(child);
+        CHECK(getBox(drawing.material, "Fire color").color == k_blue);
+        tester.pictures.finishDrawing(drawing, makePicture(4, 4, {0, 0, 255, 255}));
+
+        fire.shader->findNamed("Dissolve")->number = 0.125f;
+        REQUIRE(saveMaterial(parent, fire));
+        tester.pictures.refresh();
+
+        const editor::AssetPictures::Drawing second = tester.waitForDrawing(child);
+        CHECK(second.content != drawing.content);
+        CHECK(getBox(second.material, "Dissolve").number == 0.125f);
+        CHECK(getBox(second.material, "Fire color").color == k_blue);
     }
 
     TEST_CASE("Pictures: a picture without the boxes of its material is shown, but not kept on the disk")

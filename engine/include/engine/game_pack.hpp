@@ -3,7 +3,10 @@
 
 #include "engine/assets/asset_database.hpp"
 #include "engine/assets/asset_id.hpp"
+#include "engine/far_world.hpp"
+#include "engine/played_world.hpp"
 #include "engine/scene_programs.hpp"
+#include "engine/script/script_materials.hpp"
 #include "engine/settings/settings_file.hpp"
 
 #include <filesystem>
@@ -28,8 +31,11 @@ namespace vlx::engine
 
         assets::AssetId getStartScene() const;
         std::string readScene(assets::AssetId scene) const;
+        std::vector<PlayedCell> findCells(assets::AssetId scene) const;
+        std::vector<FarCell> findFarCells(assets::AssetId scene) const;
         SettingsFile readSettings() const;
         std::vector<std::string> readLibraries() const;
+        script::ScriptMaterials readScriptMaterials() const;
         std::vector<SceneProgram> readPrograms() const;
 
         const assets::AssetDatabase& getDatabase() const;

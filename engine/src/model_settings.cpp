@@ -37,7 +37,7 @@ namespace vlx::engine
                 continue;
 
             if(const std::optional<std::filesystem::path> path = database.findPath(*material.file))
-                paths.emplace(name, *path);
+                paths.emplace(name, database.getMaterialPath(*path));
             else
                 ++missing;
         }

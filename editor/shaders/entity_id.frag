@@ -8,7 +8,7 @@ layout(constant_id = 0) const bool k_alphaMask = false;
 #include "tiled_texture.glsl"
 
 layout(location = 0) in vec2 inUv;
-layout(location = 0) out uint outEntity;
+layout(location = 0) out float outEntity;
 
 layout(push_constant) uniform PushConstants
 {
@@ -23,5 +23,5 @@ void main()
     if(k_alphaMask && pc.baseColorTexture != k_noTexture && sampleTiled(pc.baseColorTexture, inUv).a < pc.alphaCutoff)
         discard;
 
-    outEntity = pc.entityValue;
+    outEntity = float(pc.entityValue);
 }

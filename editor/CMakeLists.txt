@@ -4,8 +4,11 @@ vlx_add_program(vellumix_editor
     src/asset_pictures.cpp
     src/build_errors.cpp
     src/build_game_dialog.cpp
+    src/build_source.cpp
     src/collider_fit.cpp
     src/content_browser_view.cpp
+    src/decal_placement.cpp
+    src/decal_placer.cpp
     src/default_scene.cpp
     src/editor_camera.cpp
     src/editor.cpp
@@ -60,7 +63,9 @@ vlx_add_program(vellumix_editor
     src/settings_json.cpp
     src/stats_data.cpp
     src/stats_view.cpp
+    src/surface_depths.cpp
     src/surface_numbers.cpp
+    src/surface_picker.cpp
     src/texture_document.cpp
     src/texture_field.cpp
     src/texture_picker.cpp
@@ -69,6 +74,8 @@ vlx_add_program(vellumix_editor
     src/texture_window.cpp
     src/viewport_camera.cpp
     src/viewport_view.cpp
+    src/volume_outline.cpp
+    src/vs_code.cpp
     src/world_map.cpp
     src/world_map_view.cpp
     src/world_picture.cpp
@@ -80,6 +87,7 @@ vlx_add_program(vellumix_editor
     src/history/parent_change.cpp
     src/history/transform_change.cpp
     src/image.cpp
+    src/shader/child_values.cpp
     src/shader/make_shader.cpp
     src/shader/material_compiler.cpp
     src/shader/material_shader.cpp
@@ -144,5 +152,6 @@ vlx_compile_shaders(vellumix_editor_program
     shaders/selection_mask.frag
     shaders/selection_outline.frag
     shaders/entity_id.frag
+    shaders/surface_depths.frag
     INCLUDES ${PROJECT_SOURCE_DIR}/engine/shaders
 )

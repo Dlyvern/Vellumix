@@ -4,6 +4,7 @@
 #include "engine/settings/settings.hpp"
 
 #include "vellumix/gpu/texture.hpp"
+#include "vellumix/math/math.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -32,7 +33,8 @@ namespace vlx::engine
             Number,
             Option,
             Text,
-            Size
+            Size,
+            Color
         };
 
         template<typename Field>
@@ -53,6 +55,9 @@ namespace vlx::engine
         template<typename Field>
         static Setting size(std::string name, uint32_t smallestSide, uint32_t largestSide, Field field, std::string description);
 
+        template<typename Field>
+        static Setting color(std::string name, Field field, std::string description);
+
         static Setting level(std::string name, std::string description);
 
         const std::string& getName() const;
@@ -71,6 +76,9 @@ namespace vlx::engine
         SettingValue limit(const SettingValue& value) const;
         SettingValue parse(std::string_view text) const;
         std::string format(const SettingValue& value) const;
+
+        static std::string formatColor(const math::Vec3& linear);
+        static std::optional<math::Vec3> readColor(std::string_view text);
 
     private:
         Setting(std::string name, Type type, std::string description);
@@ -98,7 +106,8 @@ namespace vlx::engine
         Everywhere,
         Person,
         Project,
-        Game
+        Game,
+        Editor
     };
 
     struct SettingSection
@@ -188,6 +197,15 @@ namespace vlx::engine
         setting.m_maximum = static_cast<float>(largestSide);
         setting.m_read = [field](const Settings& settings) -> SettingValue { return formatSize(field(settings)); };
         setting.m_write = [field](Settings& settings, const SettingValue& value) { field(settings) = readSize(std::get<std::string>(value)).value(); };
+        return setting;
+    }
+
+    template<typename Field>
+    Setting Setting::color(std::string name, Field field, std::string description)
+    {
+        Setting setting(std::move(name), Type::Color, std::move(description));
+        setting.m_read = [field](const Settings& settings) -> SettingValue { return formatColor(field(settings)); };
+        setting.m_write = [field](Settings& settings, const SettingValue& value) { field(settings) = readColor(std::get<std::string>(value)).value(); };
         return setting;
     }
 } //namespace vlx::engine

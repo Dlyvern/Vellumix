@@ -51,11 +51,12 @@ namespace vlx::engine
         bool resize(gpu::Extent2D pictureSize);
 
         static View makeView(gpu::Extent2D size, bool ballOnly);
-        uint64_t writeScene(gpu::CommandList& commands, const View& view, const PreviewLight& light, const math::Mat4& lightMatrix, uint64_t boxValues) const;
+        uint64_t writeScene(gpu::CommandList& commands, const View& view, const PreviewLight& light, const math::Mat4& lightMatrix, uint64_t boxValues, float materialTime) const;
 
         bool drawSurroundings(gpu::CommandList& commands, const PreviewLight& light);
         gpu::GraphicsPipelineDesc makeBallPipeline(const Material& material, const MaterialProgram* program) const;
-        bool drawShadow(gpu::CommandList& commands, const Material& material, const BallPush& push) const;
+        gpu::GraphicsPipelineDesc makeShadowPipeline(const Material& material, const MaterialProgram* program) const;
+        bool drawShadow(gpu::CommandList& commands, const Material& material, const gpu::GraphicsPipelineDesc& pipeline, const BallPush& push) const;
         bool drawFarWall(gpu::CommandList& commands, const gpu::GraphicsPipelineDesc& pipeline, const BallPush& push);
         bool drawScene(gpu::CommandList& commands, const View& view, const PreviewLook& look, const Material& material, const gpu::GraphicsPipelineDesc& pipeline, const BallPush& push) const;
         bool drawPicture(gpu::CommandList& commands, const gpu::Texture& picture, TonemapCurve curve) const;
@@ -68,6 +69,7 @@ namespace vlx::engine
         std::unique_ptr<MeshPipelines> m_meshPipelines;
         std::unique_ptr<MeshPipelines> m_shadowPipelines;
         gpu::GraphicsPipelineDesc m_translucentPipeline;
+        gpu::GraphicsPipelineDesc m_decalPipeline;
         gpu::GraphicsPipelineDesc m_floorPipeline;
         gpu::GraphicsPipelineDesc m_surroundingsPipeline;
         gpu::GraphicsPipelineDesc m_picturePipeline;

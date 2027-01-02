@@ -90,6 +90,10 @@ namespace vlx::engine
         }
 
         result.cacheKey = assets::ModelCache::makeKey(m_source.id, m_source.path);
+
+        if(m_source.onlyMaterials && result.cacheKey && cache.loadMaterials(*result.cacheKey, m_source.path, result.model))
+            return result;
+
         result.cached = result.cacheKey && cache.load(*result.cacheKey, m_source.path, result.model, [this](float fraction) { m_fraction = fraction; });
 
         if(result.cached)
@@ -113,6 +117,10 @@ namespace vlx::engine
 
         makeNamesUnique(result.model.meshes);
         makeNamesUnique(result.model.materialsData);
+
+        if(m_source.onlyMaterials)
+            return result;
+
         result.model.packedMeshes = collectMeshes(prepareMeshes(result.model));
         result.levelMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 
@@ -125,7 +133,9 @@ namespace vlx::engine
     std::optional<ModelReader::Result> ModelReader::readPacked() const
     {
         const auto start = std::chrono::steady_clock::now();
-        std::optional<PackModel> model = PackModel::read(m_source.pack->read(pack::getModelName(m_source.id)));
+        const std::string materials = pack::getMaterialsName(m_source.id);
+        const bool readsMaterials = m_source.onlyMaterials && m_source.pack->find(materials);
+        std::optional<PackModel> model = PackModel::read(m_source.pack->read(readsMaterials ? materials : pack::getModelName(m_source.id)));
 
         if(!model || m_cancelled)
             return std::nullopt;

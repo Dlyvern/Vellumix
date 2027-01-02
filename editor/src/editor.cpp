@@ -2,6 +2,8 @@
 
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
+#include "vellumix/platform/build_tools.hpp"
+#include "vellumix/platform/open_folder.hpp"
 #include "vellumix/platform/open_source_file.hpp"
 #include "vellumix/platform/process.hpp"
 
@@ -13,7 +15,7 @@ namespace vlx::editor
     {
         auto editor = std::unique_ptr<Editor>(new Editor(window, device, swapchain, renderGraph, profiler, assets, models, assetDatabase, streamer, threadPool, settingsLayers, std::move(areasFile)));
 
-        editor->m_ui = EditorUi::create({device, swapchain, window, renderGraph, assets, models, assetDatabase, threadPool, scripts, editor->m_selection, editor->m_history, editor->m_document, editor->m_probeFill, editor->m_sceneShaders, editor->m_settings, settingsLayers, editor->m_statsData, std::move(layoutFile)});
+        editor->m_ui = EditorUi::create({device, swapchain, window, renderGraph, assets, models, assetDatabase, threadPool, scripts, editor->m_selection, editor->m_decalPlacer, editor->m_history, editor->m_document, editor->m_probeFill, editor->m_sceneShaders, editor->m_settings, settingsLayers, editor->m_statsData, std::move(layoutFile)});
 
         if(!editor->m_ui)
             return nullptr;
@@ -24,7 +26,7 @@ namespace vlx::editor
         return editor;
     }
 
-    Editor::Editor(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, engine::FileStreamer& streamer, core::ThreadPool& threadPool, engine::SettingsLayers& settingsLayers, std::filesystem::path areasFile) : m_window(window), m_assets(assets), m_models(models), m_assetDatabase(assetDatabase), m_swapchain(swapchain), m_renderGraph(renderGraph), m_profiler(profiler), m_settingsLayers(settingsLayers), m_settings{settingsLayers.getSettings()}, m_statsData(device, renderGraph, profiler, models), m_document(assets, models, assetDatabase, streamer, std::move(areasFile)), m_probeFill(models, m_document), m_sceneShaders(threadPool, platform::getExecutableDirectory() / "shader_sources", assetDatabase, assets.getPrograms())
+    Editor::Editor(platform::Window& window, gpu::Device& device, gpu::Swapchain& swapchain, graph::RenderGraph& renderGraph, core::CpuProfiler& profiler, engine::AssetStore& assets, engine::ModelLoader& models, engine::assets::AssetDatabase& assetDatabase, engine::FileStreamer& streamer, core::ThreadPool& threadPool, engine::SettingsLayers& settingsLayers, std::filesystem::path areasFile) : m_window(window), m_assets(assets), m_models(models), m_assetDatabase(assetDatabase), m_swapchain(swapchain), m_renderGraph(renderGraph), m_profiler(profiler), m_settingsLayers(settingsLayers), m_settings{settingsLayers.getSettings()}, m_decalPlacer(m_selection, assets, models, assetDatabase), m_statsData(device, renderGraph, profiler, models), m_document(assets, models, assetDatabase, streamer, threadPool, std::move(areasFile)), m_probeFill(models, m_document), m_sceneShaders(threadPool, platform::getExecutableDirectory() / "shader_sources", assetDatabase, assets.getPrograms()), m_vsCode(platform::findVsCode(), platform::getExecutableDirectory() / "sdk")
     {
         m_sceneShaders.onReady = [this](const std::filesystem::path& material) { m_models.reloadMaterial(material); };
         m_sceneShaders.onUnused = [&device](const gpu::Shader& shader) { device.destroyPipelines(shader); };
@@ -74,9 +76,36 @@ namespace vlx::editor
             if(m_scripts)
                 m_scripts->buildChanges();
 
-            if(m_window.isVisible())
-                platform::openSourceFile(file);
+            openSource(file);
         };
+        m_ui->onSourceRequested = [this](const std::filesystem::path& file, uint32_t line) { openSource(file, line); };
+        m_ui->onShowInFolderRequested = [this](const std::filesystem::path& file)
+        {
+            if(m_window.isVisible())
+                platform::showInFolder(file);
+        };
+        m_ui->onVsCodeRequested = [this]
+        {
+            if(m_project && m_window.isVisible())
+                m_vsCode.open(m_project->getRoot());
+        };
+        m_ui->setVsCodeInstalled(m_vsCode.isInstalled());
+    }
+
+    void Editor::openSource(const std::filesystem::path& file, uint32_t line)
+    {
+        using engine::CodeEditor;
+
+        if(!m_project || !m_window.isVisible())
+            return;
+
+        if(m_settings.codeEditor != CodeEditor::System && m_vsCode.open(m_project->getRoot(), file, line))
+            return;
+
+        if(m_settings.codeEditor == CodeEditor::VsCode)
+            VLX_WARN("VS Code could not be started, {} is opened with the program this computer uses for .cpp files", core::toUtf8(file));
+
+        platform::openSourceFile(file);
     }
 
     const EditorSettings& Editor::getSettings() const
@@ -123,6 +152,11 @@ namespace vlx::editor
         return m_probeFill;
     }
 
+    DecalPlacer& Editor::getDecalPlacer()
+    {
+        return m_decalPlacer;
+    }
+
     EditorUi& Editor::getUi()
     {
         return *m_ui;
@@ -153,6 +187,7 @@ namespace vlx::editor
 
     void Editor::setProject(project::Project* project)
     {
+        m_project = project;
         m_document.setProject(project);
         m_ui->setProject(project);
         m_models.removeOutdatedImports();
@@ -216,7 +251,24 @@ namespace vlx::editor
 
     bool Editor::isLoadingCells() const
     {
-        return m_document.getCells().isBusy();
+        const engine::PlayedWorld* world = getPlayedWorld();
+        return world ? world->isBusy() : m_document.getCells().isBusy();
+    }
+
+    bool Editor::isLoadingFarVersions() const
+    {
+        const engine::FarWorld& farWorld = m_models.getFarWorld();
+        return !farWorld.isComplete() || (farWorld.isUsed() && m_document.isMakingFarVersions());
+    }
+
+    bool Editor::isLoadingModels() const
+    {
+        return m_models.isLoading();
+    }
+
+    const engine::PlayedWorld* Editor::getPlayedWorld() const
+    {
+        return isPlaying() ? &m_playSession->getPlayedWorld() : nullptr;
     }
 
     bool Editor::arePipelinesReady() const
@@ -318,6 +370,8 @@ namespace vlx::editor
         if(!m_playSession)
             return;
 
+        m_playSession->setWorldLoading(m_settings.world);
+
         if(std::exchange(m_playToggled, false))
         {
             if(isPlaying())
@@ -342,6 +396,7 @@ namespace vlx::editor
         }
 
         m_ui->setPlayState(m_playSession->getState());
+        m_ui->setPlayedWorld(getPlayedWorld());
     }
 
     void Editor::requestPlay()
@@ -369,13 +424,29 @@ namespace vlx::editor
             saveLightProbes();
             m_models.finishAdding();
             m_editHistory = std::exchange(m_history, {});
-            m_playSession->start();
+            m_playSession->start(m_document.getCells().findPlayedCells(), m_camera ? m_camera->getPosition() : math::Vec3(0.0f));
         }
 
         m_document.setLocked(isPlaying());
 
         if(m_scripts)
             m_scripts->setPlaying(isPlaying());
+    }
+
+    void Editor::updatePlayedWorld()
+    {
+        const engine::PlayedWorld* world = getPlayedWorld();
+
+        if(world && std::exchange(m_playedRevision, world->getRevision()) != world->getRevision())
+            removeLost();
+    }
+
+    void Editor::removeLost()
+    {
+        m_history.removeLost();
+
+        if(!m_selection.getEntity().isValid())
+            m_selection.clear();
     }
 
     void Editor::updateMouseLock()
@@ -397,7 +468,6 @@ namespace vlx::editor
         m_selection.clear();
         m_history.clear();
         m_models.freeUnused();
-        m_wasComplete = m_document.getCells().isComplete();
         openLightProbes();
     }
 
@@ -407,19 +477,9 @@ namespace vlx::editor
 
         if(m_document.takeUnloaded())
         {
-            m_history.removeLost();
+            removeLost();
             m_models.freeUnused();
-
-            if(!m_selection.getEntity().isValid())
-                m_selection.clear();
         }
-
-        const bool isComplete = m_document.getCells().isComplete();
-
-        if(isComplete && !m_wasComplete)
-            openLightProbes();
-
-        m_wasComplete = isComplete;
     }
 
     void Editor::visit(math::Vec2 world)
@@ -452,7 +512,7 @@ namespace vlx::editor
             scene = m_document.findSceneId();
         }
 
-        if(scene && m_sceneRenderer && !isPlaying() && m_document.getCells().isComplete())
+        if(scene && m_sceneRenderer && !isPlaying())
             m_sceneRenderer->saveProbeFile(m_assetDatabase.getCacheDirectory(), *scene);
     }
 
@@ -471,13 +531,17 @@ namespace vlx::editor
     void Editor::update()
     {
         const bool focused = m_window.isFocused();
+        const bool gotFocus = focused && !m_wasFocused;
         m_statsData.tick(focused && m_wasFocused);
 
         core::CpuZone zone(m_profiler, "UI");
 
+        if(gotFocus)
+            m_ui->refreshContentBrowser();
+
         if(m_scripts)
         {
-            if(focused && !m_wasFocused)
+            if(gotFocus)
                 m_scripts->buildChanges();
 
             m_scripts->update();
@@ -491,6 +555,7 @@ namespace vlx::editor
         saveLightProbes();
         applySceneReplaced();
         updateCells();
+        updatePlayedWorld();
         updateShaders();
         updateTitle();
         m_history.endFrame(m_ui->isInteracting());
@@ -604,6 +669,7 @@ namespace vlx::editor
 
     void Editor::setCamera(const engine::Camera* camera)
     {
+        m_camera = camera;
         m_document.setCamera(camera);
         m_ui->setCamera(camera);
     }

@@ -154,8 +154,18 @@ namespace vlx::editor
 
         m_preview->setLook({m_light, m_desc.settings.emissiveStrength, m_desc.settings.tonemapCurve});
         m_preview->setSize(m_picture->getPixels());
+        m_preview->advance(takePassedSeconds());
         m_preview->update();
         m_picture->show(m_preview.get());
+    }
+
+    float PreviewView::takePassedSeconds()
+    {
+        constexpr float k_longestStep = 0.1f;
+
+        const Clock::time_point now = Clock::now();
+        const float seconds = std::chrono::duration<float>(now - std::exchange(m_lastUpdate, now)).count();
+        return std::min(seconds, k_longestStep);
     }
 
     void PreviewView::render(gpu::CommandList& commands, engine::MaterialPreviewRenderer& renderer)

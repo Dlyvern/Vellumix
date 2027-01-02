@@ -47,6 +47,7 @@ namespace vlx::physics
         JPH::PhysicsSettings settings;
         settings.mPenetrationSlop = k_allowedOverlap;
         system.SetPhysicsSettings(settings);
+        system.SetContactListener(&touches);
 
         system.SetCombineFriction([](const JPH::Body& first, const JPH::SubShapeID& firstPart, const JPH::Body& second, const JPH::SubShapeID& secondPart)
         {
@@ -69,6 +70,29 @@ namespace vlx::physics
     {
         JPH::Body* found = find(body);
         return found && found->IsDynamic() ? found : nullptr;
+    }
+
+    CharacterMover* World::Impl::find(const Character& character)
+    {
+        const std::unique_ptr<CharacterMover>* mover = character.m_world ? character.m_world->m_impl->characters.get(character.m_id) : nullptr;
+        return mover ? mover->get() : nullptr;
+    }
+
+    BodyId World::Impl::getId(const JPH::Body& body)
+    {
+        const uint64_t packed = body.GetUserData();
+        return {uint32_t(packed), uint32_t(packed >> 32)};
+    }
+
+    Body World::Impl::getHandle(World& world, const JPH::Body& body)
+    {
+        return Body(&world, getId(body));
+    }
+
+    JPH::Vec3 World::Impl::getPointVelocity(const JPH::Body& body, JPH::Vec3Arg point) const
+    {
+        const std::unique_ptr<CharacterMover>* mover = characters.get(bodies.get(getId(body))->character);
+        return mover ? (*mover)->getVelocity() : body.GetPointVelocity(point);
     }
 
     void World::Impl::wake(const JPH::Body& body)
@@ -103,8 +127,10 @@ namespace vlx::physics
         {
             wakeTouching(body);
             joltBodies.RemoveBody(joltId);
+            touches.noticeDestroyedBody();
         }
 
+        characters.remove(slot->character);
         joltBodies.DestroyBody(joltId);
         bodies.remove(id);
     }
@@ -128,6 +154,14 @@ namespace vlx::physics
         JPH::BodyInterface& joltBodies = system.GetBodyInterfaceNoLock();
         const JPH::BodyInterface::AddState state = joltBodies.AddBodiesPrepare(ids.data(), int(ids.size()));
         joltBodies.AddBodiesFinalize(ids.data(), int(ids.size()), state, JPH::EActivation::Activate);
+
+        for(const JPH::BodyID& id : ids)
+        {
+            const JPH::Body& body = *system.GetBodyLockInterfaceNoLock().TryGetBody(id);
+
+            if(body.IsStatic() && body.IsSensor())
+                wakeTouching(body);
+        }
     }
 
     void World::Impl::collectMovedBodies(World& world)
@@ -137,13 +171,33 @@ namespace vlx::physics
 
         for(uint32_t i = 0; i < count; ++i)
         {
-            const uint64_t packed = system.GetBodyLockInterfaceNoLock().TryGetBody(ids[i])->GetUserData();
-            const BodyId id{uint32_t(packed), uint32_t(packed >> 32)};
+            const BodyId id = getId(*system.GetBodyLockInterfaceNoLock().TryGetBody(ids[i]));
             BodySlot& slot = *bodies.get(id);
 
             if(std::exchange(slot.movedInStep, stepCount) != stepCount)
                 movedBodies.push_back(Body(&world, id));
         }
+    }
+
+    void World::Impl::moveCharacters(float deltaTime)
+    {
+        characters.forEach([&](const std::unique_ptr<CharacterMover>& mover)
+        {
+            const JPH::Body& body = mover->getBody();
+
+            if(mover->update(deltaTime, stepMemory) || !body.GetLinearVelocity().IsNearZero())
+                placeBody(*mover);
+
+            system.GetBodyInterfaceNoLock().SetLinearVelocity(body.GetID(), mover->findCarryingVelocity());
+            mover->reportTouches(touches);
+        });
+    }
+
+    void World::Impl::placeBody(const CharacterMover& mover)
+    {
+        const JPH::Body& body = mover.getBody();
+        wakeTouching(body);
+        system.GetBodyInterfaceNoLock().SetPositionAndRotation(body.GetID(), mover.getPosition(), mover.getRotation(), JPH::EActivation::DontActivate);
     }
 
     std::unique_ptr<World> World::create(const WorldDesc& desc)
@@ -189,6 +243,8 @@ namespace vlx::physics
         const JPH::EMotionType motion = isStatic ? JPH::EMotionType::Static : desc.type == BodyType::Kinematic ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic;
 
         JPH::BodyCreationSettings settings(shape, toJolt(desc.position), toJolt(desc.rotation), motion, isStatic ? k_staticLayer : k_movingLayer);
+        settings.mIsSensor = desc.isTrigger;
+        settings.mUseManifoldReduction = desc.shapes.size() == 1;
 
         if(!isStatic)
         {
@@ -201,6 +257,9 @@ namespace vlx::physics
             settings.mMotionQuality = desc.continuousCollision ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
             settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
             settings.mMassPropertiesOverride.mMass = desc.mass;
+
+            if(desc.locksRotation && desc.type == BodyType::Dynamic)
+                settings.mAllowedDOFs = JPH::EAllowedDOFs::TranslationX | JPH::EAllowedDOFs::TranslationY | JPH::EAllowedDOFs::TranslationZ;
         }
 
         JPH::Body* body = m_impl->system.GetBodyInterfaceNoLock().CreateBody(settings);
@@ -218,9 +277,32 @@ namespace vlx::physics
         return Body(this, id);
     }
 
+    Character World::createCharacter(const CharacterDesc& desc)
+    {
+        const math::Vec3 gap(0.0f, CharacterMover::k_gap, 0.0f);
+
+        BodyDesc presence;
+        presence.type = BodyType::Kinematic;
+        presence.shapes.push_back({desc.capsule, desc.center + gap});
+        presence.shapes.insert(presence.shapes.end(), desc.parts.begin(), desc.parts.end());
+        presence.position = desc.position;
+        presence.canSleep = false;
+
+        const Body body = createBody(presence);
+
+        if(!body.isValid())
+            return {};
+
+        const CharacterId id = m_impl->characters.add(std::make_unique<CharacterMover>(*this, m_impl->system, desc, *Impl::find(body)));
+        m_impl->bodies.get(body.getId())->character = id;
+        m_impl->placeBody(**m_impl->characters.get(id));
+        return Character(this, id);
+    }
+
     void World::step(float deltaTime)
     {
         m_impl->movedBodies.clear();
+        m_impl->touches.beginStep(*this, deltaTime / float(m_impl->substeps));
 
         if(!(deltaTime > 0.0f))
             return;
@@ -232,6 +314,8 @@ namespace vlx::physics
         const JPH::EPhysicsUpdateError error = m_impl->system.Update(deltaTime, int(m_impl->substeps), &m_impl->stepMemory, &m_impl->jobs);
 
         m_impl->collectMovedBodies(*this);
+        m_impl->touches.finishStep();
+        m_impl->moveCharacters(deltaTime);
 
         if(error != JPH::EPhysicsUpdateError::None && !std::exchange(m_impl->isFull, true))
             VLX_WARN("Physics has no room for more contacts, bodies can fall through each other. Raise WorldDesc::maxContacts");
@@ -240,6 +324,16 @@ namespace vlx::physics
     std::span<const Body> World::getMovedBodies() const
     {
         return m_impl->movedBodies;
+    }
+
+    std::span<const Touch> World::getStartedTouches() const
+    {
+        return m_impl->touches.getStarted();
+    }
+
+    std::span<const TouchId> World::getEndedTouches() const
+    {
+        return m_impl->touches.getEnded();
     }
 
     math::Vec3 World::getGravity() const

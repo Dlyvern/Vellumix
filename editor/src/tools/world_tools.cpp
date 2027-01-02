@@ -8,13 +8,18 @@
 
 #include "engine/cell_info.hpp"
 #include "engine/cell_place.hpp"
+#include "engine/far_world.hpp"
+#include "engine/played_world.hpp"
+#include "engine/scene.hpp"
 #include "engine/world_cells.hpp"
+#include "engine/world_settings.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -65,11 +70,43 @@ namespace vlx::editor::tools
         return names;
     }
 
+    static nlohmann::json describeFarVersions(const SceneDocument& document)
+    {
+        constexpr double k_megabyte = 1024.0 * 1024.0;
+
+        const engine::FarWorld& farWorld = document.getFarWorld();
+        const engine::FarStats stats = farWorld.getStats();
+
+        return
+        {
+            {"visible", farWorld.isEnabled()},
+            {"shown", stats.shownCount},
+            {"in_memory", stats.loadedCount},
+            {"loading", stats.loadingCount},
+            {"being_made", document.isMakingFarVersions()},
+            {"megabytes", toNumber(static_cast<float>(static_cast<double>(stats.bytes) / k_megabyte))}
+        };
+    }
+
     static ToolResult describeWorld(const Editor& editor, const nlohmann::json& arguments)
     {
         constexpr uint32_t k_usualLimit = 100;
 
-        const std::vector<CellStatus> cells = editor.getDocument().getCells().getCells();
+        std::vector<CellStatus> cells = editor.getDocument().getCells().getCells();
+
+        if(const engine::PlayedWorld* world = editor.getPlayedWorld())
+        {
+            const std::map<CellPlace, CellState> played = world->getCells();
+
+            for(CellStatus& cell : cells)
+            {
+                if(const auto state = played.find(cell.place); state != played.end())
+                    cell.state = state->second;
+            }
+        }
+
+        const engine::Scene* scene = editor.getDocument().getScene();
+        const engine::WorldSettings world = scene ? scene->getWorldSettings() : engine::WorldSettings{};
         const std::vector<CellPlace> places = arguments.contains("center") ? choosePlaces(editor, arguments) : editor.getDocument().findCells();
         uint32_t limit = k_usualLimit;
         read(arguments, "limit", limit);
@@ -100,7 +137,38 @@ namespace vlx::editor::tools
             });
         }
 
-        return toResult({{"cell_size", toNumber(CellPlace::k_size)}, {"cells", cells.size()}, {"loaded", loaded}, {"objects_in_cells", objects}, {"matches", places.size()}, {"list", std::move(list)}});
+        return toResult(
+        {
+            {"load_distance", toNumber(world.loadDistance)},
+            {"load_everything", world.loadEverything},
+            {"playing", editor.isPlaying()},
+            {"cell_size", toNumber(CellPlace::k_size)},
+            {"cells", cells.size()},
+            {"loaded", loaded},
+            {"objects_in_cells", objects},
+            {"far_versions", describeFarVersions(editor.getDocument())},
+            {"matches", places.size()},
+            {"list", std::move(list)}
+        });
+    }
+
+    static ToolResult setWorld(Editor& editor, const nlohmann::json& arguments)
+    {
+        if(editor.isPlaying())
+            return ToolResult::error("The editor is playing the scene, the load distance can only be changed after it stops");
+
+        engine::Scene* scene = editor.getDocument().getScene();
+
+        if(!scene)
+            return ToolResult::error("No scene is open");
+
+        engine::WorldSettings world = scene->getWorldSettings();
+        read(arguments, "load_distance", world.loadDistance);
+        world.loadEverything = arguments.value("load_everything", world.loadEverything);
+        scene->setWorldSettings(world);
+
+        const engine::WorldSettings& changed = scene->getWorldSettings();
+        return toResult({{"load_distance", toNumber(changed.loadDistance)}, {"load_everything", changed.loadEverything}});
     }
 
     static ToolResult changeWorld(Editor& editor, const nlohmann::json& arguments, bool loads)
@@ -143,7 +211,7 @@ namespace vlx::editor::tools
     {
         tools.add({
             .name = "world_get",
-            .description = "The cells of the saved scene: squares of 128 x 128 metres on the ground that can be loaded and unloaded one by one. Every cell has its state, middle [x, z], number of objects and models and its bounds. Objects outside the cells are always loaded: sun, sky, cameras, light probes and everything with \"Always loaded\". A scene that was never saved has no cells.",
+            .description = "The cells of the saved scene: squares of 128 x 128 metres on the ground that can be loaded and unloaded one by one. Every cell has its state, middle [x, z], number of objects and models and its bounds. Objects outside the cells are always loaded: sun, sky, cameras, light probes and everything with \"Always loaded\". A scene that was never saved has no cells. While playing the states are those of the game, which loads the cells around its camera up to load_distance and takes them out of memory behind it. Cells that are not loaded show a simple far version: one mesh per cell, made after a scene is opened or saved. far_versions counts them, megabytes is the video memory of their meshes. Their tick box is in the World Map panel, their quality is the setting far_detail.",
             .inputSchema = R"({
                 "type": "object",
                 "properties": {
@@ -189,6 +257,22 @@ namespace vlx::editor::tools
             .run = [&](const nlohmann::json& arguments)
             {
                 return changeWorld(editor, arguments, false);
+            }
+        });
+
+        tools.add({
+            .name = "world_set",
+            .description = "How much of the scene Play and the finished game keep loaded. Saved in the scene, so save it afterwards. The setting world_distance lowers the load distance for slower computers. Does not load or unload anything in the editor. Refused while playing.",
+            .inputSchema = R"({
+                "type": "object",
+                "properties": {
+                    "load_distance": {"type": "number", "minimum": 32, "maximum": 100000, "description": "Metres around the camera of the game, 256 in a new scene. Every cell that this circle touches is loaded"},
+                    "load_everything": {"type": "boolean", "description": "True loads the whole world at the start and keeps it. Only for worlds that fit into memory"}
+                }
+            })",
+            .run = [&](const nlohmann::json& arguments)
+            {
+                return setWorld(editor, arguments);
             }
         });
     }

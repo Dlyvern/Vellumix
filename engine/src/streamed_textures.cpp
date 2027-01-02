@@ -64,6 +64,7 @@ namespace vlx::engine
         entry.srgb = texture.srgb;
         entry.isCutout = texture.isCutout;
         entry.alwaysFullSize = texture.alwaysFullSize;
+        entry.alwaysStreams = texture.alwaysStreams;
 
         const assets::TextureData& layout = entry.file.layout;
 
@@ -120,7 +121,12 @@ namespace vlx::engine
 
     bool StreamedTextures::wantsChoice(const TextureNeeds& needs) const
     {
-        return m_isOutdated || (m_settings.enabled && needs.getRound() != m_round);
+        return m_isOutdated || (needs.getRound() != m_round && needsView());
+    }
+
+    bool StreamedTextures::needsView() const
+    {
+        return m_settings.enabled || std::ranges::any_of(m_entries, &Entry::alwaysStreams);
     }
 
     void StreamedTextures::update(LoadBudget& budget)
@@ -168,13 +174,13 @@ namespace vlx::engine
         removeUnused();
         setMemoryLimit(freeMemory);
 
-        if(m_settings.enabled)
-            findNeeds(needs);
-        else
-            m_needs.assign(m_entries.size(), {0.0f, 0.0f, true});
+        findNeeds(needs);
 
         for(size_t index = 0; index < m_entries.size(); ++index)
         {
+            if(!m_settings.enabled && !m_entries[index].alwaysStreams)
+                m_needs[index] = {0.0f, 0.0f, true};
+
             m_entries[index].distance = m_needs[index].distance;
             m_entries[index].isVisible = m_needs[index].isVisible;
             TextureLevels::setNeed(m_levels[index], m_needs[index], now);
@@ -198,7 +204,7 @@ namespace vlx::engine
 
             need.uvPerPixel *= std::min(std::abs(material.repeat.x), std::abs(material.repeat.y));
 
-            const auto add = [&byTexture, &need](TextureId texture)
+            const auto add = [&byTexture, &need](TextureId texture, float repeat = 1.0f)
             {
                 if(!texture.valid())
                     return;
@@ -206,14 +212,16 @@ namespace vlx::engine
                 if(texture.index >= byTexture.size())
                     byTexture.resize(texture.index + 1);
 
-                byTexture[texture.index].add(need);
+                TextureNeed repeated = need;
+                repeated.uvPerPixel *= repeat;
+                byTexture[texture.index].add(repeated);
             };
 
             for(const TextureId texture : {material.baseColor, material.normal, material.orm, material.emissive})
                 add(texture);
 
             for(const ShaderValue& value : material.shaderValues)
-                add(value.texture.value_or(TextureId{}));
+                add(value.texture.value_or(TextureId{}), value.smallestRepeat);
         });
 
         m_needs.assign(m_entries.size(), {});

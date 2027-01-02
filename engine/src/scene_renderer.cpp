@@ -1,6 +1,7 @@
 #include "engine/scene_renderer.hpp"
 
 #include "engine/assets/material_file.hpp"
+#include "engine/far_world.hpp"
 #include "engine/game_pack.hpp"
 #include "engine/sky_renderer.hpp"
 
@@ -9,6 +10,7 @@
 #include "background_picture.hpp"
 #include "bounced_light.hpp"
 #include "contact_shadows.hpp"
+#include "decal_renderer.hpp"
 #include "draw_counters.hpp"
 #include "draw_list.hpp"
 #include "fog_renderer.hpp"
@@ -64,7 +66,7 @@ namespace vlx::engine
 
     struct ScenePipelines
     {
-        MeshPipelines depth;
+        ProgramPipelines depth;
         ProgramPipelines lit;
         ProgramPipelines surface;
         ProgramPipelines surfaceWithSubsurface;
@@ -76,11 +78,12 @@ namespace vlx::engine
 
         auto renderer = std::unique_ptr<SceneRenderer>(new SceneRenderer(device, store, streamer, threadPool));
         renderer->m_shadows = ShadowRenderer::create(device);
-        renderer->m_probes = ProbeRenderer::create(device, colorFormat, depthFormat);
+        renderer->m_probes = ProbeRenderer::create(device, threadPool, colorFormat, depthFormat);
         renderer->m_ambientOcclusion = AmbientOcclusion::create();
         renderer->m_screenRays = ScreenRays::create();
         renderer->m_contactShadows = ContactShadows::create();
         renderer->m_softSunShadows = SoftSunShadows::create();
+        renderer->m_decals = DecalRenderer::create();
         renderer->m_softLight = SoftLight::create(colorFormat);
         renderer->m_bouncedLight = BouncedLight::create(colorFormat);
         renderer->m_reflections = Reflections::create(colorFormat);
@@ -96,7 +99,7 @@ namespace vlx::engine
         renderer->m_objectMotion = ObjectMotion::create(depthFormat);
         renderer->m_screenMotion = ScreenMotion::create();
 
-        if(!renderer->m_shadows || !renderer->m_probes || !renderer->m_ambientOcclusion || !renderer->m_screenRays || !renderer->m_contactShadows || !renderer->m_softSunShadows || !renderer->m_softLight || !renderer->m_bouncedLight || !renderer->m_reflections || !renderer->m_fog || !renderer->m_backgroundBlur || !renderer->m_backgroundPicture || !renderer->m_translucent || !renderer->m_drawList || !renderer->m_sunDrawList || !renderer->m_tileDrawList || !renderer->m_drawCounters || !renderer->m_plantLeans || !renderer->m_objectMotion || !renderer->m_screenMotion)
+        if(!renderer->m_shadows || !renderer->m_probes || !renderer->m_ambientOcclusion || !renderer->m_screenRays || !renderer->m_contactShadows || !renderer->m_softSunShadows || !renderer->m_decals || !renderer->m_softLight || !renderer->m_bouncedLight || !renderer->m_reflections || !renderer->m_fog || !renderer->m_backgroundBlur || !renderer->m_backgroundPicture || !renderer->m_translucent || !renderer->m_drawList || !renderer->m_sunDrawList || !renderer->m_tileDrawList || !renderer->m_drawCounters || !renderer->m_plantLeans || !renderer->m_objectMotion || !renderer->m_screenMotion)
             return nullptr;
 
         MeshPipelines lit;
@@ -150,22 +153,25 @@ namespace vlx::engine
         for(MeshPipelines* set : {&depth, &lit, &surface, &surfaceWithSubsurface})
             set->addSwaying();
 
+        for(MeshPipelines* set : {&lit, &surface, &surfaceWithSubsurface})
+            set->addGround();
+
         ScenePipelines& pipelines = *renderer->m_pipelines;
-        pipelines.depth = std::move(depth);
+        pipelines.depth = {std::move(depth), &SceneProgram::cutOut};
         pipelines.lit = {std::move(lit), &SceneProgram::lit};
         pipelines.surface = {std::move(surface), &SceneProgram::surface};
         pipelines.surfaceWithSubsurface = {std::move(surfaceWithSubsurface), &SceneProgram::surfaceWithSubsurface};
 
         LookPipelines& looks = *renderer->m_looks;
-        looks.addSolid(pipelines.depth);
 
-        for(const ProgramPipelines* set : {&pipelines.lit, &pipelines.surface, &pipelines.surfaceWithSubsurface})
+        for(const ProgramPipelines* set : {&pipelines.depth, &pipelines.lit, &pipelines.surface, &pipelines.surfaceWithSubsurface})
             looks.addSolid(*set);
 
         renderer->m_shadows->addPipelines(looks);
         renderer->m_probes->addPipelines(looks);
         renderer->m_objectMotion->addPipelines(looks);
         renderer->m_translucent->addPipelines(looks);
+        renderer->m_decals->addPipelines(looks);
 
         return renderer;
     }
@@ -205,6 +211,9 @@ namespace vlx::engine
     void SceneRenderer::prepareScene(Scene& scene)
     {
         m_renderScene->prepareLooks(scene, m_assets);
+
+        if(m_farWorld)
+            m_farWorld->getMeshes().each([this](PlacedId, const PlacedMesh& placed) { prepareMesh(placed.mesh); });
     }
 
     bool SceneRenderer::prepareMesh(MeshId mesh)
@@ -219,6 +228,9 @@ namespace vlx::engine
 
     bool SceneRenderer::prepareMaterial(const assets::MaterialFile& material, ProgramId program)
     {
+        if(material.surface == assets::AlphaMode::Decal)
+            return m_looks->prepare({.program = program, .decal = true});
+
         const SceneProgram* shader = m_assets.getPrograms().get(program);
         const bool isTranslucent = material.surface == assets::AlphaMode::Translucent;
         const bool hasSubsurface = material.subsurface > 0.0f || (shader && shader->hasSubsurface);
@@ -277,6 +289,7 @@ namespace vlx::engine
         m_screenRays->createTargets(graph, output, m_depth, *m_surface);
         m_contactShadows->createTargets(graph, *m_screenRays);
         m_softSunShadows->createTargets(graph, *m_screenRays);
+        m_decals->createTargets(graph, output, m_depth);
         m_bouncedLight->createTargets(graph, *m_screenRays);
         m_reflections->createTargets(graph, *m_screenRays);
 
@@ -385,9 +398,16 @@ namespace vlx::engine
         softSunPass->execute = [this](gpu::CommandList& commands) { renderSoftSunShadows(commands); };
         graph.addPass(std::move(softSunPass));
 
+        auto decalPass = std::make_unique<graph::RenderGraphPass>();
+        decalPass->name = "Decals";
+        decalPass->reads = {m_depth};
+        decalPass->execute = [this](gpu::CommandList& commands) { renderDecals(commands); };
+        graph.addPass(std::move(decalPass));
+
         auto scenePass = std::make_unique<graph::RenderGraphPass>();
         scenePass->name = "Scene";
-        scenePass->reads = {m_shadows->getSunAtlas(), m_shadows->getLocalAtlas(), m_ambientOcclusion->getResult(), m_contactShadows->getResult(), m_softSunShadows->getResult()};
+        scenePass->reads = m_decals->getTargets();
+        scenePass->reads.insert(scenePass->reads.end(), {m_shadows->getSunAtlas(), m_shadows->getLocalAtlas(), m_ambientOcclusion->getResult(), m_contactShadows->getResult(), m_softSunShadows->getResult()});
         scenePass->execute = [this](gpu::CommandList& commands) { renderScene(commands); };
         graph.addPass(std::move(scenePass));
 
@@ -492,6 +512,11 @@ namespace vlx::engine
         m_sky = sky;
     }
 
+    void SceneRenderer::setFarWorld(FarWorld* farWorld)
+    {
+        m_farWorld = farWorld;
+    }
+
     void SceneRenderer::setJitter(const math::Vec2& pixels)
     {
         m_jitter = pixels;
@@ -545,7 +570,8 @@ namespace vlx::engine
     void SceneRenderer::advance(float seconds)
     {
         m_looks->update();
-        m_renderScene->advanceWind(seconds);
+        m_renderScene->advance(seconds);
+        updateFarView();
     }
 
     void SceneRenderer::resetHistory()
@@ -565,6 +591,21 @@ namespace vlx::engine
         return MovingPlant{m_renderScene->getObjectsAddress(), m_renderScene->getWindAddress(), *object, m_renderScene->getMovingBounds(*object)};
     }
 
+    std::optional<SceneRenderer::DrawnObject> SceneRenderer::findDrawnObject(Entity entity) const
+    {
+        const std::optional<uint32_t> object = m_renderScene->findObject(entity.getId());
+
+        if(!object || m_renderScene->getObjectsAddress() == 0 || m_renderScene->getMaterialsAddress() == 0)
+            return std::nullopt;
+
+        return DrawnObject{m_renderScene->getObjectsAddress(), m_renderScene->getMaterialsAddress(), m_renderScene->getBoxValuesAddress(), m_renderScene->getMaterialTime(), *object};
+    }
+
+    std::optional<uint32_t> SceneRenderer::findMaterialIndex(MaterialId material) const
+    {
+        return m_renderScene->findMaterialIndex(material);
+    }
+
     graph::TargetHandle SceneRenderer::getDepthTarget() const
     {
         return m_depth;
@@ -576,6 +617,7 @@ namespace vlx::engine
         m_occlusionReady = false;
         m_contactShadowsReady = false;
         m_softSunReady = false;
+        m_decalsReady = false;
         m_movedView.reset();
         m_translucent->clear();
         m_stats = {};
@@ -587,9 +629,11 @@ namespace vlx::engine
             return;
 
         m_looks->setLoading(std::exchange(m_wasLoading, m_sceneLoading) || m_sceneLoading);
-        m_renderScene->gather(*m_scene, m_assets, m_emissiveStrength);
+        m_renderScene->gather(*m_scene, m_assets, m_farWorld ? &m_farWorld->getMeshes() : nullptr, m_emissiveStrength);
 
-        if(m_streamsTextures)
+        const bool hasFarVersions = m_farWorld && m_farWorld->getMeshes().getCount() > 0;
+
+        if(m_streamsTextures || hasFarVersions)
         {
             m_textureViewer->update(*m_camera, m_graph->getExtent(m_output), m_textureBias);
             m_renderScene->findTextureNeeds(*m_textureViewer, m_textureNeeds);
@@ -604,6 +648,7 @@ namespace vlx::engine
             changes = m_renderScene->findChanges();
 
         m_shadows->markChanged(*m_renderScene, changes.objects);
+        m_shadows->markChanged(*m_renderScene, changes.streamed);
         m_shadows->markChanged(*m_renderScene, changes.textures);
         updateProbes(changes.objects);
 
@@ -619,10 +664,12 @@ namespace vlx::engine
         ShadowRenderer::WideSunNeed wideSun;
         wideSun.probeRadius = m_probes->getSunShadowRadius();
         wideSun.fogRadius = hasSunRays() && !isPicturePaused() ? FogRenderer::k_reach : 0.0f;
-        wideSun.plantsMove = m_renderScene->hasWind() && m_renderScene->hasSwayingObjects();
+        wideSun.shadowsMove = (m_renderScene->hasWind() && m_renderScene->hasSwayingObjects()) || m_renderScene->hasMovingHoles();
         wideSun.isOnlySun = isPicturePaused();
 
         chooseLights(m_viewer);
+        m_shadows->updatePrograms(*m_renderScene, m_assets.getPrograms());
+        m_shadows->setSurfaceDetail(DetailLimit::ofPixel(m_viewer, m_graph->getExtent(m_output).height).at(m_modelDetail));
         m_shadows->update(m_viewer, sun, m_lights, m_visibleBounds.size(), wideSun);
         m_shadowData = m_shadows->writeData(commands);
         m_lightAddresses = writeLights(commands, m_viewer);
@@ -630,6 +677,22 @@ namespace vlx::engine
         m_stats.objects = m_renderScene->getObjectCount();
         m_gathered = m_shadowData != 0 && m_drawCounters->begin(commands);
         readDrawCounters();
+    }
+
+    void SceneRenderer::updateFarView()
+    {
+        if(!m_farWorld || !m_camera)
+            return;
+
+        const bool isSimpler = m_farDetail != DetailLevel::Full;
+        const DetailLevel detail = isSimpler && m_modelDetail == DetailLevel::Full ? DetailLevel::High : m_modelDetail;
+        const DetailLimit limit = DetailLimit::ofPixel(*m_camera, m_graph->getExtent(m_output).height).at(detail);
+        const float factor = static_cast<float>(1u << static_cast<uint32_t>(m_farDetail));
+
+        m_farWorld->setView({limit.viewer, limit.errorPerMetre * factor, limit.error * factor, m_camera->getFar()});
+
+        if(std::exchange(m_hasNewDetail, false))
+            m_farWorld->reloadTooFine();
     }
 
     bool SceneRenderer::isSceneUnfinished() const
@@ -648,6 +711,24 @@ namespace vlx::engine
             m_probes->setSceneBounds(m_renderScene->findSceneBounds());
 
         m_probes->update(*m_camera, wasWaiting ? std::span<const math::AABB>() : changes);
+
+        if(!m_probes->isActive())
+            return;
+
+        m_probes->setGaps(findGaps());
+
+        if(!m_renderScene->hasAllCells())
+            m_probes->stopSceneFill();
+    }
+
+    WorldGaps SceneRenderer::findGaps() const
+    {
+        const PresentCells* cells = m_renderScene->getPresentCells();
+
+        if(!cells || m_renderScene->hasAllCells())
+            return {};
+
+        return WorldGaps::find(*cells, m_renderScene->getArrivedCells(), m_probes->getArea(), ProbeRenderer::k_viewDistance, [this](const CellPlace& place) { return m_farWorld && !m_farWorld->isMissing(place); });
     }
 
     void SceneRenderer::updateProbeLighting()
@@ -719,26 +800,21 @@ namespace vlx::engine
         return {2.0f * m_jitter.x / static_cast<float>(std::max(extent.width, 1u)), 2.0f * m_jitter.y / static_cast<float>(std::max(extent.height, 1u))};
     }
 
+    math::Mat4 SceneRenderer::getJitteredProjection(const Camera& camera) const
+    {
+        return math::translate(math::identity(), math::Vec3(getScreenShift(), 0.0f)) * camera.getProjectionMatrix();
+    }
+
     math::Mat4 SceneRenderer::getJitteredViewProjection(const Camera& camera) const
     {
-        return math::translate(math::identity(), math::Vec3(getScreenShift(), 0.0f)) * camera.getProjectionMatrix() * camera.getViewMatrix();
+        return getJitteredProjection(camera) * camera.getViewMatrix();
     }
 
     void SceneRenderer::cull(gpu::CommandList& commands, const Camera& camera)
     {
-        const float height = static_cast<float>(std::max(m_graph->getExtent(m_output).height, 1u));
+        const DetailLimit pixel = DetailLimit::ofPixel(camera, m_graph->getExtent(m_output).height);
+        const DetailLimit detail = pixel.at(m_modelDetail);
         const bool orthographic = camera.getProjectionMode() == Camera::ProjectionMode::Orthographic;
-
-        DetailLimit detail;
-        detail.viewer = camera.getPosition();
-
-        if(orthographic)
-            detail.error = camera.getOrthographicSize() / height;
-        else
-            detail.errorPerMetre = 2.0f * std::tan(math::radians(camera.getFOV()) * 0.5f) / height;
-
-        const float metresPerPixel = detail.errorPerMetre;
-        detail = detail.at(m_modelDetail);
 
         const math::Frustum frustum = math::makeFrustum(getJitteredViewProjection(camera));
         const math::Vec4 eye = orthographic ? math::Vec4(-camera.getForward(), 0.0f) : math::Vec4(camera.getPosition(), 1.0f);
@@ -751,7 +827,7 @@ namespace vlx::engine
 
         m_drawList->cull(commands, *m_renderScene);
 
-        m_translucent->choose(*m_renderScene, m_assets.getPrograms(), frustum, detail, metresPerPixel);
+        m_translucent->choose(*m_renderScene, m_assets.getPrograms(), frustum, detail, pixel.errorPerMetre);
         m_stats.cameraTriangles += m_translucent->countTriangles();
     }
 
@@ -775,6 +851,7 @@ namespace vlx::engine
 
     void SceneRenderer::renderDepth(gpu::CommandList& commands, const Camera& camera)
     {
+        m_pipelines->depth.update(m_renderScene->getBatches(), m_assets.getPrograms());
         m_drawList->record(commands, *m_renderScene, m_cameraView, getJitteredViewProjection(camera), m_pipelines->depth);
     }
 
@@ -817,6 +894,20 @@ namespace vlx::engine
         }
 
         m_softSunReady = m_softSunShadows->render(commands, *m_camera, m_jitter, m_renderScene->getSun().direction, m_shadowData, m_shadows->getSettings().softSunQuality);
+    }
+
+    void SceneRenderer::renderDecals(gpu::CommandList& commands)
+    {
+        if(!m_gathered || isPicturePaused())
+            return;
+
+        if(m_renderScene->getDecals().empty())
+        {
+            m_decals->releaseTargets();
+            return;
+        }
+
+        m_decalsReady = m_decals->render(commands, *m_renderScene, m_assets.getPrograms(), {m_camera, getJitteredProjection(*m_camera), m_textureBias});
     }
 
     bool SceneRenderer::usesReflections() const
@@ -1019,7 +1110,7 @@ namespace vlx::engine
         ProgramPipelines& pipelines = getLitPipelines();
         pipelines.update(m_renderScene->getBatches(), m_assets.getPrograms());
 
-        m_drawList->record(commands, *m_renderScene, m_cameraView, getJitteredViewProjection(camera), pipelines.getNormal(), m_sceneData, &pipelines);
+        m_drawList->record(commands, *m_renderScene, m_cameraView, getJitteredViewProjection(camera), pipelines, m_sceneData);
 
         const ShadowRenderer::Stats& shadows = m_shadows->getStats();
         m_stats.redrawnShadowTiles = shadows.redrawnTiles;
@@ -1156,7 +1247,7 @@ namespace vlx::engine
         if(!target.valid() || !depth.texture.valid() || !commands.beginRendering(target, std::nullopt, depth))
             return;
 
-        m_objectMotion->draw(commands, *m_renderScene, *m_drawList, *m_movedView, getJitteredViewProjection(*m_camera));
+        m_objectMotion->draw(commands, *m_renderScene, m_assets.getPrograms(), *m_drawList, *m_movedView, getJitteredViewProjection(*m_camera));
         commands.endRendering();
     }
 
@@ -1192,12 +1283,19 @@ namespace vlx::engine
 
     void SceneRenderer::setModelDetail(DetailLevel detail)
     {
+        m_hasNewDetail |= m_modelDetail != detail;
         m_modelDetail = detail;
     }
 
     DetailLevel SceneRenderer::getModelDetail() const
     {
         return m_modelDetail;
+    }
+
+    void SceneRenderer::setFarDetail(DetailLevel detail)
+    {
+        m_hasNewDetail |= m_farDetail != detail;
+        m_farDetail = detail;
     }
 
     void SceneRenderer::setShadowSettings(const ShadowSettings& settings)
@@ -1247,19 +1345,22 @@ namespace vlx::engine
 
     void SceneRenderer::saveProbeFile(const std::filesystem::path& cacheDirectory, assets::AssetId scene)
     {
+        if(m_scene)
+            m_renderScene->updateCells(*m_scene);
+
         if(!m_sceneLoading && !m_renderScene->isHoldingBack())
             m_probeArchive->save(ProbeFile(cacheDirectory, scene), *m_probes, *m_renderScene, m_assets);
     }
 
     bool SceneRenderer::canFillProbes() const
     {
-        return m_probes->isActive() && m_camera && !isSceneUnfinished() && !m_probeArchive->isWaiting();
+        return m_probes->isActive() && m_camera && !isSceneUnfinished() && !m_probeArchive->isWaiting() && m_renderScene->hasAllCells();
     }
 
     void SceneRenderer::startProbeFill()
     {
         if(canFillProbes())
-            m_probes->startSceneFill(m_camera->getPosition(), m_renderScene->makeLook(m_assets));
+            m_probes->startSceneFill(m_camera->getPosition(), m_renderScene->makeLook(m_assets).flatten());
     }
 
     void SceneRenderer::stopProbeFill()
@@ -1466,6 +1567,14 @@ namespace vlx::engine
         if(m_softSunReady)
             data.softSunTexture = m_graph->getTextureIndex(m_softSunShadows->getResult());
 
+        if(m_decalsReady)
+        {
+            data.decalColorTexture = m_decals->getColorTexture();
+            data.decalSlopeTexture = m_decals->getSlopeTexture();
+            data.decalRoughnessTexture = m_decals->getRoughnessTexture();
+            data.decalGlowTexture = m_decals->getGlowTexture();
+        }
+
         return writeSceneData(commands, data);
     }
 
@@ -1494,6 +1603,8 @@ namespace vlx::engine
         data.probes = m_probeData;
         data.textureBias = m_textureBias;
         data.boxValues = m_renderScene->getBoxValuesAddress();
+        data.materialTime = m_renderScene->getMaterialTime();
+        data.ground = m_renderScene->getGround();
 
         if(m_sky && m_sky->getLighting().active)
         {

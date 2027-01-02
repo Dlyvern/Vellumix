@@ -20,7 +20,7 @@ namespace vlx::engine
         for(size_t i = 0; i < objects.size(); ++i)
         {
             Entity entity = entities[i].entity;
-            count += entity.get<components::StaticMesh>() && !objects[i].json.contains("staticMesh");
+            count += entity.get<components::StaticMesh>() && !objects[i].json.contains("staticMesh") && !objects[i].json.contains("terrain");
         }
 
         return count;
@@ -98,11 +98,14 @@ namespace vlx::engine
         while(!progress.ids.insert(saved.id).second)
             saved.id = assets::AssetId::generate();
 
-        if(existing)
-            *existing = saved;
-        else
+        if(!existing)
+        {
             entity.add<components::SavedObject>(saved);
+            return saved;
+        }
 
+        existing->id = saved.id;
+        existing->order = saved.order;
         return saved;
     }
 
@@ -160,5 +163,8 @@ namespace vlx::engine
 
         if(const auto* capsule = entity.get<components::CapsuleCollider>())
             addAround(capsule->center, {capsule->radius, std::max(capsule->height * 0.5f, capsule->radius), capsule->radius});
+
+        if(const auto* character = entity.get<components::Character>())
+            addAround(character->center, {character->radius, std::max(character->height * 0.5f, character->radius), character->radius});
     }
 } //namespace vlx::engine

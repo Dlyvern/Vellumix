@@ -159,7 +159,7 @@ namespace vlx::tests
         if(value.is_number())
             return {value.get<double>() * 0.5, value.get<double>() * 2.0, value.get<double>() + 1.0};
 
-        return {"off", "low", "medium", "high", "full", "normal", "quality", "fsr", "dlss", "fxaa", "taa", "agx", "clamp", "lit", "roughness", "wait", "show_later"};
+        return {"off", "low", "medium", "high", "full", "normal", "quality", "fsr", "dlss", "fxaa", "taa", "agx", "clamp", "lit", "roughness", "wait", "show_later", "#ffc080"};
     }
 
     TEST_CASE("Files: every value written to settings.json is read back")

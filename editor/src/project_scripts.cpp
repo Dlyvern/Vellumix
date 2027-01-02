@@ -148,15 +148,13 @@ namespace vlx::editor
 
     ProjectScripts::Sources ProjectScripts::findSources() const
     {
-        const std::filesystem::path root = m_project.getRoot();
-
         Sources sources;
         std::error_code error;
 
         const auto add = [&](const std::filesystem::path& file) { sources[file] = std::filesystem::last_write_time(file, error); };
-        add(root / "CMakeLists.txt");
+        add(m_project.getRoot() / "CMakeLists.txt");
 
-        for(auto entry = std::filesystem::recursive_directory_iterator(root / "scripts", error); entry != std::filesystem::recursive_directory_iterator(); entry.increment(error))
+        for(auto entry = std::filesystem::recursive_directory_iterator(m_project.getScriptsDirectory(), error); entry != std::filesystem::recursive_directory_iterator(); entry.increment(error))
             if(entry->is_regular_file(error))
                 add(entry->path());
 

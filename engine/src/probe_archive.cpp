@@ -1,7 +1,5 @@
 #include "probe_archive.hpp"
 
-#include "scene_look.hpp"
-
 #include "vellumix/core/log.hpp"
 #include "vellumix/math/aabb.hpp"
 
@@ -33,6 +31,7 @@ namespace vlx::engine
         if(m_storage)
             m_closing.push_back(std::move(m_storage));
 
+        m_known = {};
         m_wantsToRead = false;
         m_wantsToCompare = false;
     }
@@ -50,11 +49,24 @@ namespace vlx::engine
             m_storage->open();
         }
 
-        if(m_wantsToCompare && !m_wantsToRead && !m_storage->isOpening())
+        for(const auto& [place, look] : scene.getLeftLooks())
+            m_known.setCell(place, look);
+
+        if(probes.isActive() && !std::exchange(m_wasActive, probes.isActive()) && m_storage)
+            m_wantsToCompare = true;
+
+        m_wasActive = probes.isActive();
+
+        if(!m_wantsToCompare)
+            compareNewCells(probes, scene, assets);
+        else if(!m_wantsToRead && !m_storage->isOpening())
             compare(probes, scene, assets, isLoading);
 
-        if(!m_wantsToCompare && probes.wantsToSaveSettled())
-            probes.saveSettled(scene.makeLook(assets));
+        if(m_wantsToCompare || !probes.wantsToSaveSettled())
+            return;
+
+        m_known.update(scene.makeLook(assets));
+        probes.saveSettled(m_known);
     }
 
     void ProbeArchive::compare(ProbeRenderer& probes, const RenderScene& scene, const AssetStore& assets, bool isLoading)
@@ -63,6 +75,7 @@ namespace vlx::engine
 
         if(savedCount == 0)
         {
+            m_known = scene.makeLook(assets);
             m_wantsToCompare = false;
             return;
         }
@@ -70,14 +83,33 @@ namespace vlx::engine
         if(isLoading)
             return;
 
-        const SceneLook look = scene.makeLook(assets);
-        const std::vector<math::AABB> differences = m_storage->getScene().findDifferences(look);
+        const WorldLook look = scene.makeLook(assets);
+        m_known = m_storage->getScene();
+        const std::vector<math::AABB> differences = m_known.findDifferences(look);
 
         probes.forget(differences);
-        m_storage->setScene(look);
+
+        if(m_storage->getPhotoCount() == 0)
+            m_known = look;
+        else
+            m_known.update(look);
+
+        m_storage->setScene(m_known);
         m_wantsToCompare = false;
 
         VLX_INFO("Light probes: {} saved places, {} differences in the scene, {} places look again", savedCount, differences.size(), savedCount - m_storage->getPhotoCount());
+    }
+
+    void ProbeArchive::compareNewCells(ProbeRenderer& probes, const RenderScene& scene, const AssetStore& assets)
+    {
+        if(!probes.isActive() || scene.getArrivedCells().getNew().empty())
+            return;
+
+        const WorldLook::Cells looks = scene.makeNewLooks(assets);
+        probes.forget(m_known.findCellDifferences(looks));
+
+        for(const auto& [place, look] : looks)
+            m_known.setCell(place, look);
     }
 
     void ProbeArchive::save(const ProbeFile& file, ProbeRenderer& probes, const RenderScene& scene, const AssetStore& assets)
@@ -96,7 +128,8 @@ namespace vlx::engine
             probes.setStorage(m_storage.get());
         }
 
-        probes.savePictures(scene.makeLook(assets));
+        m_known.update(scene.makeLook(assets));
+        probes.savePictures(m_known);
     }
 
     bool ProbeArchive::isWaiting() const

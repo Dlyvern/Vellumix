@@ -1,7 +1,10 @@
 #include "settings_dialog.hpp"
 
+#include "linear_color.hpp"
+
 #include "vellumix/core/text.hpp"
 #include "vellumix/ui/checkbox.hpp"
+#include "vellumix/ui/color_picker.hpp"
 #include "vellumix/ui/combo_box.hpp"
 #include "vellumix/ui/number_field.hpp"
 
@@ -29,15 +32,17 @@ namespace vlx::editor
         constexpr std::array<const char*, 5> k_presetNames{"Default", "Low", "Medium", "High", "Ultra"};
     } //namespace
 
-    const std::array<SettingsDialog::PageText, 8> SettingsDialog::k_pages{{
+    const std::array<SettingsDialog::PageText, 10> SettingsDialog::k_pages{{
         {"Editor", "Display", "How frames get onto the monitor. Only for you, on this computer."},
         {"Editor", "Quality", "What the picture costs in the editor, only for you. The highest level is always the full picture."},
         {"Editor", "Light probes", "Light that bounces off walls and comes in through windows, only for you. Spacing and strengths are set on the Light Probes component, because they belong to the scene."},
+        {"Editor", "Scripts", "Where you write your scripts. Only for you, on this computer."},
         {"Editor", "Debugging", "For finding problems. Nothing on this page is saved."},
         {"This game", "Look", "Brightness, colours and glow of the picture. Saved in the project, so everybody who opens it sees the same."},
         {"This game", "Quality", "What this game starts with. Saved in the project. Where you chose something else for the editor, you see your own choice."},
         {"This game", "Light probes", "What this game starts with. Saved in the project. Where you chose something else for the editor, you see your own choice."},
-        {"This game", "Shaders", "Every graphics card has to make the shaders of a game for itself, once: at the first start and again after a new driver. Saved in the project, players do not see it."}}};
+        {"This game", "Shaders", "Every graphics card has to make the shaders of a game for itself, once: at the first start and again after a new driver. Saved in the project, players do not see it."},
+        {"This game", "World", "Play and the finished game load only the part of the world around the camera. How far that is, is set in the World Map panel, because it belongs to the scene. Saved in the project, players do not see it."}}};
 
     SettingsDialog::SettingsDialog(EditorSettings& settings, engine::SettingsLayers& layers, const gpu::Device& device, const gpu::Swapchain& swapchain, const ui::Font& font, const ui::Font& titleFont) : ui::Dialog("Settings"), m_settings(settings), m_layers(layers), m_device(device), m_swapchain(swapchain), m_font(font), m_titleFont(titleFont)
     {
@@ -83,6 +88,7 @@ namespace vlx::editor
         addGpu();
         addQuality(Page::Quality);
         addLightProbes(Page::LightProbes);
+        addScripts();
         addDebugging();
         addSceneLook();
         addGroup(Page::GameQuality, "Display");
@@ -90,6 +96,7 @@ namespace vlx::editor
         addQuality(Page::GameQuality);
         addLightProbes(Page::GameLightProbes);
         addShaders();
+        addWorld();
 
         m_empty = &m_area->getContent().add<ui::Label>("No setting matches this search");
         m_empty->setStyle(ui::TextStyle::Dim);
@@ -310,6 +317,8 @@ namespace vlx::editor
 
         addGroup(page, "Models");
         addOptions(page, "model_detail", "Model detail", "When far away models switch to simpler versions. Full = never, every triangle is drawn: can be very slow in big scenes. High, Normal, Low = a simpler version may differ by half a pixel, one pixel or two pixels on the screen. Shadows and light probes have their own choice. Single meshes can be changed in the import settings of their model.", details);
+        addOptions(page, "far_detail", "Far detail", "How fine the distance of a big world is, where cells are not loaded and only a simple version of them is shown. Full = as fine as Model detail asks for. High, Normal, Low = the simple versions may differ 2, 4 or 8 times as much: less video memory and fewer triangles, but rough edges in the distance. The World Map panel shows the cells.", details);
+        addNumber(page, "world_distance", "World distance", "How much of the load distance of a scene is used in Play and in the finished game. 50 % loads objects only half as far around the camera: needs less memory and is faster, but far objects are missing. The load distance itself is set in the World Map panel. Scenes with Load everything are not changed by this.", {.speed = 0.25f, .decimals = 0, .suffix = " %"});
 
         addGroup(page, "Textures");
         addOptions(page, "texture_quality", "Texture quality", "The largest size a texture may have, on its longer side: 2048 pixels (High), 1024 (Normal) or 512 (Low). Full = as large as the file. Smaller textures need much less video memory and load faster, but look blurry from close up. The files are not changed.", details);
@@ -320,7 +329,7 @@ namespace vlx::editor
         addGroup(page, "Shadows");
         addOptions(page, "shadow_detail", "Shadow detail", "When models switch to simpler versions in the shadows of the sun and of lamps. Full = never, every triangle is drawn: can be very slow in big scenes. High, Normal, Low = a simpler version may differ by half a pixel, one pixel or two pixels of the shadow picture.", details)
             .blockIf(needsShadows);
-        addOptions(page, "wind_shadow_quality", "Wind shadow quality", "How often the shadows of lamps, and of the sun in the fog, are drawn again while the wind moves the plants in them: every fourth frame, every second or every frame. Less often is faster, but those shadows move in small steps. The sun shadows on the ground always move in every frame. Costs nothing without wind.", qualities);
+        addOptions(page, "wind_shadow_quality", "Wind shadow quality", "How often the shadows of lamps, and of the sun in the fog, are drawn again while something in them moves by itself, plants in the wind or the holes of a material with Time: every fourth frame, every second or every frame. Less often is faster, but those shadows move in small steps. The sun shadows on the ground always move in every frame. Costs nothing when nothing moves.", qualities);
 
         addGroup(page, "Sun shadows");
         addToggle(page, "shadows", "Sun shadows", "Shadows of the sun.");
@@ -401,6 +410,27 @@ namespace vlx::editor
         addNumber(k_page, "local_exposure_shadow_contrast", "Shadow contrast", "Below 1, dark areas get brighter while the rest stays: a room beside a sunny street can be seen. 1 = off, 0.8 is natural, below 0.5 looks painted.", {.speed = 0.005f});
         addNumber(k_page, "local_exposure_detail_strength", "Detail strength", "How strong small differences inside an area are, like grain in wood. Above 1 = crisper, below 1 = softer, 1 = off.", {.speed = 0.005f});
 
+        addGroup(k_page, "Color");
+        addNumber(k_page, "color_temperature", "Temperature", "Higher = warmer, like evening sun. Lower = colder, like a winter day. 6500 = off.", {.speed = 20.0f, .decimals = 0, .suffix = " K"});
+        addNumber(k_page, "color_tint", "Tint", "Above 0 = more pink, below 0 = more green. 0 = off.", {.speed = 0.005f});
+        addNumber(k_page, "color_contrast", "Contrast", "Above 1, bright gets brighter and dark gets darker. Below 1, the picture gets flatter. 1 = off.", {.speed = 0.005f});
+        addNumber(k_page, "color_saturation", "Saturation", "How strong colours are. 0 = black and white, 1 = off.", {.speed = 0.005f});
+
+        addGroup(k_page, "Color: Shadows");
+        addColor(k_page, "color_shadows", "Shadows color", "Colours the dark parts of the picture, not only what lies in a shadow. They keep their brightness, so a dark and a bright red do the same. Pale colours are natural, strong ones look like a filter. White = off.");
+        addNumber(k_page, "color_shadows_brightness", "Shadows brightness", "How bright the dark parts are. 0 = black, 2 = twice as bright, 1 = off.", {.speed = 0.005f});
+        addNumber(k_page, "color_shadows_saturation", "Shadows saturation", "How strong colours are in the dark parts. 0 = black and white, 1 = off.", {.speed = 0.005f});
+
+        addGroup(k_page, "Color: Midtones");
+        addColor(k_page, "color_midtones", "Midtones color", "Colours the parts that are neither dark nor bright, most of a normal picture. They keep their brightness. White = off.");
+        addNumber(k_page, "color_midtones_brightness", "Midtones brightness", "How bright the parts in between are. 0 = black, 2 = twice as bright, 1 = off.", {.speed = 0.005f});
+        addNumber(k_page, "color_midtones_saturation", "Midtones saturation", "How strong colours are in the parts in between. 0 = black and white, 1 = off.", {.speed = 0.005f});
+
+        addGroup(k_page, "Color: Highlights");
+        addColor(k_page, "color_highlights", "Highlights color", "Colours the bright parts of the picture: sky, lamps, walls in the sun. They keep their brightness. White = off.");
+        addNumber(k_page, "color_highlights_brightness", "Highlights brightness", "How bright the bright parts are. 0 = black, 2 = twice as bright, 1 = off.", {.speed = 0.005f});
+        addNumber(k_page, "color_highlights_saturation", "Highlights saturation", "How strong colours are in the bright parts. 0 = black and white, 1 = off.", {.speed = 0.005f});
+
         addGroup(k_page, "Tonemap");
         addOptions(k_page, "tonemap", "Tonemap", "How very bright colours are brought onto the screen.", {"AgX", "PBR Neutral", "Clamp"});
 
@@ -469,10 +499,20 @@ namespace vlx::editor
             .setAdvanced().blockIf(needsProbes);
     }
 
+    void SettingsDialog::addScripts()
+    {
+        addOptions(Page::Scripts, "code_editor", "Code editor", "The program that opens your scripts: a new one from Play > New Script, and the place of an error you click in the Script Errors panel. Automatic takes VS Code if it is installed. System default takes the program this computer uses for .cpp files, it opens the file without your project and without the line.", {"Automatic", "VS Code", "System default"});
+    }
+
     void SettingsDialog::addShaders()
     {
         addToggle(Page::GameShaders, "compile_shaders_at_start", "Compile shaders at start", "The finished game makes the shaders of its first scene while it loads and keeps them on the computer. The first start takes some seconds longer, later starts do not. Off = the game starts at once and makes every shader when it is needed for the first time. Turn it off only when your game prepares its shaders itself with engine::Pipelines. The editor does not change.");
         addOptions(Page::GameShaders, "shader_not_ready", "Shader not ready while playing", "What happens when an object needs a shader that is not ready. Wait = the picture stops until it is ready, nothing pops up. Show later = the game goes on and the object appears when its shader is ready. The console names the material when it happens. Also used in Play, from the next time you press it. The code of a game can change it at any time.", {"Wait", "Show later"});
+    }
+
+    void SettingsDialog::addWorld()
+    {
+        addOptions(Page::GameWorld, "world_not_ready", "World not ready while playing", "What happens when the camera gets to a place whose objects are not loaded yet, for example right after a teleport. Wait = the game and its picture stop until everything close to the camera is there, so nobody falls through a missing floor. Show later = the game goes on and the objects appear when they are loaded. Also used in Play.", {"Wait", "Show later"});
     }
 
     void SettingsDialog::addDebugging()
@@ -652,15 +692,37 @@ namespace vlx::editor
         return row;
     }
 
+    SettingRow& SettingsDialog::addColor(Page page, std::string_view name, std::string title, std::string description)
+    {
+        const engine::Setting& setting = engine::getSetting(name);
+        SettingRow& row = bind(addRow(page, std::move(title), std::move(description)), page, setting);
+
+        auto& picker = row.getContent().add<ui::ColorPicker>();
+        picker.setStretch(1.0f);
+        picker.onChanged = [this, &row, &setting, page](ui::Color color)
+        {
+            edit(page, setting, engine::Setting::formatColor(toLinear(color)));
+            row.reportEdit();
+        };
+
+        row.onUpdate = [this, &picker, &setting, page]
+        {
+            if(const auto color = engine::Setting::readColor(std::get<std::string>(setting.read(getShown(page)))))
+                picker.setColor(toSrgb(*color));
+        };
+
+        return row;
+    }
+
     engine::SettingsLayer SettingsDialog::getLayer(Page page)
     {
-        const bool game = page == Page::GameLook || page == Page::GameQuality || page == Page::GameLightProbes || page == Page::GameShaders;
+        const bool game = page == Page::GameLook || page == Page::GameQuality || page == Page::GameLightProbes || page == Page::GameShaders || page == Page::GameWorld;
         return game ? engine::SettingsLayer::Project : engine::SettingsLayer::Person;
     }
 
     const engine::Settings& SettingsDialog::getShown(Page page) const
     {
-        return page == Page::GameQuality || page == Page::GameLightProbes || page == Page::GameShaders ? m_gameSettings : m_settings;
+        return page == Page::GameQuality || page == Page::GameLightProbes || page == Page::GameShaders || page == Page::GameWorld ? m_gameSettings : m_settings;
     }
 
     SettingRow& SettingsDialog::bind(SettingRow& row, Page page, const engine::Setting& setting)

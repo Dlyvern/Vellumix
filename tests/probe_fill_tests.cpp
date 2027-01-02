@@ -208,9 +208,11 @@ namespace vlx::tests
         CHECK(firstPhotos >= firstCount);
 
         const math::AABB changed{math::Vec3(14.0f, 0.0f, 14.0f), math::Vec3(18.0f, 3.0f, 18.0f)};
-        cache.forget(changed, k_spacing);
+        const std::vector<ProbeCache::Pictures> pictures = cache.forget(changed, k_spacing);
         const uint32_t forgotten = firstCount - cache.getCount();
         REQUIRE(forgotten > 0);
+        CHECK(pictures.size() == forgotten);
+        CHECK(std::ranges::all_of(pictures, [&](const ProbeCache::Pictures& taken) { return taken.words && taken.cell.isInside(changed, k_spacing); }));
 
         constexpr double k_laterTime = k_startTime + 60.0;
         fill.start(k_besideWall, {k_spacing}, k_detail, SceneLook(), k_laterTime);

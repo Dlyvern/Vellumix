@@ -9,4 +9,10 @@ namespace vlx::platform
         VLX_WARN("Opening a folder is not possible on Linux yet");
         return false;
     }
+
+    bool showInFolder(const std::filesystem::path&)
+    {
+        VLX_WARN("Showing a file in its folder is not possible on Linux yet");
+        return false;
+    }
 } //namespace vlx::platform

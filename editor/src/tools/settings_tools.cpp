@@ -53,6 +53,7 @@ namespace vlx::editor::tools
             {"bounced_light_quality", "high follows a ray for every pixel, medium for every fourth pixel, low for every sixteenth. Default high"},
             {"light_clustering", "Off makes every pixel check every visible light. Same picture, only for comparing speed"},
             {"model_detail", "When far away models switch to simpler versions, for the camera. full never does and draws every triangle, slow in big scenes. The others allow a difference of 0.5, 1 or 2 pixels. Default normal. The light probes have their own, probe_detail"},
+            {"far_detail", "How fine the far versions of cells that are not loaded are. full is as fine as model_detail asks for, the others allow 2, 4 or 8 times the difference: less video memory, rough edges in the distance. Default full. world_get shows how much memory they take"},
             {"max_fps", "0 is unlimited"},
             {"shadows", "Sun shadows on or off"},
             {"shadow_resolution", "Pixels per cascade side"},
@@ -66,7 +67,7 @@ namespace vlx::editor::tools
             {"contact_shadow_quality", "Places looked at on the way to the sun, for every pixel: at most 16, 32 or 64. Default high"},
             {"contact_shadow_length", "Metres, how long a contact shadow can get. Default 0.3"},
             {"fog_quality", "How fine the light in the fog is worked out. Lower is faster and needs less video memory, sun rays and lamp cones get softer edges. Only matters in a scene with a Fog, fog_set adds one. Default high"},
-            {"wind_shadow_quality", "How often the shadows of lamps, and of the sun in the fog, are drawn again while the wind moves the plants in them: every fourth frame, every second or every frame. Costs nothing without wind. Default high"},
+            {"wind_shadow_quality", "How often the shadows of lamps, and of the sun in the fog, are drawn again while plants move in the wind or a material moves its holes with Time: every fourth frame, every second or every frame. Costs nothing when nothing moves. Default high"},
             {"local_shadows", "Shadows of spot and point lights on or off"},
             {"local_shadow_resolution", "Pixels per tile side. 32 tiles are shared: a spot takes 1, a point light 6. Video memory: 32, 128 or 512 MB"},
             {"probes", "Default true. Off hides the light probes of every scene. They only work in a scene with a Light Probes component, light_probes_set adds one and holds spacing, detail and strengths. editor_status shows how many are ready"},
@@ -82,7 +83,9 @@ namespace vlx::editor::tools
             {"probe_reflections", "Shiny things softly reflect the room around them. Default true. Off means they reflect only the sky, so metal is black in rooms"},
             {"show_probes", "Draws every probe as a ball in its own light. Red is inside a wall and off, blue has not looked yet"},
             {"compile_shaders_at_start", "Only for the finished game, the editor does not change. true makes the shaders of the first scene while it loads, the default. false makes every shader when it is needed for the first time"},
-            {"shader_not_ready", "What happens in Play and in the finished game when an object needs a shader that is not ready. wait stops the picture until it is ready, the default. show_later goes on and the object appears when it is ready. In both cases log_read shows a warning with the name of the material. Counts from the next Play. While editing the editor always shows objects later"}
+            {"shader_not_ready", "What happens in Play and in the finished game when an object needs a shader that is not ready. wait stops the picture until it is ready, the default. show_later goes on and the object appears when it is ready. In both cases log_read shows a warning with the name of the material. Counts from the next Play. While editing the editor always shows objects later"},
+            {"world_distance", "Percent of the load distance of the scene that Play and the finished game use, default 100. world_get shows the load distance. Does nothing in a scene that loads everything"},
+            {"world_not_ready", "What happens in Play and in the finished game when the camera gets to a place whose objects are not loaded yet. wait stops the game and the picture until the objects close to the camera are there, the default. show_later goes on and the objects appear when they are loaded"}
         };
 
         tools.add({

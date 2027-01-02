@@ -1,21 +1,27 @@
 #include "engine/simulation.hpp"
 
+#include "life_spans.hpp"
+
 #include <algorithm>
+#include <utility>
 
 namespace vlx::engine
 {
-    void Simulation::start(Scene& scene, const script::ScriptRegistry& registry, InputMap& inputMap)
+    void Simulation::start(Scene& scene, const script::ScriptRegistry& registry, InputMap& inputMap, script::ScriptMaterials materials)
     {
+        m_scene = &scene;
         m_time = 0.0f;
         m_input.start(inputMap);
         m_physics.start(scene);
-        m_scripts.start(scene, registry, m_input);
+        m_gamePhysics.start(m_physics);
+        m_scripts.start(scene, registry, m_input, m_gamePhysics, std::move(materials));
     }
 
     void Simulation::stop()
     {
         m_scripts.stop();
         m_physics.stop();
+        m_scene = nullptr;
     }
 
     void Simulation::update(float deltaTime, const platform::Input& input)
@@ -34,7 +40,7 @@ namespace vlx::engine
         }
 
         m_physics.showBetweenSteps(getStepFraction());
-        m_scripts.update(frameTime);
+        finishFrame(frameTime);
     }
 
     void Simulation::step(const platform::Input& input)
@@ -43,7 +49,7 @@ namespace vlx::engine
         m_physics.showExact();
         fixedStep();
         m_time = k_fixedStep;
-        m_scripts.update(k_fixedStep);
+        finishFrame(k_fixedStep);
     }
 
     float Simulation::getStepFraction() const
@@ -62,5 +68,14 @@ namespace vlx::engine
         m_scripts.fixedUpdate(k_fixedStep);
         m_input.endFixedStep();
         m_physics.step(k_fixedStep);
+        m_scripts.tellTouches(m_physics.getTouchChanges());
+    }
+
+    void Simulation::finishFrame(float seconds)
+    {
+        m_scripts.update(seconds);
+
+        if(m_scene)
+            advanceLifeSpans(*m_scene, seconds);
     }
 } //namespace vlx::engine

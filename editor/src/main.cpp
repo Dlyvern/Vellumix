@@ -32,6 +32,7 @@
 #include "project_scripts.hpp"
 #include "selection_outline.hpp"
 #include "settings_files.hpp"
+#include "surface_picker.hpp"
 #include "tools/log_history.hpp"
 #include "tools/remote_control.hpp"
 #include "viewport_camera.hpp"
@@ -261,6 +262,7 @@ static int runEditor(const Arguments& arguments, const vlx::editor::tools::LogHi
         return 1;
 
     vlx::engine::SceneRenderer& sceneRenderer = renderer->getSceneRenderer();
+    sceneRenderer.setFarWorld(&models.getFarWorld());
     vlx::engine::Pipelines& pipelines = renderer->getPipelines();
     pipelines.prepareUnusedEffects();
     pipelines.setWhenMissing(vlx::engine::WhenMissing::ShowLater);
@@ -274,7 +276,7 @@ static int runEditor(const Arguments& arguments, const vlx::editor::tools::LogHi
     vlx::engine::World world;
     auto& scene = world.createScene("Main");
 
-    vlx::editor::PlaySession playSession(world, models, scriptRegistry, inputMap, scene);
+    vlx::editor::PlaySession playSession(world, models, assetDatabase, streamer, scriptRegistry, inputMap, scene);
 
     vlx::editor::EditorCamera editorCamera;
 
@@ -303,6 +305,14 @@ static int runEditor(const Arguments& arguments, const vlx::editor::tools::LogHi
     entityPicker->setScene(&scene);
     entityPicker->setCamera(&viewportCamera.getCamera());
     entityPicker->addPasses(*renderGraph, viewport);
+
+    auto surfacePicker = vlx::editor::SurfacePicker::create(*device);
+
+    if(!surfacePicker)
+        return 1;
+
+    surfacePicker->setCamera(&viewportCamera.getCamera());
+    surfacePicker->addPasses(*renderGraph, sceneRenderer.getDepthTarget());
 
     auto viewportCapture = vlx::editor::ViewportCapture::create(*device, swapchain->getImageFormat());
 
@@ -422,7 +432,7 @@ static int runEditor(const Arguments& arguments, const vlx::editor::tools::LogHi
 
             const bool isCompiling = editor->isCompilingShaders() || !pipelines.isReady() || device->getWaitingPipelineCount() > 0;
 
-            if(window->isFocused() || loadingCard || editor->isLoadingCells() || models.isLoading() || models.isSharpening() || isCompiling || editor->getLightProbeFill().isFilling() || (remoteControl && remoteControl->isBusy()))
+            if(window->isFocused() || loadingCard || editor->isLoadingCells() || playSession.isWaiting() || models.isLoading() || models.isSharpening() || models.getFarWorld().isBusy() || isCompiling || editor->getLightProbeFill().isFilling() || (remoteControl && remoteControl->isBusy()))
                 window->pollEvents();
             else
                 window->waitEvents(0.1);
@@ -432,7 +442,9 @@ static int runEditor(const Arguments& arguments, const vlx::editor::tools::LogHi
         const float dt = std::min(std::chrono::duration<float>(now - lastFrame).count(), 0.1f);
         lastFrame = now;
 
-        if(remoteControl && !defaultScenePending && !editor->isLoadingCells() && !models.isLoading() && !models.isSharpening() && !editor->isBuildingScripts() && pipelines.isReady())
+        const bool isLoading = editor->isPlaying() ? playSession.isWaiting() : editor->isLoadingCells() || models.isLoading() || models.isSharpening();
+
+        if(remoteControl && !defaultScenePending && !isLoading && !editor->isBuildingScripts() && pipelines.isReady())
         {
             vlx::core::CpuZone zone(profiler, "Remote control");
             remoteControl->poll();
@@ -468,9 +480,7 @@ static int runEditor(const Arguments& arguments, const vlx::editor::tools::LogHi
 
         {
             vlx::core::CpuZone zone(profiler, "Simulation");
-
-            if(sceneDt > 0.0f)
-                playSession.update(sceneDt, editor->getGameInput());
+            playSession.update(sceneDt, editor->getGameInput(), editorCamera.getCamera().getPosition());
         }
 
         {
@@ -481,6 +491,12 @@ static int runEditor(const Arguments& arguments, const vlx::editor::tools::LogHi
 
             if(const auto pick = editor->takePickRequest())
                 entityPicker->requestPick(pick->x, pick->y);
+
+            if(const auto surface = surfacePicker->takeResult())
+                editor->getDecalPlacer().finish(*surface);
+
+            if(const auto place = editor->getDecalPlacer().takeRequest())
+                surfacePicker->request(*place);
 
             const vlx::engine::Entity gameCamera = editor->getGameCamera();
 
@@ -513,6 +529,7 @@ static int runEditor(const Arguments& arguments, const vlx::editor::tools::LogHi
             sceneRenderer.setLightClustering(editor->getSettings().lightClustering);
             sceneRenderer.setSceneLoading(models.isLoading());
             sceneRenderer.setShadersLoading(editor->isCompilingShaders());
+            renderer->holdPicture(playSession.isWaiting());
             renderer->update(sceneDt);
 
             selectionOutline->setEntity(editor->getSelected());

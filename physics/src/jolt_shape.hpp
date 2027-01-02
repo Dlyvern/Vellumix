@@ -8,6 +8,7 @@
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 
+#include <cstdint>
 #include <span>
 
 namespace vlx::physics
@@ -21,6 +22,7 @@ namespace vlx::physics
     JPH::Ref<JPH::Shape> createJoltGeometry(const Shape& shape);
     JPH::ShapeRefC createJoltShape(std::span<const Shape> shapes);
 
+    uint32_t getShapeIndex(const JPH::Body& body, const JPH::SubShapeID& part);
     Surface getSurface(const JPH::Body& body, const JPH::SubShapeID& part);
 } //namespace vlx::physics
 

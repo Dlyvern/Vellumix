@@ -7,14 +7,19 @@
 
 #include <compare>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 namespace vlx::engine::assets
 {
+    using ShaderValue = std::variant<float, math::Vec3, AssetReference>;
+
     enum class ShaderNodeType
     {
         Surface,
@@ -23,7 +28,11 @@ namespace vlx::engine::assets
         Number,
         Multiply,
         Add,
-        Mix
+        Mix,
+        Time,
+        MoveTexture,
+        Noise,
+        EdgeGlow
     };
 
     enum class SurfaceInput : uint32_t
@@ -39,10 +48,32 @@ namespace vlx::engine::assets
         Opacity
     };
 
+    enum class TextureInput : uint32_t
+    {
+        Place
+    };
+
+    enum class TextureOutput : uint32_t
+    {
+        Color,
+        Red,
+        Green,
+        Blue,
+        Alpha
+    };
+
+    enum class MoveTextureInput : uint32_t
+    {
+        Sideways,
+        UpAndDown,
+        Repeat
+    };
+
     enum class ShaderValueType
     {
         Number,
-        Color
+        Color,
+        Place
     };
 
     enum class TextureContent
@@ -58,17 +89,8 @@ namespace vlx::engine::assets
         Unknown,
         Circle,
         ColorIntoNumber,
-        NotReady
-    };
-
-    struct ShaderPin
-    {
-        std::string_view key;
-        std::string_view name;
-        std::optional<ShaderValueType> type;
-        float normalValue{0.0f};
-        bool ready{true};
-        bool isShare{false};
+        NeedsPlace,
+        PlaceIntoOther
     };
 
     struct NumberRange
@@ -77,6 +99,19 @@ namespace vlx::engine::assets
         float max{1.0f};
 
         bool operator==(const NumberRange&) const = default;
+    };
+
+    struct ShaderPin
+    {
+        std::string_view key;
+        std::string_view name;
+        std::optional<ShaderValueType> type;
+        float normalValue{0.0f};
+        std::optional<NumberRange> range;
+        float dragSpeed{0.005f};
+
+        bool hasNumber() const;
+        NumberRange getRange() const;
     };
 
     struct ShaderNodeKind
@@ -97,11 +132,19 @@ namespace vlx::engine::assets
     {
         uint32_t id{0};
         ShaderNodeType type{ShaderNodeType::Surface};
+        std::string name;
         math::Vec2 place{0.0f};
         math::Vec3 color{1.0f};
         float number{1.0f};
         std::optional<AssetReference> texture;
         TextureContent content{TextureContent::Color};
+        std::map<uint32_t, float> inputNumbers;
+
+        void setInputNumber(uint32_t input, float value);
+        float getInputNumber(uint32_t input) const;
+
+        bool accepts(const ShaderValue& value) const;
+        void setValue(const ShaderValue& value);
 
         bool operator==(const ShaderNode&) const = default;
     };
@@ -132,17 +175,21 @@ namespace vlx::engine::assets
 
         uint32_t add(ShaderNode node);
         void remove(uint32_t id);
+        void setName(uint32_t id, std::string_view name);
         void join(const ShaderLine& line);
         void cut(const ShaderEnd& input);
 
         ShaderNode* find(uint32_t id);
         const ShaderNode* find(uint32_t id) const;
+        ShaderNode* findNamed(std::string_view name);
         const std::vector<ShaderNode>& getNodes() const;
         const std::vector<ShaderLine>& getLines() const;
 
         std::optional<ShaderEnd> findSource(const ShaderEnd& input) const;
         bool isJoined(SurfaceInput input) const;
         NumberRange findRange(const ShaderEnd& output) const;
+        float findSmallestRepeat(uint32_t texture) const;
+        std::optional<uint32_t> findCutOutTexture() const;
         LineProblem check(const ShaderLine& line) const;
 
         std::vector<uint32_t> sortUpTo(uint32_t id) const;
@@ -153,6 +200,7 @@ namespace vlx::engine::assets
 
     private:
         static ShaderValueType findType(const ShaderNode& node, uint32_t pin, const std::unordered_map<uint32_t, ShaderValueType>& results);
+        std::string makeFreeName(uint32_t id, std::string_view name) const;
 
         std::vector<ShaderNode> m_nodes;
         std::vector<ShaderLine> m_lines;

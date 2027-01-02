@@ -143,7 +143,7 @@ namespace vlx::engine
     bool GpuDrawList::cull(gpu::CommandList& commands, const RenderScene& scene, bool usesWind)
     {
         static_assert(offsetof(ViewGpuData, counter) == 192 && offsetof(ViewGpuData, detail) == 208 && sizeof(DetailLimit) == 20 && offsetof(ViewGpuData, eye) == 240 && offsetof(ViewGpuData, receivers) == 256 && offsetof(ReceiverMap, tiles) == 48 && sizeof(ViewGpuData) == 320, "ViewGpuData must match the View struct in cull_data.glsl");
-        static_assert(offsetof(CullGpuData, counts) == 72 && offsetof(CullGpuData, batchCount) == 88 && offsetof(CullGpuData, previousObjects) == 96 && offsetof(CullGpuData, commandsPerSlotGroup) == 152 && offsetof(CullGpuData, hasWind) == 168 && offsetof(CullGpuData, wind) == 176, "CullGpuData must match the Cull block in cull_data.glsl");
+        static_assert(offsetof(CullGpuData, counts) == 72 && offsetof(CullGpuData, batchCount) == 88 && offsetof(CullGpuData, previousObjects) == 96 && offsetof(CullGpuData, commandsPerSlotGroup) == 152 && offsetof(CullGpuData, hasWind) == 168 && offsetof(CullGpuData, wind) == 176 && offsetof(CullGpuData, ownBounds) == 184, "CullGpuData must match the Cull block in cull_data.glsl");
         static_assert(sizeof(BatchGpuData) == 24 && sizeof(VisibleItemGpuData) == 16 && sizeof(BatchDispatchGpuData) == 16 && sizeof(SlotMaskGpuData) == 16, "Triangle group data must match the structs in cull_data.glsl");
 
         const uint32_t viewCount = static_cast<uint32_t>(m_views.size());
@@ -176,7 +176,8 @@ namespace vlx::engine
         for(size_t i = 0; i < batches.size(); ++i)
         {
             const BatchSpace& place = m_space.batches[i];
-            batchData[i] = {batches[i].geometry->getGroupsAddress(), batches[i].firstItem, place.firstSlotGroup, place.slotLimit, place.firstCommand};
+            const GeometryBuffer* geometry = batches[i].findGeometry();
+            batchData[i] = {geometry ? geometry->getGroupsAddress() : 0, batches[i].firstItem, place.firstSlotGroup, place.slotLimit, place.firstCommand};
         }
 
         const uint64_t buffer = m_buffer->getDeviceAddress();
@@ -208,6 +209,7 @@ namespace vlx::engine
         data.slotGroupsPerView = m_space.slotGroupCount;
         data.wind = usesWind ? scene.getWindAddress() : 0;
         data.hasWind = data.wind != 0 ? 1 : 0;
+        data.ownBounds = scene.getOwnBoundsAddress();
 
         std::memcpy(viewMemory.data, m_views.data(), viewMemory.size);
         std::memcpy(cullMemory.data, &data, sizeof(data));
@@ -253,14 +255,16 @@ namespace vlx::engine
         }
     }
 
-    bool GpuDrawList::record(gpu::CommandList& commands, const RenderScene& scene, uint32_t view, const math::Mat4& viewProjection, const MeshPipelines& pipelines, uint64_t sceneData, const ProgramPipelines* programs) const
+    bool GpuDrawList::record(gpu::CommandList& commands, const RenderScene& scene, uint32_t view, const math::Mat4& viewProjection, const ProgramPipelines& pipelines, uint64_t sceneData) const
     {
+        static_assert(offsetof(CutOutPushConstants, boxValues) == 104 && offsetof(CutOutPushConstants, viewer) == 112 && sizeof(CutOutPushConstants) == 128, "CutOutPushConstants must match the push block in cutout_pass.glsl");
+
         if(!m_culled)
             return false;
 
-        const MeshPushConstants push = scene.makePushConstants(viewProjection, sceneData);
+        const CutOutPushConstants push{scene.makePushConstants(viewProjection, sceneData), scene.getBoxValuesAddress(), m_views[view].detail.viewer, scene.getMaterialTime()};
         const std::span<const DrawBatch> batches = scene.getBatches();
-        const bool drawsAllSides = pipelines.opaque.cullMode == gpu::CullMode::None;
+        const bool drawsAllSides = pipelines.getNormal().opaque.cullMode == gpu::CullMode::None;
         const gpu::GraphicsPipelineDesc* bound = nullptr;
         const DrawBatch* previous = nullptr;
 
@@ -271,8 +275,7 @@ namespace vlx::engine
             if(batch.itemCount == 0)
                 continue;
 
-            const MeshPipelines& batchPipelines = programs ? programs->get(batch.program) : pipelines;
-            const gpu::GraphicsPipelineDesc& pipeline = batchPipelines.get(batch.masked, batch.subsurface, batch.sways);
+            const gpu::GraphicsPipelineDesc& pipeline = pipelines.get(batch.program).get(batch.masked, batch.subsurface, batch.sways, batch.ground);
             const bool changesPipeline = bound != &pipeline;
 
             if(changesPipeline)

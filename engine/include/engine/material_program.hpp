@@ -12,7 +12,9 @@ namespace vlx::engine
     {
         std::string setup;
         size_t valueCount{0};
+        bool moves{false};
         gpu::Shader preview;
+        gpu::Shader cutOut;
     };
 } //namespace vlx::engine
 

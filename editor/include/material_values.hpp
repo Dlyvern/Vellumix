@@ -46,6 +46,7 @@ namespace vlx::editor
         PropertyList& addSection(std::string title);
         PropertyRow& addColor(PropertyList& list, std::string name);
         PropertyRow& addShare(PropertyList& list, std::string name, Member<float> member, std::string suffix = {});
+        PropertyRow& addDecalChange(PropertyList& list, std::string name, bool engine::assets::DecalChanges::* part);
         void addTexturedShare(PropertyList& list, std::string name, Member<float> member, MaterialNode ownTexture, engine::assets::SurfaceInput input, const std::string& text);
 
         template<typename T>

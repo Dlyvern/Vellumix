@@ -1,5 +1,7 @@
 #include "material_values.hpp"
 
+#include "surface_numbers.hpp"
+
 #include "vellumix/math/math.hpp"
 #include "vellumix/ui/label.hpp"
 #include "vellumix/ui/scroll_area.hpp"
@@ -12,6 +14,7 @@
 namespace vlx::editor
 {
     using engine::assets::AlphaMode;
+    using engine::assets::DecalChanges;
     using engine::assets::MaterialFile;
 
     using engine::assets::ShaderNode;
@@ -73,21 +76,45 @@ namespace vlx::editor
     {
         const auto isCutOut = [this] { return m_document.getMaterial().surface == AlphaMode::Mask; };
         const auto isTranslucent = [this] { return m_document.getMaterial().surface == AlphaMode::Translucent; };
+        const auto isDecal = [this] { return m_document.getMaterial().surface == AlphaMode::Decal; };
+        const auto isMesh = [isDecal] { return !isDecal(); };
 
         PropertyList& surface = addSection("Surface");
 
-        surface.addOptions("Surface", {"Solid", "Cut-out", "Translucent"},
+        surface.addOptions("Surface", {"Solid", "Cut-out", "Translucent", "Decal"},
             [this] { return static_cast<size_t>(m_document.getMaterial().surface); },
-            [this](size_t index) { change("Change Surface", &MaterialFile::surface, static_cast<AlphaMode>(index)); })
-            .describe("Cut-out leaves holes where the color texture is see-through, for example in leaves and fences.\nTranslucent lets you look through the whole surface, for example for glass, water and clear plastic.");
+            [this](size_t index)
+            {
+                MaterialFile material = m_document.getMaterial();
+                material.setSurface(static_cast<AlphaMode>(index));
+                m_document.change("Change Surface", material);
+            })
+            .describe("Cut-out leaves holes where the color texture is see-through, for example in leaves and fences. Boxes can make the holes too, with the Cut-out input.\nTranslucent lets you look through the whole surface, for example for glass, water and clear plastic.\nDecal is a picture on walls and floors, for example dirt, a poster or a bullet hole. It needs an entity with a Decal component.");
 
         addShare(surface, "Cut-out below", &MaterialFile::alphaCutoff)
-            .describe("Everything in the texture that is more see-through than this becomes a hole")
+            .describe("Everything in the texture that is more see-through than this becomes a hole.\nWith a line into Cut-out it counts for that line: where it brings less than this, there is a hole.")
             .showIf(isCutOut);
 
         addShare(surface, "Opacity", &MaterialFile::opacity)
             .describe("How much of the color covers what is behind. 0 = only a clear film that reflects, 1 = nothing shines through.")
             .showIf([this, isTranslucent] { return isTranslucent() && !isJoined(SurfaceInput::Opacity); });
+
+        addShare(surface, "Opacity", &MaterialFile::opacity)
+            .describe("How much the decal covers what is under it. 0 = invisible, 1 = covers it completely.\nThe alpha of the color texture gives the decal its shape, both are multiplied.")
+            .showIf([this, isDecal] { return isDecal() && !isJoined(SurfaceInput::Opacity); });
+
+        addDecalChange(surface, "Change color", &DecalChanges::color)
+            .describe("The color of the decal covers the color of the wall")
+            .showIf(isDecal);
+        addDecalChange(surface, "Change normal", &DecalChanges::normal)
+            .describe("The bumps of the decal replace the bumps of the wall. They come from the normal texture, without one the wall keeps its own.")
+            .showIf(isDecal);
+        addDecalChange(surface, "Change roughness", &DecalChanges::roughness)
+            .describe("The wall gets the roughness, metallic and occlusion of the decal. Off = it shines as before.")
+            .showIf(isDecal);
+        addDecalChange(surface, "Change glow", &DecalChanges::glow)
+            .describe("The decal shines by itself, for example a neon sign or hot metal. Color and strength are below in \"Glow\".\nIt does not light up what is around it, put a lamp next to it for that.")
+            .showIf(isDecal);
 
         surface.addColor("Tint", [this] { return m_document.getMaterial().tint; }, [this](math::Vec3 color) { change("Change Tint", &MaterialFile::tint, color); })
             .describe("The color that light gets on its way through. White is clear glass, green is a green bottle.")
@@ -108,7 +135,8 @@ namespace vlx::editor
         surface.addCheckbox("Two-sided",
             [this] { return m_document.getMaterial().doubleSided; },
             [this](bool isTwoSided) { change("Change Two-sided", &MaterialFile::doubleSided, isTwoSided); })
-            .describe("Shows the surface from behind too, for example for leaves, curtains and paper");
+            .describe("Shows the surface from behind too, for example for leaves, curtains and paper")
+            .showIf(isMesh);
 
         addColor(surface, "Base color")
             .describe("The color of the surface. A line into \"Base color\" replaces it.")
@@ -129,8 +157,11 @@ namespace vlx::editor
 
         PropertyList& glow = addSection("Glow");
 
-        glow.addText([] { return std::string("Comes from the line into \"Glow\""); })
-            .showIf([this] { return isJoined(SurfaceInput::Glow); });
+        const auto isGlowUsed = [this] { return isSurfaceInputUsed(m_document.getMaterial(), SurfaceInput::Glow); };
+        const auto hasGlowNumbers = [this, isGlowUsed] { return isGlowUsed() && !isJoined(SurfaceInput::Glow); };
+
+        glow.addText([isGlowUsed] { return std::string(isGlowUsed() ? "Comes from the line into \"Glow\"" : "Switch on \"Change glow\" above"); })
+            .showIf([hasGlowNumbers] { return !hasGlowNumbers(); });
 
         glow.addColor("Glow color",
             [this] { return m_document.getGlow().color; },
@@ -140,26 +171,31 @@ namespace vlx::editor
                 m_document.setGlow({color, strength > 0.0f ? strength : 1.0f});
             })
             .describe("The color of the light that the surface sends out")
-            .showIf([this] { return !isJoined(SurfaceInput::Glow); });
+            .showIf(hasGlowNumbers);
 
         glow.addNumber("Glow strength", {.min = 0.0f, .max = MaterialDocument::Glow::k_strongest, .speed = 0.01f, .growing = true},
             [this] { return m_document.getGlow().strength; },
             [this](float strength) { m_document.setGlow({m_document.getGlow().color, strength}); })
             .describe("How bright the surface glows. 0 = off.")
-            .showIf([this] { return !isJoined(SurfaceInput::Glow); });
+            .showIf(hasGlowNumbers);
 
         PropertyList& plants = addSection("Leaves and cloth");
 
+        plants.addText([] { return std::string("Not for decals"); })
+            .showIf(isDecal);
+
         addShare(plants, "Subsurface", &MaterialFile::subsurface)
             .describe("Light from behind shines through, for example in leaves, curtains and paper. 0 is off, a leaf is about 0.5.")
-            .showIf([this] { return !isJoined(SurfaceInput::Subsurface); });
+            .showIf([this, isMesh] { return isMesh() && !isJoined(SurfaceInput::Subsurface); });
 
         plants.addColor("Subsurface color", [this] { return m_document.getMaterial().subsurfaceColor; }, [this](math::Vec3 color) { change("Change Subsurface Color", &MaterialFile::subsurfaceColor, color); })
             .describe("The color that the light gets on its way through")
-            .enableIf([this] { return m_document.getMaterial().subsurface > 0.0f || isJoined(SurfaceInput::Subsurface); });
+            .enableIf([this] { return m_document.getMaterial().subsurface > 0.0f || isJoined(SurfaceInput::Subsurface); })
+            .showIf(isMesh);
 
         addShare(plants, "Flutter", &MaterialFile::flutter)
-            .describe("How much the surface trembles in the wind, for leaves and grass. 0 is off, leaves are about 0.5.\nYou see it in the scene, not on the ball. The scene needs a Wind component.");
+            .describe("How much the surface trembles in the wind, for leaves and grass. 0 is off, leaves are about 0.5.\nYou see it in the scene, not on the ball. The scene needs a Wind component.")
+            .showIf(isMesh);
     }
 
     void MaterialValues::showColor()
@@ -227,6 +263,18 @@ namespace vlx::editor
         return list.addNumber(std::move(name), {.min = 0.0f, .max = 1.0f, .speed = 0.005f, .suffix = std::move(suffix)},
             [this, member] { return m_document.getMaterial().*member; },
             [this, member, label](float share) { change(label, member, share); });
+    }
+
+    PropertyRow& MaterialValues::addDecalChange(PropertyList& list, std::string name, bool DecalChanges::* part)
+    {
+        return list.addCheckbox(std::move(name),
+            [this, part] { return m_document.getMaterial().decalChanges.*part; },
+            [this, part](bool isChanged)
+            {
+                DecalChanges changes = m_document.getMaterial().decalChanges;
+                changes.*part = isChanged;
+                change("Change Decal", &MaterialFile::decalChanges, changes);
+            });
     }
 
     void MaterialValues::addTexturedShare(PropertyList& list, std::string name, Member<float> member, MaterialNode ownTexture, SurfaceInput input, const std::string& text)

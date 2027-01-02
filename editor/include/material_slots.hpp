@@ -31,16 +31,26 @@ namespace vlx::editor
         std::function<void(const std::filesystem::path&)> onOpened;
 
     private:
+        struct Slot
+        {
+            engine::MaterialId modelMaterial;
+            std::string name;
+            std::string label;
+            std::string hint;
+            std::string emptyText;
+            std::string resetHint;
+        };
+
         void showMesh(engine::MeshId id);
-        void addRow(engine::MaterialId modelMaterial, const std::string& name, bool isPrimitive);
+        void addRow(const Slot& slot);
 
         engine::Entity getEntity() const;
         const engine::assets::AssetReference* findChoice(const std::string& name) const;
-        std::optional<std::filesystem::path> findFile(engine::MaterialId modelMaterial, const std::string& name) const;
-        std::optional<std::filesystem::path> findModelFile(engine::MaterialId modelMaterial) const;
-        std::string getText(engine::MaterialId modelMaterial, const std::string& name, bool isPrimitive) const;
+        std::optional<std::filesystem::path> findFile(const Slot& slot) const;
+        std::optional<std::filesystem::path> findModelFile(const Slot& slot) const;
+        std::string getText(const Slot& slot) const;
 
-        void choose(engine::MaterialId modelMaterial, const std::string& name, const std::filesystem::path& file);
+        void choose(const Slot& slot, const std::filesystem::path& file);
         void reset(const std::string& name);
 
         SceneSelection& m_selection;

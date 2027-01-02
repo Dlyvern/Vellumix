@@ -9,6 +9,7 @@
 #include "vellumix/graph/render_graph.hpp"
 #include "vellumix/graph/render_graph_pass.hpp"
 #include "vellumix/platform/diagnostics.hpp"
+#include "vellumix/platform/file_dialog.hpp"
 #include "vellumix/platform/process.hpp"
 #include "vellumix/platform/user_directory.hpp"
 #include "vellumix/platform/window.hpp"
@@ -23,6 +24,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -45,6 +48,19 @@ namespace
         const std::filesystem::path directory = vlx::platform::getUserConfigDirectory();
         return directory.empty() ? directory : directory / "Vellumix" / "Folio" / fileName;
     }
+
+    bool addProjects(vlx::folio::ProjectList& projects, std::span<const std::string> files)
+    {
+        bool added = !files.empty();
+
+        for(const std::string& file : files)
+        {
+            vlx::project::Project project;
+            added &= vlx::project::loadProject(vlx::core::fromUtf8(file), project) && projects.add(project);
+        }
+
+        return added;
+    }
 } //namespace
 
 int main(int argc, char** argv)
@@ -60,10 +76,14 @@ int main(int argc, char** argv)
     vlx::folio::ProjectList projects(getConfigPath("projects.json"));
     projects.load();
 
+    const std::vector<std::string> arguments = vlx::platform::getArguments(argc, argv);
+
+    if(!arguments.empty() && arguments.front() == "--add")
+        return addProjects(projects, std::span(arguments).subspan(1)) ? 0 : 1;
+
     vlx::folio::SettingsFile settings(getConfigPath("settings.json"));
     settings.load();
 
-    const std::vector<std::string> arguments = vlx::platform::getArguments(argc, argv);
     vlx::project::Project startProject;
     const bool startProjectFailed = !arguments.empty() && !vlx::project::loadProject(vlx::core::fromUtf8(arguments.front()), startProject);
 
@@ -144,6 +164,22 @@ int main(int argc, char** argv)
     {
         opened = true;
     };
+
+    bool addRequested = false;
+    page.onAddRequested = [&addRequested]
+    {
+        addRequested = true;
+    };
+
+    std::optional<std::filesystem::path> folderRequested;
+    page.onFolderRequested = [&folderRequested](const std::filesystem::path& startFolder)
+    {
+        folderRequested = startFolder;
+    };
+
+    const vlx::platform::FileDialog folderDialog("Choose a folder");
+    vlx::platform::FileDialog projectDialog("Add a project");
+    projectDialog.setFileType("Vellumix projects", {std::string(vlx::project::k_projectExtension)});
 
     if(startProjectFailed)
         page.setMessage("Could not read the project file Folio was started with");
@@ -228,6 +264,18 @@ int main(int argc, char** argv)
             const float windowScale = static_cast<float>(windowWidth) / static_cast<float>(k_width);
             titleBar.update(windowScale);
             root.handleInput(window->getInput(), windowScale);
+        }
+
+        if(std::exchange(addRequested, false))
+        {
+            if(const auto file = projectDialog.open(*window))
+                page.addExisting(*file);
+        }
+
+        if(const auto startFolder = std::exchange(folderRequested, std::nullopt))
+        {
+            if(const auto folder = folderDialog.openFolder(*window, *startFolder))
+                page.setChosenFolder(*folder);
         }
 
         const bool focused = window->isFocused();

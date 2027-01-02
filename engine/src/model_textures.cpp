@@ -227,9 +227,19 @@ namespace vlx::engine
         m_readBytes = 0;
     }
 
+    bool ModelTextures::alwaysStreams() const
+    {
+        return m_materialTextures.getPurpose() == MaterialTextures::Purpose::FarMeshes;
+    }
+
+    bool ModelTextures::isStreaming() const
+    {
+        return m_streamedTextures && (m_streamedTextures->isEnabled() || alwaysStreams());
+    }
+
     bool ModelTextures::startsSmall(size_t index) const
     {
-        return m_streamedTextures && m_streamedTextures->isEnabled() && m_longerSides[index] == 0;
+        return isStreaming() && m_longerSides[index] == 0;
     }
 
     void ModelTextures::stream(size_t index, TextureId texture, assets::TextureFile file)
@@ -237,12 +247,12 @@ namespace vlx::engine
         const bool isCutout = m_imports[index]->kind == assets::TextureKind::Cutout || m_hasAlpha[index];
 
         m_streamed[index] = true;
-        m_streamedTextures->add({texture, std::move(file), m_longerSides[index], m_imports[index]->maximumSize, getSources()[index].srgb, isCutout, m_materialTextures.isAlwaysFullSize(index)});
+        m_streamedTextures->add({texture, std::move(file), m_longerSides[index], m_imports[index]->maximumSize, getSources()[index].srgb, isCutout, m_materialTextures.isAlwaysFullSize(index), alwaysStreams()});
     }
 
     void ModelTextures::startReading()
     {
-        if(m_streamedTextures && m_streamedTextures->isEnabled() && !m_smallVersions.empty())
+        if(isStreaming() && !m_smallVersions.empty())
             return;
 
         while(!m_waiting.empty() && m_reading.size() < m_threadPool.getThreadCount())
@@ -250,7 +260,7 @@ namespace vlx::engine
             const size_t index = m_waiting.front();
             m_waiting.pop_front();
 
-            const bool saves = m_materialTextures.getPurpose() == MaterialTextures::Purpose::Scene || !m_materialTextures.isCombined(index);
+            const bool saves = m_materialTextures.getPurpose() != MaterialTextures::Purpose::Preview || !m_materialTextures.isCombined(index);
 
             assets::TextureImport settings = *m_imports[index];
             settings.maximumSize = std::min(settings.maximumSize, m_maximumSize);
@@ -548,6 +558,7 @@ namespace vlx::engine
         Material material;
         material.name = data.name;
         material.source = used.source;
+        material.isForFarMeshes = m_materialTextures.getPurpose() == MaterialTextures::Purpose::FarMeshes;
         material.baseColorFactor = data.baseColor;
         material.alphaMode = settings.alphaMode.value_or(guessAlphaMode(data));
         material.alphaCutoff = data.alphaCutoff;
@@ -556,6 +567,7 @@ namespace vlx::engine
         material.tint = used.tint;
         material.refraction = used.refraction;
         material.thickness = used.thickness;
+        material.decalChanges = used.decalChanges;
         material.subsurface = settings.subsurface;
         material.subsurfaceColor = settings.subsurfaceColor;
         material.flutter = settings.flutter;
@@ -603,6 +615,7 @@ namespace vlx::engine
         {
             ShaderValue& value = material.shaderValues.emplace_back();
             value.value = box.value;
+            value.smallestRepeat = box.smallestRepeat;
 
             if(box.texture)
                 value.texture = *box.texture < textureCount ? model.textures[*box.texture] : TextureId{};

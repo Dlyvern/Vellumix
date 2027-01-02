@@ -14,6 +14,7 @@
 #include "engine/assets/asset_id.hpp"
 #include "engine/game_packer.hpp"
 #include "engine/saved_light.hpp"
+#include "engine/script/script_registry.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
 #include "vellumix/project/project.hpp"
@@ -33,7 +34,7 @@ namespace vlx::editor
     class BuildGameDialog : public ui::Dialog
     {
     public:
-        BuildGameDialog(core::ThreadPool& threadPool, engine::assets::AssetDatabase& database, AssetPictures& pictures, const SceneDocument& document, const SceneShaders& shaders);
+        BuildGameDialog(core::ThreadPool& threadPool, engine::assets::AssetDatabase& database, AssetPictures& pictures, const SceneDocument& document, const SceneShaders& shaders, const engine::script::ScriptRegistry& registry);
 
         void setScripts(const ProjectScripts* scripts);
 
@@ -51,6 +52,7 @@ namespace vlx::editor
         ProjectLibraries::Built showScripts();
         void showSavedLight();
         void showMessages(std::string note, ui::TextStyle style, std::string details = {}, std::string warning = {});
+        void showExtras(const engine::PackContents& contents);
         void showCustomShaders(const engine::PackContents& contents);
         void showProgress(bool visible);
         void updateOpenFolder();
@@ -67,6 +69,7 @@ namespace vlx::editor
         engine::assets::AssetDatabase& m_database;
         const SceneDocument& m_document;
         const SceneShaders& m_shaders;
+        const engine::script::ScriptRegistry& m_registry;
         project::Project* m_project{nullptr};
         const ProjectScripts* m_projectScripts{nullptr};
         ProjectScripts::State m_shownState{ProjectScripts::State::None};
@@ -87,6 +90,7 @@ namespace vlx::editor
         ui::Widget* m_messages{nullptr};
         ui::Label* m_note{nullptr};
         ui::Label* m_details{nullptr};
+        ui::Label* m_extras{nullptr};
         ui::Label* m_customShaders{nullptr};
         ui::Label* m_warning{nullptr};
         ui::Widget* m_progressArea{nullptr};

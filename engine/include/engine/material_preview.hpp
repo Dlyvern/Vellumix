@@ -5,6 +5,7 @@
 #include "engine/assets/asset_database.hpp"
 #include "engine/assets/material_file.hpp"
 #include "engine/assets/texture_data.hpp"
+#include "engine/material_clock.hpp"
 #include "engine/material_program.hpp"
 #include "engine/model_loader.hpp"
 #include "engine/tonemapper.hpp"
@@ -56,6 +57,7 @@ namespace vlx::engine
         void setSize(gpu::Extent2D size);
         void setMaximumTextureSize(uint32_t size);
 
+        void advance(float seconds);
         void update();
 
         bool isComplete() const;
@@ -67,7 +69,6 @@ namespace vlx::engine
         friend class MaterialPreviewRenderer;
 
         assets::MaterialFiles applyProgram(const assets::MaterialFile& material, std::shared_ptr<const MaterialProgram> program);
-        void setProgram(std::shared_ptr<const MaterialProgram> program);
 
         gpu::Device& m_device;
         core::ThreadPool& m_threadPool;
@@ -77,6 +78,7 @@ namespace vlx::engine
         Model m_model;
         std::unique_ptr<ModelTextures> m_textures;
         std::shared_ptr<const MaterialProgram> m_program;
+        MaterialClock m_clock;
         PreviewLook m_look;
         gpu::Extent2D m_size;
         uint32_t m_maximumTextureSize{assets::k_fullSize};

@@ -1,5 +1,6 @@
 #include "engine/tonemapper.hpp"
 
+#include "color_grading.hpp"
 #include "local_exposure.hpp"
 
 #include "vellumix/gpu/shader_file.hpp"
@@ -7,6 +8,7 @@
 #include "vellumix/math/math.hpp"
 
 #include <cstddef>
+#include <cstring>
 #include <optional>
 #include <utility>
 
@@ -21,10 +23,12 @@ namespace vlx::engine
             uint32_t writeLuma{0};
             uint32_t padding{0};
             LocalExposure::GpuData localExposure;
+            uint64_t colorGrading{0};
         };
 
         static_assert(offsetof(PushConstants, localExposure) == 16);
-        static_assert(sizeof(PushConstants) == 48);
+        static_assert(offsetof(PushConstants, colorGrading) == 48);
+        static_assert(sizeof(PushConstants) == 56);
 
         struct StretchConstants
         {
@@ -115,6 +119,11 @@ namespace vlx::engine
         m_localExposure = localExposure;
     }
 
+    void Tonemapper::setColorGrading(const ColorGradingSettings& settings)
+    {
+        m_colorGrading = settings;
+    }
+
     void Tonemapper::render(gpu::CommandList& commands)
     {
         constexpr gpu::Extent2D k_unused{1, 1};
@@ -135,6 +144,7 @@ namespace vlx::engine
         push.inputTexture = m_graph->getTextureIndex(m_input);
         push.curve = static_cast<uint32_t>(m_curve);
         push.writeLuma = m_fxaa ? 1u : 0u;
+        push.colorGrading = writeColorGrading(commands);
 
         if(m_localExposure)
             push.localExposure = m_localExposure->describe();
@@ -162,6 +172,21 @@ namespace vlx::engine
             commands.transition(m_graph->getTexture(m_stretchInput), gpu::TextureState::Sampled);
             draw(commands, m_output, m_stretchPipeline, &stretch, sizeof(stretch));
         }
+    }
+
+    uint64_t Tonemapper::writeColorGrading(gpu::CommandList& commands) const
+    {
+        if(!m_colorGrading.changesPicture())
+            return 0;
+
+        const gpu::FrameMemory memory = commands.allocateFrameMemory(sizeof(ColorGrading), 16);
+
+        if(!memory.valid())
+            return 0;
+
+        const ColorGrading grading = ColorGrading::make(m_colorGrading);
+        std::memcpy(memory.data, &grading, sizeof(grading));
+        return memory.deviceAddress;
     }
 
     bool Tonemapper::draw(gpu::CommandList& commands, graph::TargetHandle target, const gpu::GraphicsPipelineDesc& pipeline, const void* push, uint32_t pushSize) const

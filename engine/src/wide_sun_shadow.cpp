@@ -153,10 +153,15 @@ namespace vlx::engine
         if(!strip.shadow.isDrawn() || !coversVisibleAir(strip))
             return true;
 
-        const bool followsWind = m_coverage == Coverage::VisibleAir || !scene.hasWind();
+        const bool followsHoles = m_coverage == Coverage::VisibleAir;
+        const bool followsWind = followsHoles || !scene.hasWind();
         const bool isItsTurn = index * m_windInterval / k_stripCount == m_frame % m_windInterval;
 
-        return followsWind && isItsTurn && strip.shadow.hasOutdatedPlants(scene, makeStripFrustum(index, 1));
+        if(!isItsTurn)
+            return false;
+
+        const math::Frustum area = makeStripFrustum(index, 1);
+        return (followsWind && strip.shadow.hasOutdatedPlants(scene, area)) || (followsHoles && strip.shadow.hasOutdatedHoles(scene, area));
     }
 
     void WideSunShadow::findRuns(const RenderScene& scene)
@@ -171,7 +176,7 @@ namespace vlx::engine
             if(!isOutdated(i, scene))
                 continue;
 
-            const bool onlyVisibleAir = m_coverage == Coverage::VisibleAir && m_strips[i].shadow.mayHoldPlants();
+            const bool onlyVisibleAir = m_coverage == Coverage::VisibleAir && m_strips[i].shadow.mayMove();
             const bool continuesRun = !m_runs.empty() && m_runs.back().firstStrip + m_runs.back().stripCount == i && m_runs.back().onlyVisibleAir == onlyVisibleAir;
 
             if(!continuesRun)
@@ -186,7 +191,7 @@ namespace vlx::engine
         findRuns(scene);
 
         const math::Vec4 eye(m_sunDirection, 0.0f);
-        const DetailLimit limit{.error = m_texelSize};
+        const DetailLimit limit{.viewer = getSunPosition(m_sunDirection), .error = m_texelSize};
 
         for(Run& run : m_runs)
         {
@@ -207,7 +212,7 @@ namespace vlx::engine
         return makeSunFrustum(crop * m_matrix);
     }
 
-    void WideSunShadow::render(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList, const MeshPipelines& pipelines)
+    void WideSunShadow::render(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList, const ProgramPipelines& pipelines)
     {
         if(m_runs.empty())
             return;
@@ -240,7 +245,7 @@ namespace vlx::engine
             for(Strip& strip : std::span(m_strips).subspan(run.firstStrip, run.stripCount))
             {
                 strip.casters = run.onlyVisibleAir ? std::optional(m_airCasters) : std::nullopt;
-                strip.shadow.finishDrawing(succeeded, scene.getWindRevision());
+                strip.shadow.finishDrawing(succeeded, scene);
             }
         }
 

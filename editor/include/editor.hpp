@@ -1,6 +1,7 @@
 #ifndef VLX_EDITOR_EDITOR_HPP
 #define VLX_EDITOR_EDITOR_HPP
 
+#include "decal_placer.hpp"
 #include "editor_settings.hpp"
 #include "editor_ui.hpp"
 #include "history/history.hpp"
@@ -11,6 +12,7 @@
 #include "scene_selection.hpp"
 #include "shader/scene_shaders.hpp"
 #include "stats_data.hpp"
+#include "vs_code.hpp"
 
 #include "engine/asset_store.hpp"
 #include "engine/assets/asset_database.hpp"
@@ -95,6 +97,7 @@ namespace vlx::editor
         const SceneDocument& getDocument() const;
         history::History& getHistory();
         LightProbeFill& getLightProbeFill();
+        DecalPlacer& getDecalPlacer();
         EditorUi& getUi();
 
         bool importModel(const std::filesystem::path& path);
@@ -104,7 +107,10 @@ namespace vlx::editor
         bool isCompilingShaders() const;
         bool isBuildingScripts() const;
         bool isLoadingCells() const;
+        bool isLoadingFarVersions() const;
+        bool isLoadingModels() const;
         bool arePipelinesReady() const;
+        const engine::PlayedWorld* getPlayedWorld() const;
         const engine::TextureStreamingStats& getTextureStreamingStats() const;
 
         void openDefaultScene();
@@ -129,10 +135,13 @@ namespace vlx::editor
         bool importModel(const std::filesystem::path& path, engine::ModelLoader::AddedCallback onAdded);
 
         void connectUi();
+        void openSource(const std::filesystem::path& file, uint32_t line = 0);
         void addChosenModel(const std::filesystem::path& path);
         void updatePlay();
         void requestPlay();
         void togglePlay();
+        void updatePlayedWorld();
+        void removeLost();
         void updateMouseLock();
         void applySceneReplaced();
         void openLightProbes();
@@ -155,6 +164,7 @@ namespace vlx::editor
         EditorSettings m_settings;
         bool m_settingsChanged{false};
         SceneSelection m_selection;
+        DecalPlacer m_decalPlacer;
         history::History m_history;
         history::History m_editHistory;
         StatsData m_statsData;
@@ -162,12 +172,16 @@ namespace vlx::editor
         LightProbeFill m_probeFill;
         SceneShaders m_sceneShaders;
         uint64_t m_shaderRevision{0};
+        VsCode m_vsCode;
+        const project::Project* m_project{nullptr};
         std::unique_ptr<EditorUi> m_ui;
         std::string m_title;
 
         engine::SceneRenderer* m_sceneRenderer{nullptr};
         engine::Pipelines* m_pipelines{nullptr};
         PlaySession* m_playSession{nullptr};
+        const engine::Camera* m_camera{nullptr};
+        uint64_t m_playedRevision{0};
         ProjectScripts* m_scripts{nullptr};
         bool m_playToggled{false};
         bool m_playWanted{false};
@@ -179,7 +193,6 @@ namespace vlx::editor
         bool m_focusAfterPick{false};
         std::optional<Visit> m_visit;
         bool m_wasFocused{false};
-        bool m_wasComplete{true};
     };
 } //namespace vlx::editor
 

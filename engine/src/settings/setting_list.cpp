@@ -55,9 +55,11 @@ namespace vlx::engine
             {"Detail", SettingScope::Everywhere, "detail_level",
             {
                 Setting::options("model_detail", k_details, [](auto& s) -> auto& { return s.modelDetail; }, "When far away models switch to simpler versions. full = never, slow in big scenes."),
+                Setting::options("far_detail", k_details, [](auto& s) -> auto& { return s.farDetail; }, "How fine the distance of a big world is, where only simple versions of the objects are loaded. full = as fine as model_detail asks for. Every step lower is twice as rough and needs less video memory."),
                 Setting::options("texture_quality", k_details, [](auto& s) -> auto& { return s.textureQuality; }, "Largest textures: high = 2048 pixels, normal = 1024, low = 512, full = no limit. Lower needs less video memory."),
                 Setting::toggle("texture_streaming", [](auto& s) -> auto& { return s.textureStreaming.enabled; }, "Loads only the detail of a texture that can be seen from where the camera is. off = everything stays loaded."),
-                Setting::range("texture_memory", 0.0f, 65536.0f, [](auto& s) -> auto& { return s.textureStreaming.memoryMegabytes; }, "Most MB of video memory for textures with texture_streaming, 0 = as much as is free.")
+                Setting::range("texture_memory", 0.0f, 65536.0f, [](auto& s) -> auto& { return s.textureStreaming.memoryMegabytes; }, "Most MB of video memory for textures with texture_streaming, 0 = as much as is free."),
+                Setting::range("world_distance", WorldLoadingSettings::k_minPercent, 100.0f, [](auto& s) -> auto& { return s.world.distancePercent; }, "Percent of the load distance of a scene that is used while playing. Less = less memory and faster, but far objects are missing.")
             }},
             {"Shadows", SettingScope::Everywhere, "shadow_level",
             {
@@ -71,7 +73,7 @@ namespace vlx::engine
                 Setting::options("contact_shadow_quality", k_qualities, [](auto& s) -> auto& { return s.contactShadows.quality; }, "How fine the contact shadows are."),
                 Setting::toggle("local_shadows", [](auto& s) -> auto& { return s.shadows.localLights; }, "Shadows of lamps."),
                 Setting::oneOf("local_shadow_resolution", {512, 1024, 2048}, [](auto& s) -> auto& { return s.shadows.localResolution; }, "Size of the shadow pictures of lamps. They take 32, 128 or 512 MB of video memory."),
-                Setting::options("wind_shadow_quality", k_qualities, [](auto& s) -> auto& { return s.shadows.windQuality; }, "How often lamp shadows are drawn again while the wind moves plants in them.")
+                Setting::options("wind_shadow_quality", k_qualities, [](auto& s) -> auto& { return s.shadows.windQuality; }, "How often lamp shadows are drawn again while plants or the holes of a material move in them.")
             }},
             {"Light", SettingScope::Everywhere, "light_level",
             {
@@ -117,6 +119,19 @@ namespace vlx::engine
                 Setting::range("local_exposure_highlight_contrast", 0.0f, 1.0f, [](auto& s) -> auto& { return s.localExposure.highlightContrast; }, "Below 1, bright areas get calmer, like the street behind a window. 1 = off."),
                 Setting::range("local_exposure_shadow_contrast", 0.0f, 1.0f, [](auto& s) -> auto& { return s.localExposure.shadowContrast; }, "Below 1, dark areas get brighter, like a room beside a sunny street. 1 = off."),
                 Setting::range("local_exposure_detail_strength", 0.0f, Local::k_mostDetail, [](auto& s) -> auto& { return s.localExposure.detailStrength; }, "How strong small differences are, above 1 = crisper, below 1 = softer. 1 = off."),
+                Setting::range("color_temperature", ColorGradingSettings::k_lowestTemperature, ColorGradingSettings::k_highestTemperature,[](auto& s) -> auto& { return s.colorGrading.temperature; }, "Higher = the picture gets warmer, more orange, lower = colder, more blue. 6500 = off."),
+                Setting::range("color_tint", -1.0f, 1.0f, [](auto& s) -> auto& { return s.colorGrading.tint; }, "Above 0 = the picture gets more pink, below 0 = more green. 0 = off."),
+                Setting::range("color_contrast", 0.0f, 2.0f, [](auto& s) -> auto& { return s.colorGrading.contrast; }, "Above 1 = bright gets brighter and dark gets darker, below 1 = flatter. 1 = off."),
+                Setting::range("color_saturation", 0.0f, 2.0f, [](auto& s) -> auto& { return s.colorGrading.saturation; }, "How strong colours are. 0 = black and white, 1 = off."),
+                Setting::color("color_shadows", [](auto& s) -> auto& { return s.colorGrading.shadows.color; }, "Colours the dark parts of the picture. It does not change how bright they are. #ffffff = off."),
+                Setting::range("color_shadows_brightness", 0.0f, 2.0f, [](auto& s) -> auto& { return s.colorGrading.shadows.brightness; }, "How bright the dark parts are. 0 = black, 2 = twice as bright, 1 = off."),
+                Setting::range("color_shadows_saturation", 0.0f, 2.0f, [](auto& s) -> auto& { return s.colorGrading.shadows.saturation; }, "How strong colours are in the dark parts. 0 = black and white, 1 = off."),
+                Setting::color("color_midtones", [](auto& s) -> auto& { return s.colorGrading.midtones.color; }, "Colours the parts that are neither dark nor bright. It does not change how bright they are. #ffffff = off."),
+                Setting::range("color_midtones_brightness", 0.0f, 2.0f, [](auto& s) -> auto& { return s.colorGrading.midtones.brightness; }, "How bright the parts in between are. 0 = black, 2 = twice as bright, 1 = off."),
+                Setting::range("color_midtones_saturation", 0.0f, 2.0f, [](auto& s) -> auto& { return s.colorGrading.midtones.saturation; }, "How strong colours are in the parts in between. 0 = black and white, 1 = off."),
+                Setting::color("color_highlights", [](auto& s) -> auto& { return s.colorGrading.highlights.color; }, "Colours the bright parts of the picture. It does not change how bright they are. #ffffff = off."),
+                Setting::range("color_highlights_brightness", 0.0f, 2.0f, [](auto& s) -> auto& { return s.colorGrading.highlights.brightness; }, "How bright the bright parts are. 0 = black, 2 = twice as bright, 1 = off."),
+                Setting::range("color_highlights_saturation", 0.0f, 2.0f, [](auto& s) -> auto& { return s.colorGrading.highlights.saturation; }, "How strong colours are in the bright parts. 0 = black and white, 1 = off."),
                 Setting::options("tonemap", {"agx", "pbr_neutral", "clamp"}, [](auto& s) -> auto& { return s.tonemapCurve; }, "How very bright colours are brought onto the screen."),
                 Setting::range("ambient", 0.0f, 100000.0f, [](auto& s) -> auto& { return s.ambient; }, "Even light on every surface, in lux. Fake light, 0 = off."),
                 Setting::range("emissive_strength", 0.0f, 100.0f, [](auto& s) -> auto& { return s.emissiveStrength; }, "Multiplies the glow of every glowing material."),
@@ -133,6 +148,14 @@ namespace vlx::engine
             {
                 Setting::toggle("compile_shaders_at_start", [](auto& s) -> auto& { return s.shaders.compileAtStart; }, "The finished game makes the shaders of its first scene while it loads and keeps them on the computer. off = every shader is made when it is needed for the first time."),
                 Setting::options("shader_not_ready", {"wait", "show_later"}, [](auto& s) -> auto& { return s.shaders.whenMissing; }, "What happens when an object needs a shader that is not ready while playing. wait = the picture stops until it is ready. show_later = the game goes on and the object appears when it is ready.")
+            }},
+            {"World", SettingScope::Project, "",
+            {
+                Setting::options("world_not_ready", {"wait", "show_later"}, [](auto& s) -> auto& { return s.world.whenMissing; }, "What happens while playing when the objects close to the camera are not loaded yet. wait = the game and its picture stop until they are there. show_later = the game goes on and they appear when they are loaded.")
+            }},
+            {"Scripts", SettingScope::Editor, "",
+            {
+                Setting::options("code_editor", {"auto", "vscode", "system"}, [](auto& s) -> auto& { return s.codeEditor; }, "The program that opens scripts. auto = VS Code if it is installed, otherwise like system. system = the program this computer uses for .cpp files.")
             }}
         };
 

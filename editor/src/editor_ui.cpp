@@ -4,6 +4,7 @@
 
 #include "engine/assets/model_data.hpp"
 
+#include "vellumix/core/path.hpp"
 #include "vellumix/platform/clipboard.hpp"
 #include "vellumix/platform/file_dialog.hpp"
 #include "vellumix/platform/input.hpp"
@@ -69,7 +70,7 @@ namespace vlx::editor
             m_materials->open(material);
         };
 
-        m_buildGameDialog = &m_root.add<BuildGameDialog>(desc.threadPool, desc.assetDatabase, m_pictures, desc.document, desc.sceneShaders);
+        m_buildGameDialog = &m_root.add<BuildGameDialog>(desc.threadPool, desc.assetDatabase, m_pictures, desc.document, desc.sceneShaders, desc.scripts);
 
         addScriptDialogs();
         addSettings(desc);
@@ -83,6 +84,8 @@ namespace vlx::editor
                 dialog->cancel();
         };
 
+        m_materialCompiler.onUnused = [&device = desc.device](const gpu::Shader& shader) { device.destroyPipelines(shader); };
+
         const PreviewDesc preview{desc.device, desc.threadPool, desc.assetDatabase, desc.settings, m_scale};
         m_materials.emplace(MaterialTabsDesc{preview, m_pictures, m_materialCompiler, desc.sceneShaders, m_root, *m_dock, *m_viewportPanel});
         m_materials->onSaved = [this] { m_pictures.refresh(); };
@@ -95,6 +98,11 @@ namespace vlx::editor
         };
 
         m_scriptErrors.emplace(*m_dock, *m_browserPanel);
+        m_scriptErrors->onErrorClicked = [this](const BuildError& error)
+        {
+            if(onSourceRequested)
+                onSourceRequested(m_project->getRoot() / core::fromUtf8(error.file), error.line);
+        };
 
         loadLayout();
     }
@@ -134,6 +142,14 @@ namespace vlx::editor
         m_newScript = &m_root.addAction("New Script...");
         m_newScript->setEnabled(false);
         m_newScript->onTriggered = [this] { askForNewScript(false); };
+
+        m_openVsCode = &m_root.addAction("Open Project in VS Code");
+        m_openVsCode->setEnabled(false);
+        m_openVsCode->onTriggered = [this]
+        {
+            if(onVsCodeRequested)
+                onVsCodeRequested();
+        };
 
         m_buildScripts = &m_root.addAction("Build Scripts", {Key::B, {.control = true, .shift = true}});
         m_buildScripts->setEnabled(false);
@@ -245,7 +261,7 @@ namespace vlx::editor
         m_viewportPanel = &m_dock->addPanel("Viewport");
         m_viewportPanel->setClosable(false);
         addPlayBar(m_viewportPanel->getContent());
-        m_viewport = &m_viewportPanel->getContent().add<ViewportView>(desc.renderGraph, m_scale, desc.selection, desc.history, desc.settings);
+        m_viewport = &m_viewportPanel->getContent().add<ViewportView>(desc.renderGraph, m_scale, desc.selection, desc.history, desc.decalPlacer, desc.settings);
         m_viewport->setStretch(1.0f);
         m_viewport->onPicked = [this](uint32_t x, uint32_t y, bool focuses)
         {
@@ -291,7 +307,20 @@ namespace vlx::editor
         m_browser->onModelChosen = [this](const std::filesystem::path& path) { addToScene(path); };
         m_browser->onMaterialChosen = [this](const std::filesystem::path& path) { m_materials->open(path); };
         m_browser->onNewMaterialRequested = [this](const std::filesystem::path& folder) { m_newMaterialDialog->show(folder); };
+        m_browser->onChildMaterialRequested = [this](const std::filesystem::path& parent) { m_newMaterialDialog->showForChild(parent); };
         m_browser->onTextureChosen = [this](const std::filesystem::path& path) { m_texture->open(path); };
+        m_browser->setNewScriptAction(*m_newScript);
+        m_browser->onScriptChosen = [this](const std::filesystem::path& path)
+        {
+            if(onSourceRequested)
+                onSourceRequested(path, 0);
+        };
+
+        m_browser->onShowInFolderRequested = [this](const std::filesystem::path& path)
+        {
+            if(onShowInFolderRequested)
+                onShowInFolderRequested(path);
+        };
 
         m_worldPanel = &m_dock->addPanel("World Map", DockSide::Center, *m_browserPanel);
         m_worldMap = &m_worldPanel->getContent().add<WorldMapView>(desc.document, desc.assets, desc.models, desc.history);
@@ -479,6 +508,7 @@ namespace vlx::editor
         play.addItem(*m_freeCamera);
         play.addSeparator();
         play.addItem(*m_newScript);
+        play.addItem(*m_openVsCode);
         play.addItem(*m_buildScripts);
     }
 
@@ -488,7 +518,7 @@ namespace vlx::editor
 
         m_newScriptDialog = &m_root.add<NewScriptDialog>();
 
-        m_missingLinesDialog = &m_root.add<ui::Dialog>("Two lines are missing");
+        m_missingLinesDialog = &m_root.add<ui::Dialog>("Lines are missing");
         m_missingLinesDialog->setWidth(k_width);
         m_missingLinesDialog->addButton("Copy Lines").onClicked = [this] { platform::setClipboardText(m_missingLines); };
         m_missingLinesDialog->addButton("OK").onClicked = [this] { m_missingLinesDialog->close(); };
@@ -530,6 +560,7 @@ namespace vlx::editor
         m_project = project;
         m_buildGame->setEnabled(project != nullptr);
         m_newScript->setEnabled(project != nullptr);
+        m_openVsCode->setEnabled(project && m_vsCodeInstalled);
         m_inspector->onNewScriptRequested = nullptr;
 
         if(project)
@@ -600,6 +631,11 @@ namespace vlx::editor
             setInputTarget(playing ? InputTarget::Game : InputTarget::FreeCamera);
     }
 
+    void EditorUi::setPlayedWorld(const engine::PlayedWorld* playedWorld)
+    {
+        m_worldMap->setPlayedWorld(playedWorld);
+    }
+
     void EditorUi::setScripts(const ProjectScripts* scripts)
     {
         m_scripts = scripts;
@@ -607,9 +643,21 @@ namespace vlx::editor
         m_buildGameDialog->setScripts(scripts);
     }
 
+    void EditorUi::setVsCodeInstalled(bool installed)
+    {
+        m_vsCodeInstalled = installed;
+        m_openVsCode->setText(installed ? "Open Project in VS Code" : "Open Project in VS Code (not installed)");
+        m_openVsCode->setEnabled(m_project && installed);
+    }
+
     void EditorUi::showScriptErrors()
     {
         m_scriptErrors->show(m_scripts->getErrors());
+    }
+
+    void EditorUi::refreshContentBrowser()
+    {
+        m_browser->refresh();
     }
 
     void EditorUi::updateScripts()
@@ -641,7 +689,9 @@ namespace vlx::editor
             if(addsToEntity)
                 m_inspector->addScript(script.name);
 
-            if(!script.missingLines.empty())
+            m_browser->showItem(script.file);
+
+            if(!script.missingInGame.empty() || !script.missingInBuild.empty())
                 showMissingLines(script);
 
             if(onScriptCreated)
@@ -653,8 +703,22 @@ namespace vlx::editor
 
     void EditorUi::showMissingLines(const NewScript::Created& script)
     {
-        m_missingLines = script.missingLines;
-        m_missingLinesDialog->setText(std::format("{} was created, but the editor could not find the right place for it in scripts/game.cpp. Add the first line to the other includes and the second one to registerGame:\n\n{}", script.name, m_missingLines));
+        std::string text = std::format("{} was created, but the editor could not add it everywhere.", script.name);
+        m_missingLines.clear();
+
+        const auto add = [&](std::string_view place, const std::string& lines)
+        {
+            if(lines.empty())
+                return;
+
+            text += std::format("\n\n{}\n\n{}", place, lines);
+            m_missingLines += m_missingLines.empty() ? lines : "\n" + lines;
+        };
+
+        add("In scripts/game.cpp, add the first line to the other includes and the second one to registerGame:", script.missingInGame);
+        add("In CMakeLists.txt, add this file to vlx_add_game_library:", script.missingInBuild);
+
+        m_missingLinesDialog->setText(std::move(text));
         m_missingLinesDialog->open();
     }
 
@@ -872,7 +936,7 @@ namespace vlx::editor
 
     std::optional<engine::LoadProgress> EditorUi::findProgress() const
     {
-        if(m_models.isLoading() || m_models.isSharpening())
+        if(m_models.isLoadingModels() || m_models.isSharpening())
             return m_models.getProgress();
 
         if(std::optional<engine::LoadProgress> fill = m_probeFill.getProgress())

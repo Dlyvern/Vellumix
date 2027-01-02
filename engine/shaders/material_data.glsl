@@ -24,6 +24,7 @@ struct MaterialData
     float thickness;
     float glowBrightness;
     uint firstBoxValue;
+    uint decalChanges;
 };
 
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Materials

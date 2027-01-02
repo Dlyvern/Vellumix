@@ -24,6 +24,12 @@ uint selectCascade(SceneData scene, vec3 position)
     return k_cascadeCount;
 }
 
+vec3 leaveSurface(SceneData scene, vec3 position, vec3 normal, vec3 toLight)
+{
+    float surfaceError = scene.shadows.surfaceError * distance(position, scene.cameraPosition);
+    return position + toLight * (surfaceError / max(abs(dot(normal, toLight)), k_leastFacing));
+}
+
 float filterShadow(uint textureIndex, vec2 uv, float depth, vec2 spacing)
 {
     float lit = 0.0;
@@ -73,7 +79,8 @@ float sunShadow(SceneData scene, vec3 position, vec3 normal, bool onlyNear)
     if(cascade >= k_cascadeCount)
         return 1.0;
 
-    float lit = sampleCascade(scene, cascade, position, normal, onlyNear);
+    vec3 free = leaveSurface(scene, position, normal, scene.sunDirection);
+    float lit = sampleCascade(scene, cascade, free, normal, onlyNear);
 
     float viewDepth = viewDepthOf(scene, position);
     float splitFar = scene.shadows.cascadeSplits[cascade];
@@ -82,7 +89,7 @@ float sunShadow(SceneData scene, vec3 position, vec3 normal, bool onlyNear)
 
     if(blend < 1.0)
     {
-        float next = cascade + 1u < k_cascadeCount ? sampleCascade(scene, cascade + 1u, position, normal, onlyNear) : 1.0;
+        float next = cascade + 1u < k_cascadeCount ? sampleCascade(scene, cascade + 1u, free, normal, onlyNear) : 1.0;
         lit = mix(next, lit, blend);
     }
 

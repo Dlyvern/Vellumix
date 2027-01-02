@@ -5,6 +5,8 @@
 #include "engine/components/light.hpp"
 #include "engine/components/name.hpp"
 #include "engine/components/static_mesh.hpp"
+#include "engine/components/terrain.hpp"
+#include "engine/components/terrain_shape.hpp"
 
 #include "vellumix/core/text.hpp"
 #include "vellumix/platform/input.hpp"
@@ -166,6 +168,27 @@ namespace vlx::editor
         addItem("Create Empty", engine::Primitive::None);
         addItem("Create Cube", engine::Primitive::Cube);
         addItem("Create Sphere", engine::Primitive::Sphere);
+
+        if(!asChild)
+            addTerrainItems(menu);
+    }
+
+    void HierarchyView::addTerrainItems(ui::Menu& menu)
+    {
+        ui::MenuItem& terrain = menu.addItem("Create Terrain");
+        terrain.onClicked = [this] { createTerrain(); };
+
+        ui::MenuItem& shape = menu.addItem("Create Terrain Shape");
+        shape.onClicked = [this] { createTerrainShape(); };
+
+        menu.onOpening = [this, &terrain, &shape]
+        {
+            const bool hasTerrain = findTerrain().isValid();
+            terrain.setEnabled(!hasTerrain);
+            terrain.setShortcut(hasTerrain ? "already in the scene" : "");
+            shape.setEnabled(hasTerrain);
+            shape.setShortcut(hasTerrain ? "" : "needs a Terrain");
+        };
     }
 
     void HierarchyView::updateFilter()
@@ -215,6 +238,43 @@ namespace vlx::editor
             entity.add<engine::components::StaticMesh>(engine::components::StaticMesh{m_models.loadPrimitive(primitive)});
 
         m_selection.select(entity);
+    }
+
+    void HierarchyView::createTerrain()
+    {
+        engine::Scene* scene = m_selection.getScene();
+
+        if(!scene || findTerrain().isValid())
+            return;
+
+        engine::Entity entity = scene->createEntity();
+        entity.add<engine::components::Name>(engine::components::Name{"Terrain"});
+        entity.add<engine::components::Terrain>();
+        m_selection.select(entity);
+    }
+
+    void HierarchyView::createTerrainShape()
+    {
+        const engine::Entity terrain = findTerrain();
+
+        if(!terrain.isValid())
+            return;
+
+        engine::Entity entity = terrain.getScene()->createEntity();
+        entity.transform().position = terrain.getWorldPosition();
+        entity.add<engine::components::Name>(engine::components::Name{"Terrain Shape"});
+        entity.add<engine::components::TerrainShape>();
+        m_selection.select(entity);
+    }
+
+    engine::Entity HierarchyView::findTerrain() const
+    {
+        engine::Entity found;
+
+        if(engine::Scene* scene = m_selection.getScene())
+            scene->each<engine::components::Terrain>([&found](engine::Entity entity, const engine::components::Terrain&) { found = entity; });
+
+        return found;
     }
 
     void HierarchyView::moveItems(const std::vector<ui::TreeItem*>& items)

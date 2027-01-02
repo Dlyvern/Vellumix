@@ -21,6 +21,7 @@ namespace vlx::project
 
         std::filesystem::path getRoot() const;
         std::filesystem::path getAssetsDirectory() const;
+        std::filesystem::path getScriptsDirectory() const;
         std::filesystem::path getSettingsFile() const;
         std::filesystem::path getLibrariesDirectory() const;
     };

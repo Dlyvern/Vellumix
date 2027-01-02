@@ -22,11 +22,14 @@ namespace vlx::folio
         explicit NewProjectDialog(const ui::Font& titleFont);
 
         void ask(std::filesystem::path folder);
+        void setFolder(std::filesystem::path folder);
 
         std::function<void(const project::Project&)> onCreated;
+        std::function<void(const std::filesystem::path& startFolder)> onBrowse;
 
     private:
-        ui::TextField& addField(std::string label, std::string placeholder);
+        ui::Widget& addRow(std::string label);
+        ui::TextField& addField(ui::Widget& row, std::string placeholder);
         NewProject getProject() const;
         void create();
         void showState();

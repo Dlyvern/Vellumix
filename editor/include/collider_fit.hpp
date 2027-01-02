@@ -20,6 +20,7 @@ namespace vlx::editor
         engine::components::BoxCollider getBox() const;
         engine::components::SphereCollider getSphere() const;
         engine::components::CapsuleCollider getCapsule() const;
+        engine::components::Character getCharacter() const;
 
     private:
         void addMeshes(engine::Entity entity, const engine::AssetStore& assets, const math::Mat4& toRoot);

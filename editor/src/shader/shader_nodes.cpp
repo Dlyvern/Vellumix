@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <format>
 #include <span>
 #include <utility>
 
@@ -64,6 +63,14 @@ namespace vlx::editor
             changeGraph("Change Color", std::move(graph));
         };
 
+        m_view->canRename = [this](const ui::NodeBox& box) { return canRename(*findNode(&box)); };
+        m_view->onRenamed = [this](const ui::NodeBox& box, const std::string& name)
+        {
+            ShaderGraph graph = *getGraph();
+            graph.setName(*findNode(&box), name);
+            changeGraph("Rename Box", std::move(graph));
+        };
+
         m_view->canDrop = [this](const ui::DragData& data, const ui::NodeBox* box) { return canDrop(data, box); };
         m_view->onDropped = [this](const ui::DragData& data, const ui::NodeBox* box, math::Vec2 position) { drop(data.get<AssetFolders::Item>()->path, box, position); };
 
@@ -98,9 +105,15 @@ namespace vlx::editor
             Choice{ShaderNodeType::Number, "One number that you choose"},
             Choice{ShaderNodeType::Multiply, "A times B. Colors a texture or makes something weaker or stronger."},
             Choice{ShaderNodeType::Add, "A plus B. Puts one on top of the other, the result gets brighter."},
-            Choice{ShaderNodeType::Mix, "Goes from A to B. Amount 0 shows only A, 1 shows only B, a texture shows both in different places."}
+            Choice{ShaderNodeType::Mix, "Goes from A to B. Amount 0 shows only A, 1 shows only B, a texture shows both in different places."},
+            Choice{ShaderNodeType::Time, "Runs all the time. Seconds counts up, Wave goes softly from 0 to 1 and back."},
+            Choice{ShaderNodeType::MoveTexture, "Moves a texture or noise, or repeats it more often. Pull its line into Place."},
+            Choice{ShaderNodeType::Noise, "Soft random spots from 0 to 1, for dirt, rust or clouds. Pull its line into Amount of Mix."},
+            Choice{ShaderNodeType::EdgeGlow, "0 where you look straight at the surface, 1 at its edges. For holograms, force fields and soap bubbles."}
         };
 
+        m_rename = &addAction("Rename", {platform::Key::F2});
+        m_rename->onTriggered = [this] { renameSelected(); };
         m_remove = &addAction("Remove", {platform::Key::Delete});
         m_remove->onTriggered = [this] { removeSelected(); };
 
@@ -118,6 +131,7 @@ namespace vlx::editor
             item.onClicked = [this, type = choice.type] { addNode({.type = type}, m_view->toPlace(m_menuPosition)); };
         }
 
+        m_menu->addItem(*m_rename);
         m_menu->addItem(*m_remove);
         m_menu->addSeparator();
         m_menu->addItem("Show All Nodes", "Home").onClicked = [this] { showAll(); };
@@ -165,7 +179,7 @@ namespace vlx::editor
 
         showLines(*graph);
         m_view->setSelected(m_boxes.at(m_selected).box);
-        m_remove->setEnabled(m_selected != ShaderGraph::k_surface);
+        updateActions();
     }
 
     void ShaderNodes::updatePicker()
@@ -245,6 +259,13 @@ namespace vlx::editor
         changeGraph("Remove Box", std::move(graph));
     }
 
+    void ShaderNodes::renameSelected()
+    {
+        const ui::NodeBox& box = *m_boxes.at(m_selected).box;
+        m_view->scrollTo(box);
+        m_view->startRename(box);
+    }
+
     void ShaderNodes::moveLine(const ui::WireMove& move)
     {
         const std::optional<ShaderEnd> from = findEnd(move.output);
@@ -270,7 +291,13 @@ namespace vlx::editor
         }
 
         ShaderGraph graph = *getGraph();
-        graph.find(pin.node)->number = number;
+        ShaderNode& node = *graph.find(pin.node);
+
+        if(node.type == ShaderNodeType::Number)
+            node.number = number;
+        else
+            node.setInputNumber(pin.pin, number);
+
         changeGraph("Change Number", std::move(graph));
     }
 
@@ -279,6 +306,11 @@ namespace vlx::editor
         MaterialFile material = m_document.getMaterial();
         material.shader = std::move(graph);
         m_document.change(label, material);
+    }
+
+    bool ShaderNodes::canRename(uint32_t node) const
+    {
+        return ShaderNodeKind::get(m_boxes.at(node).type).hasValue;
     }
 
     bool ShaderNodes::canDrop(const ui::DragData& data, const ui::NodeBox* box) const
@@ -315,10 +347,16 @@ namespace vlx::editor
 
     void ShaderNodes::reportSelection()
     {
-        m_remove->setEnabled(m_selected != ShaderGraph::k_surface);
+        updateActions();
 
         if(onSelected)
             onSelected();
+    }
+
+    void ShaderNodes::updateActions()
+    {
+        m_rename->setEnabled(canRename(m_selected));
+        m_remove->setEnabled(m_selected != ShaderGraph::k_surface);
     }
 
     void ShaderNodes::removeMissing(const ShaderGraph& graph)
@@ -389,14 +427,14 @@ namespace vlx::editor
             const bool isJoined = graph.findSource({node.id, index}).has_value();
             const bool isSurface = node.type == ShaderNodeType::Surface;
             const bool isUsed = !isSurface || isSurfaceInputUsed(m_document.getMaterial(), static_cast<SurfaceInput>(index));
-            const std::optional<ui::NodeNumber> number = isSurface && !isJoined ? findNumber(static_cast<SurfaceInput>(index)) : std::nullopt;
+            const std::optional<ui::NodeNumber> number = isJoined ? std::nullopt : findNumber(node, index);
 
             if(number)
                 shown.setNumber(*number);
             else
-                shown.setValue(isSurface || isJoined ? std::string() : std::format("{:.2f}", pin.normalValue));
+                shown.setValue({});
 
-            shown.setEnabled(pin.ready && isUsed);
+            shown.setEnabled(isUsed);
             shown.setColor(getColor(pin.type.value_or(result)));
         }
 
@@ -456,7 +494,8 @@ namespace vlx::editor
             case LineProblem::None: return {};
             case LineProblem::Circle: return "That would go round in a circle";
             case LineProblem::ColorIntoNumber: return "A color does not fit into a number";
-            case LineProblem::NotReady: return "Boxes can not fill this yet";
+            case LineProblem::NeedsPlace: return "Only a place fits here, for example from Move Texture";
+            case LineProblem::PlaceIntoOther: return "This only fits into Place";
             case LineProblem::Unknown: break;
         }
 
@@ -465,6 +504,9 @@ namespace vlx::editor
 
     std::string ShaderNodes::getTitle(const ShaderNode& node) const
     {
+        if(!node.name.empty())
+            return node.name;
+
         if(node.type != ShaderNodeType::Texture || !node.texture)
             return std::string(ShaderNodeKind::get(node.type).name);
 
@@ -472,8 +514,20 @@ namespace vlx::editor
         return path ? core::toUtf8(path->stem()) : core::toUtf8(core::fromUtf8(node.texture->lastPath).stem()) + " (missing)";
     }
 
-    std::optional<ui::NodeNumber> ShaderNodes::findNumber(SurfaceInput input) const
+    std::optional<ui::NodeNumber> ShaderNodes::findNumber(const ShaderNode& node, uint32_t pin) const
     {
+        if(node.type != ShaderNodeType::Surface)
+        {
+            const ShaderPin& input = ShaderNodeKind::get(node.type).inputs[pin];
+
+            if(!input.hasNumber())
+                return std::nullopt;
+
+            const NumberRange range = input.getRange();
+            return ui::NodeNumber{.value = node.getInputNumber(pin), .min = range.min, .max = range.max, .speed = input.dragSpeed};
+        }
+
+        const auto input = static_cast<SurfaceInput>(pin);
         const MaterialFile& material = m_document.getMaterial();
         const bool isOff = input == SurfaceInput::Occlusion || (input == SurfaceInput::Subsurface && material.subsurface <= 0.0f);
         return isOff || !isSurfaceInputUsed(material, input) ? std::nullopt : findSurfaceNumber(m_document, input);
@@ -481,6 +535,15 @@ namespace vlx::editor
 
     ui::Color ShaderNodes::getColor(ShaderValueType type) const
     {
-        return type == ShaderValueType::Color ? getTheme().accent : getTheme().textDim;
+        constexpr ui::Color k_placeColor = ui::Color::fromHex(0x7fa6c9);
+
+        switch(type)
+        {
+            case ShaderValueType::Color: return getTheme().accent;
+            case ShaderValueType::Place: return k_placeColor;
+            case ShaderValueType::Number: break;
+        }
+
+        return getTheme().textDim;
     }
 } //namespace vlx::editor

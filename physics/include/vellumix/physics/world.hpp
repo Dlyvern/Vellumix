@@ -2,12 +2,17 @@
 #define VLX_PHYSICS_WORLD_HPP
 
 #include "vellumix/physics/body.hpp"
+#include "vellumix/physics/character.hpp"
+#include "vellumix/physics/ray.hpp"
+#include "vellumix/physics/touch.hpp"
 
 #include "vellumix/math/math.hpp"
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
+#include <vector>
 
 namespace vlx::physics
 {
@@ -31,10 +36,16 @@ namespace vlx::physics
         World& operator=(const World&) = delete;
 
         Body createBody(const BodyDesc& desc);
+        Character createCharacter(const CharacterDesc& desc);
 
         void step(float deltaTime);
 
         std::span<const Body> getMovedBodies() const;
+        std::span<const Touch> getStartedTouches() const;
+        std::span<const TouchId> getEndedTouches() const;
+
+        std::optional<RayHit> raycast(const Ray& ray, const BodyFilter& filter = {});
+        std::vector<Body> findInSphere(const math::Vec3& center, float radius, const BodyFilter& filter = {});
 
         math::Vec3 getGravity() const;
         void setGravity(const math::Vec3& gravity);
@@ -45,6 +56,10 @@ namespace vlx::physics
 
     private:
         friend class Body;
+        friend class Character;
+        friend class CharacterMover;
+        friend class SolidBodies;
+        friend class TouchTracker;
 
         struct Impl;
         explicit World(std::unique_ptr<Impl> impl);

@@ -35,11 +35,11 @@ namespace vlx::editor
     {
         gpu::GraphicsPipelineDesc pipeline;
         pipeline.fragmentShader = gpu::loadShader("entity_id.frag");
-        pipeline.colorFormat = gpu::Format::R32Uint;
+        pipeline.colorFormat = gpu::Format::R32Sfloat;
         pipeline.depthFormat = graph::RenderGraph::k_depthFormat;
 
         auto drawer = EntityDrawer::create(assets, renderer, std::move(pipeline));
-        auto readback = gpu::Buffer::create(device, {gpu::BufferUsage::Readback, nullptr, sizeof(uint32_t)});
+        auto readback = gpu::Buffer::create(device, {gpu::BufferUsage::Readback, nullptr, sizeof(float)});
 
         if(!drawer || !readback)
             return nullptr;
@@ -54,7 +54,7 @@ namespace vlx::editor
 
     void EntityPicker::addPasses(graph::RenderGraph& graph, graph::TargetHandle viewport)
     {
-        m_ids = graph.createTarget({"Entity ID", gpu::Format::R32Uint, {1, 1}});
+        m_ids = graph.createTarget({"Entity ID", gpu::Format::R32Sfloat, {1, 1}});
         m_depth = graph.createTarget({"Entity ID depth", graph::RenderGraph::k_depthFormat, {1, 1}});
 
         auto idPass = std::make_unique<graph::RenderGraphPass>();
@@ -124,7 +124,7 @@ namespace vlx::editor
             return;
         }
 
-        const uint32_t value = *static_cast<const uint32_t*>(mapped);
+        const auto value = static_cast<uint32_t>(*static_cast<const float*>(mapped));
 
         engine::Entity picked;
 
@@ -150,8 +150,8 @@ namespace vlx::editor
         if(request.x >= viewportExtent.width || request.y >= viewportExtent.height)
             return false;
 
-        const math::Mat4 viewProjection = makePickMatrix(request.x, request.y, viewportExtent) * m_camera->getProjectionMatrix() * m_camera->getViewMatrix();
-        const math::Frustum frustum = math::makeFrustum(viewProjection);
+        const EntityDrawer::View view{makePickMatrix(request.x, request.y, viewportExtent) * m_camera->getProjectionMatrix() * m_camera->getViewMatrix(), m_camera->getPosition()};
+        const math::Frustum frustum = math::makeFrustum(view.viewProjection);
 
         m_drawnEntities.clear();
         m_drawnScene = m_scene;
@@ -164,7 +164,7 @@ namespace vlx::editor
                 return;
 
             m_drawnEntities.push_back(entity.getId());
-            m_drawer->draw(commands, viewProjection, *shape, static_cast<uint32_t>(m_drawnEntities.size()));
+            m_drawer->draw(commands, view, *shape, static_cast<uint32_t>(m_drawnEntities.size()));
         });
 
         m_inFlight = true;

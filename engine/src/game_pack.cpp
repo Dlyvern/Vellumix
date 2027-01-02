@@ -1,5 +1,6 @@
 #include "engine/game_pack.hpp"
 
+#include "pack/pack_far_cell.hpp"
 #include "pack/pack_file.hpp"
 #include "pack/pack_names.hpp"
 #include "pack/pack_program.hpp"
@@ -8,6 +9,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <utility>
@@ -61,6 +63,43 @@ namespace vlx::engine
         return readText(*m_file, pack::getSceneName(scene));
     }
 
+    std::vector<PlayedCell> GamePack::findCells(assets::AssetId scene) const
+    {
+        const std::string folder = pack::getCellFolder(scene);
+        const PackPlaces& places = m_file->getPlaces();
+        std::map<CellPlace, math::AABB> bounds;
+        std::vector<PlayedCell> cells;
+
+        for(const PackFarCell& cell : PackFarCell::read(m_file->read(pack::getFarListName(scene))))
+            bounds.emplace(cell.place, cell.bounds);
+
+        for(auto entry = places.lower_bound(folder); entry != places.end() && entry->first.starts_with(folder); ++entry)
+        {
+            const std::optional<CellPlace> place = CellPlace::fromName(std::string_view(entry->first).substr(folder.size()));
+
+            if(!place)
+                continue;
+
+            const auto known = bounds.find(*place);
+            cells.push_back({*place, *m_file->find(entry->first), {}, known != bounds.end() ? std::optional(known->second) : std::nullopt});
+        }
+
+        return cells;
+    }
+
+    std::vector<FarCell> GamePack::findFarCells(assets::AssetId scene) const
+    {
+        std::vector<FarCell> cells;
+
+        for(const PackFarCell& cell : PackFarCell::read(m_file->read(pack::getFarListName(scene))))
+        {
+            if(std::optional<FilePlace> file = m_file->find(pack::getFarName(scene, cell.place)))
+                cells.push_back({cell.place, cell.bounds, *std::move(file)});
+        }
+
+        return cells;
+    }
+
     SettingsFile GamePack::readSettings() const
     {
         SettingsFile settings(SettingsLayer::Project, {}, {});
@@ -77,6 +116,23 @@ namespace vlx::engine
             libraries.push_back(line);
 
         return libraries;
+    }
+
+    script::ScriptMaterials GamePack::readScriptMaterials() const
+    {
+        std::istringstream lines(readText(*m_file, pack::k_scriptMaterials));
+        script::ScriptMaterials::Files files;
+
+        for(std::string line; std::getline(lines, line);)
+        {
+            const size_t space = line.find(' ');
+            const std::optional<assets::AssetId> id = assets::AssetId::fromString(line.substr(0, space));
+
+            if(id && space != std::string::npos)
+                files.emplace(line.substr(space + 1), *id);
+        }
+
+        return script::ScriptMaterials(std::move(files));
     }
 
     std::vector<SceneProgram> GamePack::readPrograms() const

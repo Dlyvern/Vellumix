@@ -5,6 +5,7 @@
 #include "probe_cache.hpp"
 #include "probe_grid.hpp"
 #include "probe_index.hpp"
+#include "world_gaps.hpp"
 
 #include "vellumix/math/aabb.hpp"
 #include "vellumix/math/math.hpp"
@@ -40,6 +41,8 @@ namespace vlx::engine
         void markLit(uint32_t probe, double time);
         void markChanged(const math::AABB& area);
         void markPlaced(uint32_t probe);
+        void markIncomplete(uint32_t probe);
+        void finishIncomplete(const WorldGaps& gaps);
         bool move(uint32_t probe, const math::Vec3& offset);
         float relight(uint32_t probe, double time, float reactionSpeed);
 
@@ -47,6 +50,7 @@ namespace vlx::engine
         bool hasToMove(uint32_t probe) const;
         bool needsPlaceCheck(uint32_t probe) const;
         bool isReady(uint32_t probe) const;
+        bool isIncomplete(uint32_t probe) const;
         bool hasSettled(uint32_t probe, double time) const;
 
         ProbeCell getCell(uint32_t probe) const;

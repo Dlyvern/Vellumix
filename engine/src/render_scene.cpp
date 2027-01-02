@@ -1,11 +1,16 @@
 #include "render_scene.hpp"
 
+#include "engine/components/decal.hpp"
+#include "engine/components/life_span.hpp"
 #include "engine/components/light.hpp"
+#include "engine/components/no_decals.hpp"
+#include "engine/components/saved_object.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
 #include "engine/components/wind.hpp"
 
 #include "assets/binary_file.hpp"
+#include "far/hidden_objects.hpp"
 
 #include "vellumix/core/log.hpp"
 
@@ -13,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <type_traits>
 #include <utility>
 
@@ -25,9 +31,9 @@ namespace vlx::engine
         const float k_minConeAngle = math::radians(0.1f);
         const float k_maxConeAngle = math::radians(89.0f);
 
-        uint64_t makeSortKey(bool masked, bool mirrored, bool doubleSided, bool shortIndices, bool subsurface, bool sways, bool translucent, uint32_t meshIndex, uint32_t materialIndex)
+        uint64_t makeSortKey(bool masked, bool mirrored, bool doubleSided, bool shortIndices, bool subsurface, bool sways, bool translucent, bool ground, uint32_t meshIndex, uint32_t materialIndex)
         {
-            return (uint64_t(masked) << 63) | (uint64_t(mirrored) << 62) | (uint64_t(doubleSided) << 61) | (uint64_t(shortIndices) << 60) | (uint64_t(subsurface) << 59) | (uint64_t(sways) << 58) | (uint64_t(translucent) << 57) | (uint64_t(meshIndex & 0x01FFFFFFu) << 32) | materialIndex;
+            return (uint64_t(masked) << 63) | (uint64_t(mirrored) << 62) | (uint64_t(doubleSided) << 61) | (uint64_t(shortIndices) << 60) | (uint64_t(subsurface) << 59) | (uint64_t(sways) << 58) | (uint64_t(translucent) << 57) | (uint64_t(ground) << 56) | (uint64_t(meshIndex & 0x00FFFFFFu) << 32) | materialIndex;
         }
 
         LightBounds makeSpotBounds(const math::Vec3& position, const math::Vec3& direction, float range, float outerAngle)
@@ -42,7 +48,7 @@ namespace vlx::engine
         }
     } //namespace
 
-    RenderScene::RenderScene(gpu::Device& device, LookPipelines& looks) : m_looks(looks), m_objectTable(device, SceneTable::k_copiesWithPrevious), m_materialTable(device), m_boxValueTable(device), m_boundsTable(device), m_itemTable(device), m_levelTable(device), m_instanceTable(device), m_itemGroupTable(device)
+    RenderScene::RenderScene(gpu::Device& device, LookPipelines& looks) : m_looks(looks), m_objectTable(device, SceneTable::k_copiesWithPrevious), m_materialTable(device), m_boxValueTable(device), m_boundsTable(device), m_itemTable(device), m_levelTable(device), m_ownBoundsTable(device), m_instanceTable(device), m_itemGroupTable(device)
     {
 
     }
@@ -56,6 +62,8 @@ namespace vlx::engine
             if(const Mesh* mesh = assets.get(staticMesh.mesh))
                 prepareMesh(*mesh, entity.get<components::OwnMaterials>(), sways, assets);
         });
+
+        scene.each<components::Decal>([&](Entity, const components::Decal& decal) { prepareMaterial(assets.findMaterial(decal.material.asset), nullptr, assets); });
     }
 
     bool RenderScene::prepareMesh(MeshId mesh, Scene* scene, const AssetStore& assets)
@@ -88,6 +96,10 @@ namespace vlx::engine
             return true;
 
         const ProgramId program = findProgram(*known, assets);
+
+        if(known->alphaMode == assets::AlphaMode::Decal)
+            return m_looks.prepare({.program = program, .decal = true});
+
         const MaterialKind kind = getKind(*known, assets.getPrograms().get(program));
 
         MeshLook look{program, kind.masked, kind.subsurface, false, kind.translucent};
@@ -110,10 +122,10 @@ namespace vlx::engine
 
     bool RenderScene::isHoldingBack() const
     {
-        return !m_waitingEntities.empty();
+        return !m_waitingEntities.empty() || m_hasHiddenObjects;
     }
 
-    void RenderScene::advanceWind(float seconds)
+    void RenderScene::advance(float seconds)
     {
         constexpr float k_windLoop = 1024.0f;
         constexpr float k_gustLoop = 3072.0f;
@@ -122,6 +134,7 @@ namespace vlx::engine
         const math::Vec2 wind = m_wind.now.velocity;
         const math::Vec2 offset = m_gustOffset + wind * (seconds * k_fastestGusts / (std::hypot(wind.x, wind.y) + k_fastestGusts));
 
+        m_materialClock.advance(seconds);
         m_windTime = std::fmod(m_windTime + seconds, k_windLoop);
         m_gustOffset = {std::fmod(offset.x, k_gustLoop), std::fmod(offset.y, k_gustLoop)};
     }
@@ -147,12 +160,17 @@ namespace vlx::engine
         return m_wind.now.velocity != math::Vec2(0.0f) || m_wind.before.velocity != math::Vec2(0.0f);
     }
 
-    void RenderScene::gather(Scene& scene, const AssetStore& assets, float emissiveStrength)
+    void RenderScene::gather(Scene& scene, const AssetStore& assets, PlacedMeshes* placed, float emissiveStrength)
     {
+        updateCells(scene);
+        m_arrivedCells.leave(scene.getPresentCells(), m_gatheredFrom.scene != &scene);
+        m_leftLooks = m_lightProbes ? makeLooks(m_arrivedCells.getLeft(), assets) : WorldLook::Cells();
+
         updateWind(scene);
+        m_placed = placed;
 
         const bool knowsChanges = scene.takeChanges(m_sceneChanges);
-        const GatheredFrom source{&scene, assets.getMeshRevision(), emissiveStrength, hasWind()};
+        const GatheredFrom source{&scene, placed, assets.getMeshRevision(), emissiveStrength, hasWind()};
         const bool hasSameSource = source == m_gatheredFrom;
 
         m_gatheredFrom = source;
@@ -168,13 +186,23 @@ namespace vlx::engine
             findOutdatedData();
         }
 
+        m_presentCells = &scene.getPresentCells();
+        m_arrivedCells.arrive(*m_presentCells, findCells(scene, m_waitingEntities));
+        m_hasNewBounds |= m_cellRevision != m_presentCells->getRevision();
+        m_cellRevision = m_presentCells->getRevision();
+        m_cellAssignment = m_presentCells->getAssignment();
+
+        m_hasHiddenObjects = !scene.storage<components::HiddenUntilComplete>().getEntities().empty();
+        m_placedRevision = placed ? placed->getRevision() : 0;
         m_assetRevision = assets.getRevision();
         m_swapRevision = assets.getSwapRevision();
         m_sourceRevision = assets.getSourceRevision();
 
         markItems();
+        gatherGround(scene);
         gatherSun(scene);
         gatherLights(scene);
+        gatherDecals(scene, assets);
 
         m_lightProbes = findFirst<components::LightProbes>(scene, "Light Probes", m_warnedExtraLightProbes);
         m_fog = findFirst<components::Fog>(scene, "Fog", m_warnedExtraFogs);
@@ -183,10 +211,11 @@ namespace vlx::engine
     bool RenderScene::updateObjects(Scene& scene, const AssetStore& assets)
     {
         findOutdatedObjects(scene);
+        findOutdatedPlaced(assets);
         findReadyObjects(scene);
         findNewMaterials(assets);
 
-        if(m_removedObjects.size() + m_outdatedEntities.size() > m_objectCount / 2)
+        if(m_removedObjects.size() + m_outdatedEntities.size() + m_outdatedPlaced.size() > m_objectCount / 2)
             return false;
 
         const size_t objectSlots = m_objects.size();
@@ -194,6 +223,7 @@ namespace vlx::engine
         KnownParent parent;
 
         m_changes.clear();
+        m_streamedChanges.clear();
         m_textureChanges.clear();
         m_newItems.clear();
         m_trackedObjects = 0;
@@ -214,14 +244,15 @@ namespace vlx::engine
         for(const EntityId entity : m_outdatedEntities)
             remakeObject(Entity(&scene, entity), assets, parent);
 
+        for(const PlacedId placed : m_outdatedPlaced)
+            remakePlaced(placed, assets);
+
         m_drawItems.add(m_items, m_newItems);
 
         if(m_drawItems.isWasteful())
             m_drawItems.rebuild(m_items);
 
-        if(m_materials.size() > materialCount)
-            m_materialTable.markChanged(materialCount * sizeof(MaterialGpuData), (m_materials.size() - materialCount) * sizeof(MaterialGpuData));
-
+        markNewMaterials(materialCount);
         removeLastHoles();
         m_trackedObjects = static_cast<uint32_t>(std::min({size_t(m_trackedObjects), objectSlots, m_objects.size()}));
         return true;
@@ -251,6 +282,12 @@ namespace vlx::engine
             else if(entity.isValid())
             {
                 m_sceneChanges.moved.push_back(id);
+
+                if(link.object != k_noObject && m_objectData[link.object].receivesDecals() == (entity.get<components::NoDecals>() != nullptr))
+                    markOutdated(id);
+
+                if(const bool isHidden = HiddenObjects::isHidden(entity); link.entity == id && link.isHidden != isHidden)
+                    markOutdated(id);
             }
         }
 
@@ -265,6 +302,14 @@ namespace vlx::engine
                 known->second = materials;
                 markOutdated(entity.getId());
             }
+        });
+
+        scene.each<components::Terrain>([this](Entity entity, const components::Terrain& terrain)
+        {
+            const EntityLink& link = getLink(entity.getId());
+
+            if(link.entity == entity.getId() && link.object != k_noObject && m_objects[link.object].steepAngle != getSteepAngle(terrain))
+                markOutdated(entity.getId());
         });
     }
 
@@ -283,6 +328,42 @@ namespace vlx::engine
             if(Entity(&scene, id).isValid())
                 markOutdated(id);
         }
+
+        for(const PlacedId id : std::exchange(m_waitingPlaced, {}))
+        {
+            if(PlacedLink& link = getLink(id); link.id == id && std::exchange(link.isWaiting, false))
+                markOutdated(id);
+        }
+    }
+
+    void RenderScene::findOutdatedPlaced(const AssetStore& assets)
+    {
+        m_outdatedPlaced.clear();
+
+        if(!m_placed || m_placed->getRevision() == m_placedRevision)
+            return;
+
+        for(PlacedLink& link : m_placedLinks)
+        {
+            const PlacedMesh* placed = m_placed->get(link.id);
+
+            if(link.object != k_noObject && (!placed || !placed->isVisible))
+                m_removedObjects.push_back(std::exchange(link.object, k_noObject));
+
+            if(!placed)
+                link = {};
+        }
+
+        m_placed->each([&](PlacedId id, const PlacedMesh& placed)
+        {
+            PlacedLink& link = getLink(id);
+            const bool isNew = std::exchange(link.id, id) != id;
+
+            if(placed.isVisible && link.object == k_noObject && !link.isWaiting)
+                markOutdated(id);
+            else if(const Mesh* mesh = isNew ? assets.get(placed.mesh) : nullptr)
+                prepareMesh(*mesh, nullptr, false, assets);
+        });
     }
 
     void RenderScene::findNewMeshes(Scene& scene)
@@ -361,23 +442,29 @@ namespace vlx::engine
         {
             const RenderObject& current = m_objects[object];
 
-            if(!current.exists() || getLink(current.entity).object != object)
+            if(!current.exists() || getNumber(current) != object)
                 continue;
 
             MaterialChange change{.kind = !assets.get(current.mesh)};
 
-            for(const DrawItem& item : std::span(m_items).subspan(current.firstItem, current.itemCount))
+            const auto addMaterial = [&](uint32_t slot)
             {
-                const MaterialChange& material = m_materialChanges[item.materialIndex];
+                const MaterialChange& material = m_materialChanges[slot];
                 change.kind |= material.kind;
                 change.look |= material.look;
                 change.textures |= material.textures;
                 change.program |= material.program;
-            }
+            };
+
+            for(const DrawItem& item : std::span(m_items).subspan(current.firstItem, current.itemCount))
+                addMaterial(item.materialIndex);
+
+            if(current.hasSteepMaterial())
+                addMaterial(current.steepMaterial);
 
             if(change.kind)
             {
-                markOutdated(current.entity);
+                current.isPlaced() ? markOutdated(current.placed) : markOutdated(current.entity);
                 continue;
             }
 
@@ -415,7 +502,7 @@ namespace vlx::engine
         }
 
         for(const uint32_t object : m_changedObjects)
-            m_changes.push_back(getMovingBounds(object));
+            addChange(m_objects[object], getMovingBounds(object));
 
         for(const uint32_t object : m_retexturedObjects)
             m_textureChanges.push_back(getMovingBounds(object));
@@ -425,6 +512,12 @@ namespace vlx::engine
     {
         if(!std::exchange(getLink(entity).isOutdated, true))
             m_outdatedEntities.push_back(entity);
+    }
+
+    void RenderScene::markOutdated(PlacedId placed)
+    {
+        if(!std::exchange(getLink(placed).isOutdated, true))
+            m_outdatedPlaced.push_back(placed);
     }
 
     void RenderScene::moveObject(Entity entity, uint32_t object, const AssetStore& assets, KnownParent& parent)
@@ -440,7 +533,10 @@ namespace vlx::engine
 
         const Mesh& mesh = *assets.get(current.mesh);
         const math::AABB bounds = math::transform(mesh.bounds, model);
-        const ObjectGpuData data = makeObjectData(model, mesh, bounds, isPlant(m_objectData[object]));
+        const ObjectGpuData data = makeObjectData(model, mesh, bounds, isPlant(m_objectData[object]), m_objectData[object].receivesDecals());
+
+        if(isStreamed(current))
+            m_objects[object].cell.reset();
 
         m_changes.push_back(getMovingBounds(object));
 
@@ -469,6 +565,7 @@ namespace vlx::engine
 
         link.entity = entity.getId();
         link.mesh = staticMesh->mesh;
+        link.isHidden = HiddenObjects::isHidden(entity);
 
         if(!mesh)
         {
@@ -478,9 +575,21 @@ namespace vlx::engine
             return;
         }
 
-        if(isNew && !isReadyToShow(entity, *mesh, assets))
+        if(link.isHidden)
         {
-            waitForLook(entity.getId());
+            prepareMesh(*mesh, findOwnMaterials(entity), hasWind(), assets);
+
+            if(!isNew)
+                removeObject(std::exchange(link.object, k_noObject));
+
+            return;
+        }
+
+        const Source source = makeSource(entity, staticMesh->mesh, parent);
+
+        if(isNew && !isReadyToShow(*mesh, source.ownMaterials, source.canSway, assets))
+        {
+            waitForLook(source.object);
             return;
         }
 
@@ -491,20 +600,14 @@ namespace vlx::engine
         }
         else
         {
-            m_changes.push_back(getMovingBounds(link.object));
+            addChange(source.object, getMovingBounds(link.object));
             removeItems(link.object);
         }
 
         const uint32_t object = link.object;
-        const uint32_t firstItem = takeItems(static_cast<uint32_t>(mesh->sections.size()));
         const ObjectGpuData before = m_objectData[object];
 
-        fillObject(entity, *mesh, firstItem, assets, parent);
-        markObject(object);
-        m_changes.push_back(getMovingBounds(object));
-
-        for(uint32_t i = 0; i < m_objects[object].itemCount; ++i)
-            m_newItems.push_back(firstItem + i);
+        fillItems(source, *mesh, object, assets);
 
         if(hasNewMesh)
         {
@@ -519,18 +622,59 @@ namespace vlx::engine
             m_trackedObjects = k_allObjects;
     }
 
+    void RenderScene::remakePlaced(PlacedId id, const AssetStore& assets)
+    {
+        PlacedLink& link = getLink(id);
+        link.isOutdated = false;
+
+        if(link.object != k_noObject)
+            removeObject(std::exchange(link.object, k_noObject));
+
+        const PlacedMesh* placed = m_placed->get(id);
+        const Mesh* mesh = placed && placed->isVisible ? assets.get(placed->mesh) : nullptr;
+
+        if(!mesh)
+            return;
+
+        const Source source = makeSource(id, *placed);
+
+        if(!isReadyToShow(*mesh, nullptr, source.canSway, assets))
+        {
+            waitForLook(source.object);
+            return;
+        }
+
+        link.object = takeObject();
+        ++m_objectCount;
+
+        fillItems(source, *mesh, link.object, assets);
+        m_objectTable.copyToPrevious(link.object * sizeof(ObjectGpuData), sizeof(ObjectGpuData));
+    }
+
+    void RenderScene::fillItems(const Source& source, const Mesh& mesh, uint32_t object, const AssetStore& assets)
+    {
+        const uint32_t firstItem = takeItems(static_cast<uint32_t>(mesh.sections.size()));
+
+        fillObject(source, mesh, firstItem, assets);
+        markObject(object);
+        addChange(source.object, getMovingBounds(object));
+
+        for(uint32_t i = 0; i < m_objects[object].itemCount; ++i)
+            m_newItems.push_back(firstItem + i);
+    }
+
     void RenderScene::regroupObject(uint32_t object)
     {
         const RenderObject& current = m_objects[object];
 
-        if(!current.exists() || getLink(current.entity).isOutdated)
+        if(!current.exists() || (current.isPlaced() ? getLink(current.placed).isOutdated : getLink(current.entity).isOutdated))
             return;
 
         for(uint32_t item = current.firstItem; item < current.firstItem + current.itemCount; ++item)
         {
             DrawItem& drawn = m_items[item];
             const KnownMaterial& material = m_knownMaterials[drawn.materialIndex];
-            const ProgramId program = chooseProgram(current.entity, {material.program, drawn.isMasked(), drawn.hasSubsurface(), drawn.sways(), drawn.isTranslucent()}, material.id);
+            const ProgramId program = chooseProgram(current, {material.program, drawn.isMasked(), drawn.hasSubsurface(), drawn.sways(), drawn.isTranslucent(), false, drawn.isGround()}, material.id);
 
             if(drawn.program == program)
                 continue;
@@ -543,41 +687,75 @@ namespace vlx::engine
 
     MeshLook RenderScene::makeMeshLook(const Mesh& mesh, const MaterialKind& kind, ProgramId program, bool hasWind)
     {
-        return {program, kind.masked, kind.subsurface, hasWind && (mesh.sway > 0.0f || kind.flutters), kind.translucent};
+        const bool sways = hasWind && !mesh.isTerrain && (mesh.sway > 0.0f || kind.flutters);
+        return {program, kind.masked, kind.subsurface, sways, kind.translucent, false, mesh.isTerrain && !kind.translucent};
     }
 
-    bool RenderScene::isReadyToShow(Entity entity, const Mesh& mesh, const AssetStore& assets)
+    const components::OwnMaterials* RenderScene::findOwnMaterials(Entity entity) const
     {
-        const auto* ownMaterials = m_ownMaterials.empty() ? nullptr : entity.get<components::OwnMaterials>();
+        return m_ownMaterials.empty() ? nullptr : entity.get<components::OwnMaterials>();
+    }
+
+    RenderScene::Source RenderScene::makeSource(Entity entity, MeshId mesh, KnownParent& parent) const
+    {
+        Source source;
+        source.object.entity = entity.getId();
+        source.object.mesh = mesh;
+        source.model = getModelMatrix(entity, parent);
+        source.ownMaterials = findOwnMaterials(entity);
+        source.terrain = entity.get<components::Terrain>();
+        source.receivesDecals = !entity.get<components::NoDecals>();
+
+        if(const auto* saved = entity.get<components::SavedObject>())
+            source.object.cell = saved->cell;
+
+        return source;
+    }
+
+    RenderScene::Source RenderScene::makeSource(PlacedId id, const PlacedMesh& placed)
+    {
+        Source source;
+        source.object.placed = id;
+        source.object.mesh = placed.mesh;
+        source.model = placed.matrix;
+        source.canSway = false;
+        return source;
+    }
+
+    bool RenderScene::isReadyToShow(const Mesh& mesh, const components::OwnMaterials* ownMaterials, bool canSway, const AssetStore& assets)
+    {
         bool isReady = true;
 
         for(const MeshSection& section : mesh.sections)
         {
             const KnownMaterial& material = m_knownMaterials[getMaterialIndex(findMaterial(section, ownMaterials, assets), assets)];
-            isReady &= m_looks.canShow(makeMeshLook(mesh, material.kind, material.program, hasWind()), material.id);
+            isReady &= m_looks.canShow(makeMeshLook(mesh, material.kind, material.program, canSway && hasWind()), material.id);
         }
 
         return isReady;
     }
 
-    ProgramId RenderScene::chooseProgram(EntityId entity, const MeshLook& look, MaterialId material)
+    ProgramId RenderScene::chooseProgram(const RenderObject& object, const MeshLook& look, MaterialId material)
     {
         if(m_looks.canShow(look, material))
             return look.program;
 
-        waitForLook(entity);
+        waitForLook(object);
         return {};
     }
 
-    void RenderScene::waitForLook(EntityId entity)
+    void RenderScene::waitForLook(const RenderObject& object)
     {
-        if(!std::exchange(getLink(entity).isWaiting, true))
-            m_waitingEntities.push_back(entity);
+        if(object.isPlaced() && !std::exchange(getLink(object.placed).isWaiting, true))
+            m_waitingPlaced.push_back(object.placed);
+
+        if(!object.isPlaced() && !std::exchange(getLink(object.entity).isWaiting, true))
+            m_waitingEntities.push_back(object.entity);
     }
 
     void RenderScene::removeObject(uint32_t object)
     {
-        m_changes.push_back(getMovingBounds(object));
+        addChange(m_objects[object], getMovingBounds(object));
         removeItems(object);
 
         m_objects[object] = {};
@@ -622,6 +800,16 @@ namespace vlx::engine
         m_objectTable.markChanged(object * sizeof(ObjectGpuData), sizeof(ObjectGpuData));
         m_boundsTable.markChanged(object * sizeof(math::AABB), sizeof(math::AABB));
         m_hasNewBounds = true;
+    }
+
+    void RenderScene::addChange(const RenderObject& object, const math::AABB& bounds)
+    {
+        (isStreamed(object) ? m_streamedChanges : m_changes).push_back(bounds);
+    }
+
+    bool RenderScene::isStreamed(const RenderObject& object) const
+    {
+        return object.isPlaced() || (object.cell && !m_arrivedCells.isTracked(*object.cell));
     }
 
     uint32_t RenderScene::takeObject()
@@ -694,6 +882,19 @@ namespace vlx::engine
         return m_links[entity.index];
     }
 
+    RenderScene::PlacedLink& RenderScene::getLink(PlacedId placed)
+    {
+        if(placed.index >= m_placedLinks.size())
+            m_placedLinks.resize(placed.index + 1);
+
+        return m_placedLinks[placed.index];
+    }
+
+    uint32_t& RenderScene::getNumber(const RenderObject& object)
+    {
+        return object.isPlaced() ? getLink(object.placed).object : getLink(object.entity).object;
+    }
+
     void RenderScene::checkTransforms([[maybe_unused]] Scene& scene)
     {
 #ifndef NDEBUG
@@ -703,7 +904,7 @@ namespace vlx::engine
         {
             m_nextCheck = (m_nextCheck + 1) % m_objects.size();
 
-            if(!m_objects[m_nextCheck].exists())
+            if(!m_objects[m_nextCheck].entity.valid())
                 continue;
 
             const math::Mat4 model = getModelMatrix(Entity(&scene, m_objects[m_nextCheck].entity), parent);
@@ -728,7 +929,7 @@ namespace vlx::engine
         return parent.entity.valid() ? parent.world * local : local;
     }
 
-    ObjectGpuData RenderScene::makeObjectData(const math::Mat4& model, const Mesh& mesh, const math::AABB& bounds, bool isPlant)
+    ObjectGpuData RenderScene::makeObjectData(const math::Mat4& model, const Mesh& mesh, const math::AABB& bounds, bool isPlant, bool receivesDecals)
     {
         constexpr float k_lowestPlant = 0.01f;
         constexpr float k_fieldShape = 5.0f;
@@ -741,6 +942,7 @@ namespace vlx::engine
         data.normalY = normalMatrix[1];
         data.normalZ = normalMatrix[2];
         data.grid = mesh.grid;
+        data.setReceivesDecals(receivesDecals);
 
         if(isPlant)
         {
@@ -748,7 +950,7 @@ namespace vlx::engine
             const float height = std::max(size.y, k_lowestPlant);
             const bool isField = std::max(size.x, size.z) > k_fieldShape * height;
 
-            data.sway = mesh.sway;
+            data.setSway(mesh.sway);
             data.foot = bounds.min.y;
             data.height = isField ? -height : height;
         }
@@ -763,7 +965,7 @@ namespace vlx::engine
 
     bool RenderScene::isSamePlant(const ObjectGpuData& a, const ObjectGpuData& b)
     {
-        return a.sway == b.sway && isPlant(a) == isPlant(b);
+        return a.getSway() == b.getSway() && isPlant(a) == isPlant(b);
     }
 
     math::AABB RenderScene::addWindReach(const math::AABB& bounds, const ObjectGpuData& data)
@@ -777,7 +979,7 @@ namespace vlx::engine
 
         const float height = std::abs(data.height);
         const float softness = std::max(1.0f - height / k_softHeight, 0.0f);
-        const float lean = k_farthestLean * (1.0f + 0.8f * softness) * data.sway * height;
+        const float lean = k_farthestLean * (1.0f + 0.8f * softness) * data.getSway() * height;
         const math::Vec3 reach = math::Vec3(lean, 0.0f, lean) + k_farthestFlutter;
         return {bounds.min - reach, bounds.max + reach};
     }
@@ -862,7 +1064,7 @@ namespace vlx::engine
 
     bool RenderScene::uploadItems(gpu::CommandList& commands)
     {
-        static_assert(sizeof(math::AABB) == 24 && sizeof(DrawItems::Item) == 16 && sizeof(DrawItems::Level) == 20 && sizeof(DrawItems::Group) == 12, "Item data must match the structs in cull_data.glsl");
+        static_assert(sizeof(math::AABB) == 24 && sizeof(DrawItems::Item) == 20 && sizeof(DrawItems::Level) == 20 && sizeof(DrawItems::Group) == 12, "Item data must match the structs in cull_data.glsl");
 
         if(m_drawItems.getItems().empty())
             return true;
@@ -870,16 +1072,19 @@ namespace vlx::engine
         m_boundsAddress = m_boundsTable.upload(commands, std::as_bytes(std::span(m_bounds)));
         m_itemsAddress = m_itemTable.upload(commands, std::as_bytes(m_drawItems.getItems()));
         m_levelsAddress = m_levelTable.upload(commands, std::as_bytes(m_drawItems.getLevels()));
+        m_ownBoundsAddress = m_ownBoundsTable.upload(commands, std::as_bytes(m_drawItems.getOwnBounds()));
         m_instancesAddress = m_instanceTable.upload(commands, std::as_bytes(m_drawItems.getInstances()));
         m_itemGroupsAddress = m_itemGroupTable.upload(commands, std::as_bytes(m_drawItems.getGroups()));
 
-        return m_boundsAddress != 0 && m_itemsAddress != 0 && m_levelsAddress != 0 && m_instancesAddress != 0 && m_itemGroupsAddress != 0;
+        const bool hasOwnBounds = m_ownBoundsAddress != 0 || m_drawItems.getOwnBounds().empty();
+        return m_boundsAddress != 0 && m_itemsAddress != 0 && m_levelsAddress != 0 && hasOwnBounds && m_instancesAddress != 0 && m_itemGroupsAddress != 0;
     }
 
     void RenderScene::markItems()
     {
         const DrawItems::Changes& changes = m_drawItems.getChanges();
         const size_t levelCount = m_drawItems.getLevels().size();
+        const size_t boundsCount = m_drawItems.getOwnBounds().size();
 
         if(changes.everything)
         {
@@ -890,6 +1095,9 @@ namespace vlx::engine
 
         if(changes.firstNewLevel < levelCount)
             m_levelTable.markChanged(changes.firstNewLevel * sizeof(DrawItems::Level), (levelCount - changes.firstNewLevel) * sizeof(DrawItems::Level));
+
+        if(changes.firstNewBounds < boundsCount)
+            m_ownBoundsTable.markChanged(changes.firstNewBounds * sizeof(math::AABB), (boundsCount - changes.firstNewBounds) * sizeof(math::AABB));
 
         for(const uint32_t slot : changes.slots)
         {
@@ -930,6 +1138,9 @@ namespace vlx::engine
                 need.uvPerPixel = item.textureDensity * unitsPerPixel;
                 needs.add(m_knownMaterials[item.materialIndex].id, need);
             }
+
+            if(current.hasSteepMaterial())
+                needs.add(m_knownMaterials[current.steepMaterial].id, need);
         }
 
         m_nextNeed = last;
@@ -938,7 +1149,20 @@ namespace vlx::engine
             return;
 
         m_nextNeed = 0;
+        addDecalNeeds(viewer, needs);
         needs.finishRound();
+    }
+
+    void RenderScene::addDecalNeeds(const TextureViewer& viewer, TextureNeeds& needs) const
+    {
+        for(const RenderDecal& decal : m_decals)
+        {
+            TextureNeed need;
+            need.distance = viewer.getDistance(decal.bounds);
+            need.isVisible = viewer.sees(decal.bounds);
+            need.uvPerPixel = viewer.getMetresPerPixel(need.distance) / decal.getWidth();
+            needs.add(decal.material, need);
+        }
     }
 
     LightBlockers RenderScene::countLightBlockers(const math::Vec3& viewer, float viewDistance, const DetailLimit& detail) const
@@ -946,22 +1170,36 @@ namespace vlx::engine
         const math::AABB area{viewer - math::Vec3(viewDistance), viewer + math::Vec3(viewDistance)};
         LightBlockers blockers;
 
+        const auto getAllowedError = [&](const math::AABB& bounds)
+        {
+            const math::Vec3 gap = math::max(math::max(bounds.min - viewer, viewer - bounds.max), math::Vec3(0.0f));
+            return detail.getAllowedError(math::length(gap));
+        };
+
         for(size_t i = 0; i < m_objects.size(); ++i)
         {
-            const math::AABB& bounds = m_bounds[i];
-
-            if(!math::intersects(area, bounds))
+            if(!math::intersects(area, m_bounds[i]))
                 continue;
 
-            const math::Vec3 gap = math::max(math::max(bounds.min - viewer, viewer - bounds.max), math::Vec3(0.0f));
-            const float allowedError = detail.getAllowedError(math::length(gap));
-
+            const float objectError = getAllowedError(m_bounds[i]);
             const float scale = getScale(i);
 
             for(const DrawItem& item : std::span(m_items).subspan(m_objects[i].firstItem, m_objects[i].itemCount))
             {
                 if(item.isTranslucent())
                     continue;
+
+                float allowedError = objectError;
+
+                if(item.ownBounds)
+                {
+                    const math::AABB ownBounds = math::transform(*item.ownBounds, m_objectData[i].model);
+
+                    if(!math::intersects(area, ownBounds))
+                        continue;
+
+                    allowedError = getAllowedError(ownBounds);
+                }
 
                 blockers.triangles += item.chooseLevel(scale, allowedError).indexCount / 3;
                 ++blockers.items;
@@ -1016,35 +1254,43 @@ namespace vlx::engine
     RenderScene::Changes RenderScene::findChanges()
     {
         if(m_onlyUpdated)
-            return {m_changes, m_textureChanges};
+            return {m_changes, m_streamedChanges, m_textureChanges};
 
         m_changes.clear();
+        m_streamedChanges.clear();
         m_textureChanges.clear();
 
-        const size_t count = std::max(m_objects.size(), m_previousObjects.size());
-
-        for(size_t i = 0; i < count; ++i)
+        for(size_t i = 0; i < m_previousObjects.size(); ++i)
         {
-            const bool exists = i < m_objects.size() && m_objects[i].exists();
-            const bool existed = i < m_previousObjects.size() && m_previousObjects[i].exists();
-            const bool samePlace = exists && existed && std::memcmp(&m_bounds[i], &m_previousBounds[i], sizeof(math::AABB)) == 0;
+            if(m_previousObjects[i].exists() && findCurrentObject(m_previousObjects[i]) == k_noObject)
+                addChange(m_previousObjects[i], addWindReach(m_previousBounds[i], m_previousObjectData[i]));
+        }
 
-            if(samePlace && looksTheSame(i))
+        for(size_t i = 0; i < m_objects.size(); ++i)
+        {
+            if(!m_objects[i].exists())
+                continue;
+
+            const uint32_t previous = findPreviousObject(m_objects[i]);
+            const bool existed = previous != k_noObject;
+            const bool samePlace = existed && std::memcmp(&m_bounds[i], &m_previousBounds[previous], sizeof(math::AABB)) == 0;
+
+            if(samePlace && looksTheSame(i, previous))
             {
-                if(!usesSameTextures(i))
+                if(!usesSameTextures(i, previous))
                     m_textureChanges.push_back(addWindReach(m_bounds[i], m_objectData[i]));
 
                 continue;
             }
 
             if(existed)
-                m_changes.push_back(addWindReach(m_previousBounds[i], m_previousObjectData[i]));
+                addChange(m_previousObjects[previous], addWindReach(m_previousBounds[previous], m_previousObjectData[previous]));
 
-            if(exists && !samePlace)
-                m_changes.push_back(addWindReach(m_bounds[i], m_objectData[i]));
+            if(!samePlace)
+                addChange(m_objects[i], addWindReach(m_bounds[i], m_objectData[i]));
         }
 
-        return {m_changes, m_textureChanges};
+        return {m_changes, m_streamedChanges, m_textureChanges};
     }
 
     const std::optional<math::AABB>& RenderScene::findSceneBounds()
@@ -1056,51 +1302,189 @@ namespace vlx::engine
 
         for(size_t i = 0; i < m_objects.size(); ++i)
         {
-            if(m_objects[i].exists())
+            if(m_objects[i].entity.valid())
                 m_sceneBounds = m_sceneBounds ? math::merge(*m_sceneBounds, m_bounds[i]) : m_bounds[i];
+        }
+
+        if(!m_presentCells)
+            return m_sceneBounds;
+
+        for(const auto& [place, cell] : m_presentCells->getAll())
+        {
+            if(cell.bounds)
+                m_sceneBounds = m_sceneBounds ? math::merge(*m_sceneBounds, *cell.bounds) : *cell.bounds;
         }
 
         return m_sceneBounds;
     }
 
-    SceneLook RenderScene::makeLook(const AssetStore& assets) const
+    WorldLook RenderScene::makeLook(const AssetStore& assets) const
     {
-        std::vector<SceneLook::Object> looks;
-        looks.reserve(m_objects.size());
+        std::vector<SceneLook::Object> always;
+        std::set<CellPlace> arrived;
+        WorldLook::Cells cells;
+
+        if(m_presentCells)
+        {
+            for(const auto& [place, cell] : m_presentCells->getAll())
+            {
+                if(m_arrivedCells.contains(place))
+                    arrived.insert(place);
+                else
+                    cells.emplace(place, std::nullopt);
+            }
+        }
 
         for(size_t i = 0; i < m_objects.size(); ++i)
         {
-            const RenderObject& object = m_objects[i];
-            const Mesh* mesh = assets.get(object.mesh);
+            const std::optional<CellPlace>& cell = m_objects[i].cell;
 
-            if(!mesh)
+            if(cell && (arrived.contains(*cell) || cells.contains(*cell)))
                 continue;
 
-            uint64_t checksum = assets::addToChecksum(mesh->source.value, mesh->name.data(), mesh->name.size());
-            checksum = assets::addToChecksum(checksum, &mesh->primitive, sizeof(mesh->primitive));
-            checksum = assets::addToChecksum(checksum, &mesh->detail, sizeof(mesh->detail));
-
-            for(uint32_t item = object.firstItem; item < object.firstItem + object.itemCount; ++item)
-            {
-                const std::array<uint64_t, 2> section{m_items[item].indexCount, m_knownMaterials[m_items[item].materialIndex].look.checksum};
-                checksum = assets::addToChecksum(checksum, section.data(), sizeof(section));
-            }
-
-            looks.push_back({SceneLook::addPlace(checksum, m_objectData[i].model, mesh->bounds), addWindReach(m_bounds[i], m_objectData[i])});
+            if(const std::optional<SceneLook::Object> look = makeObjectLook(i, assets))
+                always.push_back(*look);
         }
 
-        return SceneLook(std::move(looks));
+        cells.merge(makeLooks(arrived, assets));
+        return {SceneLook(std::move(always)), std::move(cells)};
     }
 
-    bool RenderScene::looksTheSame(size_t object) const
+    WorldLook::Cells RenderScene::makeNewLooks(const AssetStore& assets) const
+    {
+        return makeLooks(m_arrivedCells.getNew(), assets);
+    }
+
+    const WorldLook::Cells& RenderScene::getLeftLooks() const
+    {
+        return m_leftLooks;
+    }
+
+    WorldLook::Cells RenderScene::makeLooks(const std::set<CellPlace>& cells, const AssetStore& assets) const
+    {
+        WorldLook::Cells looks;
+
+        if(cells.empty())
+            return looks;
+
+        std::map<CellPlace, std::vector<SceneLook::Object>> objects;
+
+        for(const CellPlace& place : cells)
+            objects.emplace(place, std::vector<SceneLook::Object>());
+
+        for(size_t i = 0; i < m_objects.size(); ++i)
+        {
+            const auto found = m_objects[i].cell ? objects.find(*m_objects[i].cell) : objects.end();
+
+            if(found == objects.end())
+                continue;
+
+            if(const std::optional<SceneLook::Object> look = makeObjectLook(i, assets))
+                found->second.push_back(*look);
+        }
+
+        for(auto& [place, found] : objects)
+            looks.emplace(place, SceneLook(std::move(found)));
+
+        return looks;
+    }
+
+    std::optional<SceneLook::Object> RenderScene::makeObjectLook(size_t index, const AssetStore& assets) const
+    {
+        const RenderObject& object = m_objects[index];
+
+        if(!object.exists() || object.isPlaced())
+            return std::nullopt;
+
+        const math::AABB bounds = getMovingBounds(static_cast<uint32_t>(index));
+        const Mesh* mesh = assets.get(object.mesh);
+
+        if(!mesh)
+            return SceneLook::Object{0, bounds};
+
+        uint64_t checksum = assets::addToChecksum(mesh->source.value, mesh->name.data(), mesh->name.size());
+        checksum = assets::addToChecksum(checksum, &mesh->primitive, sizeof(mesh->primitive));
+        checksum = assets::addToChecksum(checksum, &mesh->detail, sizeof(mesh->detail));
+
+        for(uint32_t item = object.firstItem; item < object.firstItem + object.itemCount; ++item)
+        {
+            const std::array<uint64_t, 2> section{m_items[item].indexCount, m_knownMaterials[m_items[item].materialIndex].look.checksum};
+            checksum = assets::addToChecksum(checksum, section.data(), sizeof(section));
+        }
+
+        if(object.isGround)
+        {
+            const uint64_t steepLook = object.hasSteepMaterial() ? m_knownMaterials[object.steepMaterial].look.checksum : 0;
+            checksum = assets::addToChecksum(checksum, &steepLook, sizeof(steepLook));
+            checksum = assets::addToChecksum(checksum, &object.steepAngle, sizeof(object.steepAngle));
+        }
+
+        return SceneLook::Object{SceneLook::addPlace(checksum, m_objectData[index].model, mesh->bounds), bounds};
+    }
+
+    void RenderScene::updateCells(Scene& scene)
+    {
+        const PresentCells& present = scene.getPresentCells();
+
+        if(m_gatheredFrom.scene != &scene || present.getAssignment() == m_cellAssignment)
+            return;
+
+        for(RenderObject& object : m_objects)
+        {
+            if(!object.entity.valid())
+                continue;
+
+            const auto* saved = Entity(&scene, object.entity).get<components::SavedObject>();
+            object.cell = saved ? saved->cell : std::nullopt;
+        }
+
+        m_cellAssignment = present.getAssignment();
+        m_arrivedCells.reset(present, findCells(scene, m_waitingEntities));
+    }
+
+    std::set<CellPlace> RenderScene::findCells(Scene& scene, std::span<const EntityId> entities)
+    {
+        std::set<CellPlace> cells;
+
+        for(const EntityId entity : entities)
+        {
+            if(const auto* saved = Entity(&scene, entity).get<components::SavedObject>(); saved && saved->cell)
+                cells.insert(*saved->cell);
+        }
+
+        return cells;
+    }
+
+    bool RenderScene::hasAllCells() const
+    {
+        return !m_presentCells || m_arrivedCells.getCount() == m_presentCells->getAll().size();
+    }
+
+    const PresentCells* RenderScene::getPresentCells() const
+    {
+        return m_presentCells;
+    }
+
+    const ArrivedCells& RenderScene::getArrivedCells() const
+    {
+        return m_arrivedCells;
+    }
+
+    bool RenderScene::looksTheSame(size_t object, size_t previousObject) const
     {
         const RenderObject& current = m_objects[object];
-        const RenderObject& previous = m_previousObjects[object];
+        const RenderObject& previous = m_previousObjects[previousObject];
 
-        if(current.mesh != previous.mesh || current.itemCount != previous.itemCount)
+        if(current.mesh != previous.mesh || current.isPlaced() != previous.isPlaced() || current.itemCount != previous.itemCount)
             return false;
 
-        if(std::memcmp(&m_objectData[object].model, &m_previousObjectData[object].model, sizeof(math::Mat4)) != 0)
+        if(std::memcmp(&m_objectData[object].model, &m_previousObjectData[previousObject].model, sizeof(math::Mat4)) != 0)
+            return false;
+
+        if(current.steepAngle != previous.steepAngle || current.hasSteepMaterial() != previous.hasSteepMaterial())
+            return false;
+
+        if(current.hasSteepMaterial() && !m_knownMaterials[current.steepMaterial].look.looksLike(m_previousKnownMaterials[previous.steepMaterial].look))
             return false;
 
         for(uint32_t i = 0; i < current.itemCount; ++i)
@@ -1109,6 +1493,9 @@ namespace vlx::engine
             const DrawItem& previousItem = m_previousItems[previous.firstItem + i];
 
             if(item.isMasked() != previousItem.isMasked() || item.isTranslucent() != previousItem.isTranslucent())
+                return false;
+
+            if(item.isMasked() && item.program != previousItem.program)
                 return false;
 
             if(item.levelCount != previousItem.levelCount || item.errorScale != previousItem.errorScale)
@@ -1121,10 +1508,10 @@ namespace vlx::engine
         return true;
     }
 
-    bool RenderScene::usesSameTextures(size_t object) const
+    bool RenderScene::usesSameTextures(size_t object, size_t previousObject) const
     {
         const RenderObject& current = m_objects[object];
-        const RenderObject& previous = m_previousObjects[object];
+        const RenderObject& previous = m_previousObjects[previousObject];
 
         for(uint32_t i = 0; i < current.itemCount; ++i)
         {
@@ -1135,7 +1522,7 @@ namespace vlx::engine
                 return false;
         }
 
-        return true;
+        return !current.hasSteepMaterial() || m_knownMaterials[current.steepMaterial].look.usesSameTextures(m_previousKnownMaterials[previous.steepMaterial].look);
     }
 
     bool RenderScene::hasTranslucent() const
@@ -1159,6 +1546,11 @@ namespace vlx::engine
         return m_lights;
     }
 
+    std::span<const RenderDecal> RenderScene::getDecals() const
+    {
+        return m_decals;
+    }
+
     const RenderSun& RenderScene::getSun() const
     {
         return m_sun;
@@ -1177,6 +1569,11 @@ namespace vlx::engine
     const std::optional<components::Fog>& RenderScene::getFog() const
     {
         return m_fog;
+    }
+
+    const GroundGpuData& RenderScene::getGround() const
+    {
+        return m_ground;
     }
 
     bool RenderScene::hasMovedObjects() const
@@ -1215,17 +1612,49 @@ namespace vlx::engine
         return false;
     }
 
+    bool RenderScene::hasMovingHoles() const
+    {
+        return std::ranges::any_of(m_knownMaterials, &KnownMaterial::hasMovingHoles);
+    }
+
+    bool RenderScene::hasMovingHoles(const math::Frustum& area) const
+    {
+        if(!hasMovingHoles())
+            return false;
+
+        for(uint32_t i = 0; i < m_objects.size(); ++i)
+        {
+            const std::span<const DrawItem> items = std::span(m_items).subspan(m_objects[i].firstItem, m_objects[i].itemCount);
+            const bool hasHoles = std::ranges::any_of(items, [this](const DrawItem& item) { return m_knownMaterials[item.materialIndex].hasMovingHoles; });
+
+            if(hasHoles && math::intersects(area, getMovingBounds(i)))
+                return true;
+        }
+
+        return false;
+    }
+
+    std::optional<uint32_t> RenderScene::findObject(EntityId entity) const
+    {
+        if(entity.index >= m_links.size() || m_links[entity.index].entity != entity || m_links[entity.index].object == k_noObject)
+            return std::nullopt;
+
+        return m_links[entity.index].object;
+    }
+
     std::optional<uint32_t> RenderScene::findPlant(EntityId entity) const
     {
-        if(entity.index >= m_links.size() || m_links[entity.index].entity != entity)
+        const std::optional<uint32_t> object = findObject(entity);
+        return object && isPlant(m_objectData[*object]) ? object : std::nullopt;
+    }
+
+    std::optional<uint32_t> RenderScene::findMaterialIndex(MaterialId material) const
+    {
+        if(material.index >= m_materialSlots.size() || m_materialSlots[material.index] == k_noMaterialSlot)
             return std::nullopt;
 
-        const uint32_t object = m_links[entity.index].object;
-
-        if(object == k_noObject || !isPlant(m_objectData[object]))
-            return std::nullopt;
-
-        return object;
+        const uint32_t slot = m_materialSlots[material.index];
+        return m_knownMaterials[slot].id == material ? std::optional(slot) : std::nullopt;
     }
 
     math::AABB RenderScene::getMovingBounds(uint32_t object) const
@@ -1253,6 +1682,11 @@ namespace vlx::engine
         return m_boxValuesAddress;
     }
 
+    float RenderScene::getMaterialTime() const
+    {
+        return m_materialClock.getTime();
+    }
+
     uint64_t RenderScene::getBoundsAddress() const
     {
         return m_boundsAddress;
@@ -1266,6 +1700,11 @@ namespace vlx::engine
     uint64_t RenderScene::getLevelsAddress() const
     {
         return m_levelsAddress;
+    }
+
+    uint64_t RenderScene::getOwnBoundsAddress() const
+    {
+        return m_ownBoundsAddress;
     }
 
     uint64_t RenderScene::getInstancesAddress() const
@@ -1318,6 +1757,7 @@ namespace vlx::engine
     void RenderScene::gatherObjects(Scene& scene, const AssetStore& assets)
     {
         std::swap(m_links, m_previousLinks);
+        std::swap(m_placedLinks, m_previousPlacedLinks);
         std::swap(m_objectData, m_previousObjectData);
         std::swap(m_bounds, m_previousBounds);
         std::swap(m_objects, m_previousObjects);
@@ -1334,7 +1774,9 @@ namespace vlx::engine
         m_translucentItems.clear();
         m_materials.clear();
         m_links.assign(m_previousLinks.size(), {});
+        m_placedLinks.assign(m_previousPlacedLinks.size(), {});
         m_waitingEntities.clear();
+        m_waitingPlaced.clear();
         m_lookRevision = m_looks.getRevision();
         m_freeItems.clear();
         m_ownMaterials.clear();
@@ -1349,10 +1791,11 @@ namespace vlx::engine
 
         KnownParent parent;
 
-        for(const Entity entity : m_meshEntities)
+        for(const RenderObject& object : m_shownObjects)
         {
-            const Mesh& mesh = *assets.get(getLink(entity.getId()).mesh);
-            fillObject(entity, mesh, takeItems(static_cast<uint32_t>(mesh.sections.size())), assets, parent);
+            const Mesh& mesh = *assets.get(object.mesh);
+            const Source source = object.isPlaced() ? makeSource(object.placed, *m_placed->get(object.placed)) : makeSource(Entity(&scene, object.entity), object.mesh, parent);
+            fillObject(source, mesh, takeItems(static_cast<uint32_t>(mesh.sections.size())), assets);
         }
     }
 
@@ -1360,10 +1803,18 @@ namespace vlx::engine
     {
         constexpr size_t k_fewHoles = 1024;
 
-        m_meshEntities.clear();
+        m_shownObjects.clear();
         m_freeObjects.clear();
         m_knownEntities.clear();
         m_knownMeshes.clear();
+
+        const auto show = [&](const RenderObject& object, const Mesh& mesh, const components::OwnMaterials* ownMaterials)
+        {
+            if(findPreviousObject(object) != k_noObject || isReadyToShow(mesh, ownMaterials, !object.isPlaced(), assets))
+                m_shownObjects.push_back(object);
+            else
+                waitForLook(object);
+        };
 
         scene.each<components::StaticMesh>([&](Entity entity, const components::StaticMesh& staticMesh)
         {
@@ -1373,19 +1824,28 @@ namespace vlx::engine
             EntityLink& link = getLink(entity.getId());
             link.entity = entity.getId();
             link.mesh = staticMesh.mesh;
+            link.isHidden = HiddenObjects::isHidden(entity);
 
-            const Mesh* mesh = assets.get(staticMesh.mesh);
-
-            if(!mesh)
-                return;
-
-            if(findPreviousObject(entity.getId()) != k_noObject || isReadyToShow(entity, *mesh, assets))
-                m_meshEntities.push_back(entity);
-            else
-                waitForLook(entity.getId());
+            if(const Mesh* mesh = assets.get(staticMesh.mesh); mesh && link.isHidden)
+                prepareMesh(*mesh, findOwnMaterials(entity), hasWind(), assets);
+            else if(mesh)
+                show({.entity = entity.getId(), .mesh = staticMesh.mesh}, *mesh, findOwnMaterials(entity));
         });
 
-        m_objectCount = static_cast<uint32_t>(m_meshEntities.size());
+        const auto placeMesh = [&](PlacedId id, const PlacedMesh& placed)
+        {
+            getLink(id).id = id;
+
+            if(const Mesh* mesh = assets.get(placed.mesh); mesh && !placed.isVisible)
+                prepareMesh(*mesh, nullptr, false, assets);
+            else if(mesh)
+                show({.placed = id, .mesh = placed.mesh}, *mesh, nullptr);
+        };
+
+        if(m_placed)
+            m_placed->each(placeMesh);
+
+        m_objectCount = static_cast<uint32_t>(m_shownObjects.size());
 
         if(m_previousObjects.size() <= k_fewHoles + 2 * size_t(m_objectCount))
         {
@@ -1393,15 +1853,15 @@ namespace vlx::engine
             m_objectData.resize(m_previousObjects.size());
             m_bounds.resize(m_previousObjects.size());
 
-            for(const Entity entity : m_meshEntities)
+            for(const RenderObject& shown : m_shownObjects)
             {
-                const uint32_t object = findPreviousObject(entity.getId());
+                const uint32_t object = findPreviousObject(shown);
 
                 if(object == k_noObject)
                     continue;
 
-                getLink(entity.getId()).object = object;
-                m_objects[object].entity = entity.getId();
+                getNumber(shown) = object;
+                m_objects[object] = shown;
             }
 
             for(uint32_t object = static_cast<uint32_t>(m_objects.size()); object-- > 0;)
@@ -1411,62 +1871,119 @@ namespace vlx::engine
             }
         }
 
-        for(const Entity entity : m_meshEntities)
+        for(const RenderObject& shown : m_shownObjects)
         {
-            EntityLink& link = getLink(entity.getId());
+            uint32_t& object = getNumber(shown);
 
-            if(link.object != k_noObject)
+            if(object != k_noObject)
                 continue;
 
-            link.object = takeObject();
-            m_objects[link.object].entity = entity.getId();
+            object = takeObject();
+            m_objects[object] = shown;
         }
 
         removeLastHoles();
     }
 
-    uint32_t RenderScene::findPreviousObject(EntityId entity) const
+    uint32_t RenderScene::findPreviousObject(const RenderObject& object) const
     {
-        if(entity.index >= m_previousLinks.size() || m_previousLinks[entity.index].entity != entity)
-            return k_noObject;
+        if(object.isPlaced())
+        {
+            const uint32_t index = object.placed.index;
+            return index < m_previousPlacedLinks.size() && m_previousPlacedLinks[index].id == object.placed ? m_previousPlacedLinks[index].object : k_noObject;
+        }
 
-        return m_previousLinks[entity.index].object;
+        const uint32_t index = object.entity.index;
+        return index < m_previousLinks.size() && m_previousLinks[index].entity == object.entity ? m_previousLinks[index].object : k_noObject;
     }
 
-    void RenderScene::fillObject(Entity entity, const Mesh& mesh, uint32_t firstItem, const AssetStore& assets, KnownParent& parent)
+    uint32_t RenderScene::findCurrentObject(const RenderObject& object) const
     {
-        const EntityLink link = getLink(entity.getId());
-        const math::Mat4 model = getModelMatrix(entity, parent);
-        const math::AABB bounds = math::transform(mesh.bounds, model);
-        const bool isMirrored = math::isMirrored(model);
+        if(object.isPlaced())
+        {
+            const uint32_t index = object.placed.index;
+            return index < m_placedLinks.size() && m_placedLinks[index].id == object.placed ? m_placedLinks[index].object : k_noObject;
+        }
+
+        const uint32_t index = object.entity.index;
+        return index < m_links.size() && m_links[index].entity == object.entity ? m_links[index].object : k_noObject;
+    }
+
+    void RenderScene::fillObject(const Source& source, const Mesh& mesh, uint32_t firstItem, const AssetStore& assets)
+    {
+        const uint32_t object = getNumber(source.object);
+        const math::AABB bounds = math::transform(mesh.bounds, source.model);
+        const bool isMirrored = math::isMirrored(source.model);
+        const bool sways = source.canSway && hasWind();
 
         const bool usesLevels = mesh.detail != DetailLevel::Full;
         const float errorScale = usesLevels ? 1.0f / getAllowedPixels(mesh.detail) : 1.0f;
         const bool hasShortIndices = mesh.indexType == gpu::IndexType::Uint16;
-        const auto* ownMaterials = m_ownMaterials.empty() ? nullptr : entity.get<components::OwnMaterials>();
         const uint32_t sectionCount = static_cast<uint32_t>(mesh.sections.size());
-        bool isPlant = mesh.sway > 0.0f;
+        bool isPlant = source.canSway && mesh.sway > 0.0f;
 
         for(uint32_t i = 0; i < sectionCount; ++i)
         {
             const MeshSection& section = mesh.sections[i];
-            const uint32_t materialIndex = getMaterialIndex(findMaterial(section, ownMaterials, assets), assets);
+            const uint32_t materialIndex = getMaterialIndex(findMaterial(section, source.ownMaterials, assets), assets);
             const MaterialKind kind = m_knownMaterials[materialIndex].kind;
-            const MeshLook look = makeMeshLook(mesh, kind, m_knownMaterials[materialIndex].program, hasWind());
+            const MeshLook look = makeMeshLook(mesh, kind, m_knownMaterials[materialIndex].program, sways);
             const uint32_t levelCount = usesLevels ? static_cast<uint32_t>(section.levels.size()) : 0;
 
-            const uint64_t key = makeSortKey(kind.masked, isMirrored, kind.doubleSided, hasShortIndices, kind.subsurface, look.sways, kind.translucent, link.mesh.index, materialIndex);
+            const uint64_t key = makeSortKey(kind.masked, isMirrored, kind.doubleSided, hasShortIndices, kind.subsurface, look.sways, kind.translucent, look.ground, source.object.mesh.index, materialIndex);
 
-            m_items[firstItem + i] = {key, mesh.geometry.get(), section.levels.data(), levelCount, mesh.firstVertex, section.firstIndex, section.indexCount, section.groups, materialIndex, link.object, link.mesh, i, errorScale, section.textureDensity, chooseProgram(link.entity, look, m_knownMaterials[materialIndex].id)};
-            isPlant |= kind.flutters;
+            m_items[firstItem + i] = {key, mesh.geometry.get(), section.levels.data(), section.bounds ? &*section.bounds : nullptr, levelCount, mesh.firstVertex + section.vertexOffset, section.firstIndex, section.indexCount, section.groups, materialIndex, object, source.object.mesh, i, errorScale, section.textureDensity, chooseProgram(source.object, look, m_knownMaterials[materialIndex].id)};
+            isPlant |= source.canSway && !mesh.isTerrain && kind.flutters;
 
             if(kind.translucent)
                 m_translucentItems.push_back(firstItem + i);
         }
 
-        m_objects[link.object] = {link.entity, link.mesh, firstItem, sectionCount};
-        m_objectData[link.object] = makeObjectData(model, mesh, bounds, isPlant);
-        m_bounds[link.object] = bounds;
+        m_objects[object] = source.object;
+        m_objects[object].firstItem = firstItem;
+        m_objects[object].itemCount = sectionCount;
+        m_objects[object].isGround = mesh.isTerrain;
+        m_objectData[object] = makeObjectData(source.model, mesh, bounds, isPlant, source.receivesDecals);
+        m_bounds[object] = bounds;
+        findSteepMaterial(source, object, assets);
+    }
+
+    float RenderScene::getSteepAngle(const components::Terrain& terrain)
+    {
+        using components::Terrain;
+        return terrain.steepAngle >= Terrain::k_smallestAngle ? std::min(terrain.steepAngle, Terrain::k_largestAngle) : Terrain::k_smallestAngle;
+    }
+
+    void RenderScene::findSteepMaterial(const Source& source, uint32_t object, const AssetStore& assets)
+    {
+        if(!source.terrain)
+            return;
+
+        m_objects[object].steepAngle = getSteepAngle(*source.terrain);
+
+        const assets::AssetReference* file = source.ownMaterials ? source.ownMaterials->find(components::Terrain::k_steepMaterial) : nullptr;
+        const MaterialId material = file ? assets.findMaterial(file->asset) : MaterialId{};
+
+        if(m_objects[object].isGround && assets.get(material))
+            m_objects[object].steepMaterial = getMaterialIndex(material, assets);
+    }
+
+    void RenderScene::gatherGround(Scene& scene)
+    {
+        m_ground = {};
+        bool isFound = false;
+
+        scene.each<components::Terrain>([&](Entity entity, const components::Terrain&)
+        {
+            const EntityLink& link = getLink(entity.getId());
+
+            if(isFound || link.entity != entity.getId() || link.object == k_noObject || !m_objects[link.object].isGround)
+                return;
+
+            const RenderObject& ground = m_objects[link.object];
+            isFound = true;
+            m_ground = GroundGpuData::make(ground.steepMaterial, ground.steepAngle, m_items[ground.firstItem].textureDensity);
+        });
     }
 
     void RenderScene::gatherSun(Scene& scene)
@@ -1555,6 +2072,55 @@ namespace vlx::engine
         });
     }
 
+    void RenderScene::gatherDecals(Scene& scene, const AssetStore& assets)
+    {
+        constexpr float k_smallestVolume = 1e-12f;
+
+        const size_t materialCount = m_materials.size();
+        m_decals.clear();
+
+        if(m_objectCount == 0)
+            return;
+
+        scene.each<components::Decal>([&](Entity entity, const components::Decal& decal)
+        {
+            const MaterialId id = assets.findMaterial(decal.material.asset);
+            const Material* material = assets.get(id);
+
+            if(!material || material->alphaMode != assets::AlphaMode::Decal)
+                return;
+
+            const math::Mat4 box = decal.getBox(entity.getWorldMatrix());
+
+            if(!(std::abs(math::determinant(math::Mat3(box))) > k_smallestVolume))
+                return;
+
+            const uint32_t materialIndex = getMaterialIndex(id, assets);
+            const ProgramId program = m_knownMaterials[materialIndex].program;
+
+            if(!m_looks.canShow({.program = program, .decal = true}, id))
+                return;
+
+            RenderDecal& added = m_decals.emplace_back(RenderDecal{box, math::transform(math::AABB{math::Vec3(-0.5f), math::Vec3(0.5f)}, box), decal.sortOrder, materialIndex, id, program, decal.fadeAngle, decal.softEnds, decal.fadeScreenSize});
+            added.entity = entity.getId().index;
+
+            if(const auto* life = entity.get<components::LifeSpan>())
+            {
+                added.strength = life->getStrength();
+                added.age = life->age;
+            }
+        });
+
+        std::ranges::stable_sort(m_decals, [](const RenderDecal& a, const RenderDecal& b) { return a.isBelow(b); });
+        markNewMaterials(materialCount);
+    }
+
+    void RenderScene::markNewMaterials(size_t firstNew)
+    {
+        if(m_materials.size() > firstNew)
+            m_materialTable.markChanged(firstNew * sizeof(MaterialGpuData), (m_materials.size() - firstNew) * sizeof(MaterialGpuData));
+    }
+
     RenderScene::MaterialKind RenderScene::getKind(const Material& material, const SceneProgram* program)
     {
         const bool isTranslucent = material.alphaMode == assets::AlphaMode::Translucent;
@@ -1625,7 +2191,7 @@ namespace vlx::engine
 
         made.data = MaterialGpuData::make(*material, assets, m_gatheredFrom.emissiveStrength);
         made.data.firstBoxValue = m_knownMaterials[slot].boxValues.first;
-        made.known = {materialId, getKind(*material, program), makeMaterialLook(*material, program, made.data, assets), id, program && program->hasRoughness};
+        made.known = {materialId, getKind(*material, program), makeMaterialLook(*material, program, made.data, assets), id, program && program->hasRoughness, program && program->movesHoles && material->alphaMode == assets::AlphaMode::Mask};
 
         if(program)
             made.boxValues = BoxValueGpuData::make(*material, assets);

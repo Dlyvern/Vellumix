@@ -1,6 +1,8 @@
 #ifndef VLX_ENGINE_PROBE_GRID_HPP
 #define VLX_ENGINE_PROBE_GRID_HPP
 
+#include "world_gaps.hpp"
+
 #include "vellumix/math/aabb.hpp"
 #include "vellumix/math/math.hpp"
 
@@ -21,6 +23,8 @@ namespace vlx::engine
         void markLit(uint32_t slot, double time);
         void markChanged(const math::AABB& area);
         void markPlaced(uint32_t slot);
+        void markIncomplete(uint32_t slot);
+        void finishIncomplete(const WorldGaps& gaps);
         bool move(uint32_t slot, const math::Vec3& offset);
         float relight(uint32_t slot, double time, float reactionSpeed);
 
@@ -30,6 +34,7 @@ namespace vlx::engine
         bool needsPlaceCheck(uint32_t slot) const;
         bool needsRelight(uint32_t slot) const;
         bool isReady(uint32_t slot) const;
+        bool isIncomplete(uint32_t slot) const;
         bool hasSavedLight(uint32_t slot) const;
         bool hasSettled(uint32_t slot, double time) const;
         double getLookTime(uint32_t slot) const;
@@ -46,6 +51,7 @@ namespace vlx::engine
         const math::IVec3& getCount() const;
         float getSpacing() const;
         uint32_t getSlotCount() const;
+        math::AABB getBounds() const;
         uint32_t getLookedCount() const;
         uint32_t getReadyCount() const;
 
@@ -66,11 +72,13 @@ namespace vlx::engine
             bool needsPlaceCheck{true};
             bool isPlaced{false};
             bool hasSavedLight{false};
+            bool isIncomplete{false};
             bool fadesIn{true};
         };
 
         void assignCells(bool fadeIn);
         static void markReady(Slot& slot, double time);
+        static void lookAgain(Slot& slot);
         uint32_t getIndex(const math::IVec3& cell) const;
 
         math::IVec3 m_count{0};

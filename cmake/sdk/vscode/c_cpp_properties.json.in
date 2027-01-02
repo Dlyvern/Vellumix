@@ -1,0 +1,18 @@
+{
+    "version": 4,
+    "configurations": [
+        {
+            "name": "Vellumix",
+            "includePath": [
+                "/sdk/include"
+            ],
+            "defines": [@quoted_definitions@],
+            "cppStandard": "c++20",
+            "browse": {
+                "path": [
+                    "${workspaceFolder}/scripts"
+                ]
+            }
+        }
+    ]
+}

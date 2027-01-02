@@ -1,6 +1,7 @@
 #include "engine/renderer.hpp"
 
 #include "local_exposure.hpp"
+#include "post_process_blend.hpp"
 
 #include "engine/motion_vectors.hpp"
 #include "engine/temporal_anti_aliasing.hpp"
@@ -83,6 +84,8 @@ namespace vlx::engine
         m_upscaler->addPasses(m_graph, m_color, screenMotion, output);
         m_bloom->addPasses(m_graph, m_color);
         m_localExposure->addPasses(m_graph, m_color);
+
+        m_outputPasses = m_graph.beginGroup();
         m_tonemapper->addPasses(m_graph, m_color, output);
         m_motionVectors->addViewPass(m_graph, output, screenMotion);
         m_graph.endGroup();
@@ -90,12 +93,14 @@ namespace vlx::engine
 
     void Renderer::setScene(Scene* scene)
     {
+        m_scene = scene;
         m_sceneRenderer->setScene(scene);
         m_skyRenderer->setScene(scene);
     }
 
     void Renderer::setCamera(const Camera* camera)
     {
+        m_camera = camera;
         m_sceneRenderer->setCamera(camera);
         m_skyRenderer->setCamera(camera);
         m_autoExposure->setCamera(camera);
@@ -138,9 +143,24 @@ namespace vlx::engine
         return m_enabled;
     }
 
+    void Renderer::holdPicture(bool hold)
+    {
+        m_wantsHold = hold;
+    }
+
     bool Renderer::isPicturePaused() const
     {
-        return m_picturePaused;
+        return m_picturePaused || isHolding();
+    }
+
+    Renderer::PictureSize Renderer::getPictureSize() const
+    {
+        return {m_graph.getExtent(m_color), m_graph.getExtent(m_output)};
+    }
+
+    bool Renderer::isHolding() const
+    {
+        return m_wantsHold && !m_picturePaused && m_lastPicture == getPictureSize();
     }
 
     void Renderer::preparePipelines() const
@@ -160,6 +180,11 @@ namespace vlx::engine
         return m_settings.upscaling != Upscaling::Off && m_upscaler->getMethod() == UpscalingMethod::Fsr;
     }
 
+    ColorGradingSettings Renderer::findColorGrading() const
+    {
+        return m_scene && m_camera ? blendColorGrading(*m_scene, m_camera->getPosition(), m_settings.colorGrading) : m_settings.colorGrading;
+    }
+
     float Renderer::adaptExposure(float seconds)
     {
         m_autoExposure->setSettings(m_settings.autoExposure);
@@ -177,7 +202,6 @@ namespace vlx::engine
             resetHistory();
 
         m_pipelines->update(usesFsr());
-        updateGroups();
 
         const bool showsMap = m_debugView == DebugView::LocalExposure;
         const DebugView sceneView = showsMap ? DebugView::Lit : m_debugView;
@@ -188,7 +212,9 @@ namespace vlx::engine
         m_upscaler->setPictureScale(lighting ? static_cast<float>(m_settings.renderScale) / 100.0f : 1.0f);
         m_upscaler->setSharpness(m_settings.sharpness);
         m_graph.resizeTarget(m_color, m_upscaler->getRenderExtent(m_graph.getExtent(m_output)));
+        updateGroups();
 
+        const float passedSeconds = isHolding() ? 0.0f : seconds;
         const bool upscales = m_upscaler->getMode() != Upscaling::Off;
         const AntiAliasing antiAliasing = lighting && !upscales ? m_settings.antiAliasing : AntiAliasing::Off;
 
@@ -205,6 +231,7 @@ namespace vlx::engine
 
         m_tonemapper->setInput(m_upscaler->getResult());
         m_tonemapper->setCurve(m_settings.tonemapCurve);
+        m_tonemapper->setColorGrading(lit ? findColorGrading() : ColorGradingSettings{});
         m_tonemapper->setFxaa(antiAliasing == AntiAliasing::Fxaa);
 
         m_sceneRenderer->setDebugView(sceneView);
@@ -216,16 +243,17 @@ namespace vlx::engine
         m_sceneRenderer->setEmissiveStrength(m_settings.emissiveStrength);
         m_sceneRenderer->setTextureStreaming(m_settings.textureStreaming.enabled);
         m_sceneRenderer->setModelDetail(m_settings.modelDetail);
+        m_sceneRenderer->setFarDetail(m_settings.farDetail);
         m_sceneRenderer->setShadowSettings(m_settings.shadows);
         m_sceneRenderer->setContactShadowSettings(m_settings.contactShadows);
         m_sceneRenderer->setProbeSettings(m_settings.probes);
         m_sceneRenderer->setAmbientOcclusionSettings(m_settings.ambientOcclusion);
         m_sceneRenderer->setFogSettings(m_settings.fog);
-        m_sceneRenderer->advance(seconds);
+        m_sceneRenderer->advance(passedSeconds);
 
         m_skyRenderer->setSettings(m_settings.sky);
         m_skyRenderer->setVisible(lighting);
-        m_skyRenderer->advance(seconds);
+        m_skyRenderer->advance(passedSeconds);
 
         m_motionVectors->setEnabled(upscales || m_temporalAntiAliasing->isEnabled() || m_sceneRenderer->usesReflections() || m_sceneRenderer->usesBouncedLight());
         m_motionVectors->setVisible(m_debugView == DebugView::Motion);
@@ -260,9 +288,15 @@ namespace vlx::engine
     void Renderer::updateGroups()
     {
         const bool isReady = m_pipelines->canShowPicture();
+        const bool showsPicture = m_enabled && isReady && !m_picturePaused;
+        const bool isNewPicture = showsPicture && !isHolding();
 
         m_graph.setEnabled(m_emptyPasses, m_enabled && !isReady);
-        m_graph.setEnabled(m_lightingPasses, m_enabled && isReady);
-        m_graph.setEnabled(m_picturePasses, m_enabled && isReady && !m_picturePaused);
+        m_graph.setEnabled(m_lightingPasses, m_enabled && isReady && !isHolding());
+        m_graph.setEnabled(m_picturePasses, isNewPicture);
+        m_graph.setEnabled(m_outputPasses, showsPicture);
+
+        if(isNewPicture)
+            m_lastPicture = getPictureSize();
     }
 } //namespace vlx::engine

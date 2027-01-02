@@ -71,6 +71,7 @@ namespace vlx::folio
     {
         m_entries.clear();
         m_canSave = false;
+        m_savedTime = getSavedTime();
 
         if(m_file.empty())
             return false;
@@ -127,8 +128,19 @@ namespace vlx::folio
         return false;
     }
 
+    bool ProjectList::reloadIfChanged()
+    {
+        if(getSavedTime() == m_savedTime)
+            return false;
+
+        load();
+        return true;
+    }
+
     bool ProjectList::add(const project::Project& project)
     {
+        reloadIfChanged();
+
         if(const auto entry = find(project.file); entry != m_entries.end())
         {
             if(entry->name == project.name)
@@ -145,10 +157,12 @@ namespace vlx::folio
 
     bool ProjectList::remove(const std::filesystem::path& file)
     {
+        reloadIfChanged();
+
         const auto entry = find(file);
 
         if(entry == m_entries.end())
-            return false;
+            return true;
 
         m_entries.erase(entry);
         return save();
@@ -156,6 +170,8 @@ namespace vlx::folio
 
     bool ProjectList::markOpened(const std::filesystem::path& file)
     {
+        reloadIfChanged();
+
         const auto entry = find(file);
 
         if(entry == m_entries.end())
@@ -193,7 +209,14 @@ namespace vlx::folio
         });
     }
 
-    bool ProjectList::save() const
+    std::filesystem::file_time_type ProjectList::getSavedTime() const
+    {
+        std::error_code error;
+        const auto time = std::filesystem::last_write_time(m_file, error);
+        return error ? std::filesystem::file_time_type{} : time;
+    }
+
+    bool ProjectList::save()
     {
         if(!m_canSave)
         {
@@ -214,6 +237,8 @@ namespace vlx::folio
             json["projects"].push_back(std::move(item));
         }
 
-        return saveJson(m_file, json);
+        const bool saved = saveJson(m_file, json);
+        m_savedTime = getSavedTime();
+        return saved;
     }
 } //namespace vlx::folio

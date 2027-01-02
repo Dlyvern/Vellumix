@@ -47,7 +47,7 @@ namespace vlx::editor
         bool isCompiling() const;
         engine::ProgramMaker getProgramMaker() const;
 
-        static Result compile(const ShaderCompiler& compiler, const engine::assets::ShaderCache& cache, const std::filesystem::path& material, const std::string& setup);
+        static Result compile(const ShaderCompiler& compiler, const engine::assets::ShaderCache& cache, const engine::assets::MaterialPath& material, const std::string& setup);
 
         std::function<bool(const engine::assets::MaterialFile&, engine::ProgramId)> canShow;
         std::function<void(const std::filesystem::path&)> onReady;
@@ -67,11 +67,13 @@ namespace vlx::editor
             std::future<Result> result;
         };
 
+        void addSaved(const std::filesystem::path& material);
         void finishJobs();
         void showReady();
         void startJobs();
         void request(const std::string& setup, const std::filesystem::path& material);
         bool isSaved(const std::string& setup) const;
+        bool isUsed(const gpu::Shader& shader) const;
 
         core::ThreadPool& m_threadPool;
         const engine::assets::AssetDatabase& m_database;

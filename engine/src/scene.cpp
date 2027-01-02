@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -40,6 +41,8 @@ namespace vlx::engine
 
         m_roots.clear();
         m_activeCamera = {};
+        m_worldSettings = {};
+        m_presentCells.clear();
     }
 
     std::unique_ptr<Scene> Scene::clone() const
@@ -48,12 +51,35 @@ namespace vlx::engine
         copy->m_entities = m_entities;
         copy->m_roots = m_roots;
         copy->m_activeCamera = m_activeCamera;
+        copy->m_worldSettings = m_worldSettings;
+        copy->m_presentCells = m_presentCells;
         copy->m_touchRound = m_touchRound;
 
         for(const auto& [type, components] : m_storages)
             copy->m_storages.emplace(type, components->clone());
 
         return copy;
+    }
+
+    void Scene::setWorldSettings(const WorldSettings& settings)
+    {
+        m_worldSettings.loadDistance = std::clamp(settings.loadDistance, WorldSettings::k_minDistance, WorldSettings::k_maxDistance);
+        m_worldSettings.loadEverything = settings.loadEverything;
+    }
+
+    const WorldSettings& Scene::getWorldSettings() const
+    {
+        return m_worldSettings;
+    }
+
+    PresentCells& Scene::presentCells()
+    {
+        return m_presentCells;
+    }
+
+    const PresentCells& Scene::getPresentCells() const
+    {
+        return m_presentCells;
     }
 
     size_t Scene::getRootCount() const
@@ -93,19 +119,70 @@ namespace vlx::engine
         return first;
     }
 
+    void Scene::copyComponents(const Scene& scene, EntityId source, EntityId entity)
+    {
+        for(const auto& [type, components] : scene.m_storages)
+        {
+            if(components->contains(source))
+                components->copyTo(m_storages[type], source, entity);
+        }
+
+        transform(entity) = scene.findNode(source)->transform;
+        markRestructured(entity);
+    }
+
+    void Scene::destroy(std::span<const Entity> entities)
+    {
+        std::unordered_set<uint32_t> visited;
+        std::vector<EntityId> parents;
+        bool hasRoots = false;
+
+        for(const Entity& entity : entities)
+        {
+            if(entity.getScene() != this || !isAlive(entity.getId()))
+                continue;
+
+            const EntityId parent = findNode(entity.getId())->parent;
+            hasRoots |= !isAlive(parent);
+
+            if(isAlive(parent) && visited.insert(parent.index).second)
+                parents.push_back(parent);
+
+            removeTree(entity.getId());
+        }
+
+        const auto isGone = [this](EntityId entity) { return !isAlive(entity); };
+
+        if(hasRoots)
+            std::erase_if(m_roots, isGone);
+
+        for(const EntityId parent : parents)
+        {
+            if(Node* node = m_entities.get(parent))
+                std::erase_if(node->children, isGone);
+        }
+    }
+
     void Scene::destroyEntity(EntityId entity)
     {
         if(!isAlive(entity))
             return;
 
         detach(entity);
+        removeTree(entity);
+    }
 
+    void Scene::removeTree(EntityId entity)
+    {
         std::vector<EntityId> entities{entity};
 
         for(size_t i = 0; i < entities.size(); ++i)
         {
-            const std::vector<EntityId>& children = findNode(entities[i])->children;
-            entities.insert(entities.end(), children.begin(), children.end());
+            for(const EntityId child : findNode(entities[i])->children)
+            {
+                if(isAlive(child))
+                    entities.push_back(child);
+            }
         }
 
         for(auto it = entities.rbegin(); it != entities.rend(); ++it)

@@ -8,8 +8,10 @@
 #include "vellumix/ui/checkbox.hpp"
 #include "vellumix/ui/color_picker.hpp"
 #include "vellumix/ui/combo_box.hpp"
+#include "vellumix/ui/key_event.hpp"
 #include "vellumix/ui/label.hpp"
 #include "vellumix/ui/number_field.hpp"
+#include "vellumix/ui/text_field.hpp"
 
 #include <algorithm>
 #include <array>
@@ -49,6 +51,72 @@ namespace vlx::editor
         }
     } //namespace
 
+    class PropertyList::TextField : public ui::TextField
+    {
+    public:
+        TextField(std::function<std::string()> get, std::function<void(const std::string&)> set) : m_get(std::move(get)), m_set(std::move(set))
+        {
+
+        }
+
+        void update()
+        {
+            if(!isEdited())
+                show();
+        }
+
+    protected:
+        void onFocusLost() override
+        {
+            ui::TextField::onFocusLost();
+            finish();
+        }
+
+        bool onKeyPress(const ui::KeyEvent& event) override
+        {
+            using platform::Key;
+
+            switch(event.key)
+            {
+                case Key::Enter:
+                case Key::NumpadEnter:
+                    finish();
+                    return true;
+
+                case Key::Escape:
+                    show();
+                    return true;
+
+                default:
+                    return ui::TextField::onKeyPress(event);
+            }
+        }
+
+    private:
+        bool isEdited() const
+        {
+            return getText() != m_shown;
+        }
+
+        void show()
+        {
+            setText(m_get());
+            m_shown = getText();
+        }
+
+        void finish()
+        {
+            if(isEdited())
+                m_set(std::string(getText()));
+
+            show();
+        }
+
+        std::function<std::string()> m_get;
+        std::function<void(const std::string&)> m_set;
+        std::string m_shown;
+    };
+
     PropertyRow::PropertyRow(std::string name, float nameWidth)
     {
         setLayout({ui::Direction::Row, k_nameGap});
@@ -87,6 +155,22 @@ namespace vlx::editor
         return *this;
     }
 
+    PropertyRow& PropertyRow::canReset(std::string tooltip, std::function<bool()> isChanged, std::function<void()> reset)
+    {
+        auto& place = m_content->add<ui::Widget>();
+        place.setLayout({ui::Direction::Row});
+        place.setSize(math::Vec2(k_rowHeight));
+
+        m_reset = &place.add<ui::Button>("");
+        m_reset->setIcon(icons::drawReset);
+        m_reset->setStretch(1.0f);
+        m_reset->setTooltip(std::move(tooltip));
+        m_reset->onClicked = std::move(reset);
+
+        m_isChanged = std::move(isChanged);
+        return *this;
+    }
+
     void PropertyRow::update()
     {
         if(m_isShown)
@@ -97,6 +181,13 @@ namespace vlx::editor
 
         if(m_isEnabled)
             m_content->setEnabled(m_isEnabled());
+
+        if(m_isChanged)
+        {
+            const bool isChanged = m_isChanged();
+            m_name->setStyle(isChanged ? ui::TextStyle::Accent : ui::TextStyle::Dim);
+            m_reset->setVisible(isChanged);
+        }
 
         if(onUpdate)
             onUpdate();
@@ -140,6 +231,16 @@ namespace vlx::editor
         return row;
     }
 
+    PropertyRow& PropertyList::addTextField(std::string name, std::string placeholder, std::function<std::string()> get, std::function<void(const std::string&)> set)
+    {
+        PropertyRow& row = addRow(std::move(name));
+        auto& field = row.getContent().add<TextField>(std::move(get), std::move(set));
+        field.setPlaceholder(std::move(placeholder));
+        field.setStretch(1.0f);
+        row.onUpdate = [&field] { field.update(); };
+        return row;
+    }
+
     PropertyRow& PropertyList::addNumber(std::string name, NumberStyle style, std::function<float()> get, std::function<void(float)> set)
     {
         constexpr float k_growth = 0.01f;
@@ -168,6 +269,47 @@ namespace vlx::editor
     PropertyRow& PropertyList::addNumber(std::string name, NumberStyle style, Property<float> value)
     {
         return addNumber(std::move(name), std::move(style), [value] { return value(); }, [value](float number) { value() = number; });
+    }
+
+    PropertyRow& PropertyList::addOverride(std::string name, const NumberStyle& style, Property<engine::Override<float>> value)
+    {
+        PropertyRow& row = addRow(std::move(name));
+        auto& box = row.getContent().add<ui::Checkbox>();
+        box.onChanged = [value](bool checked) { value().enabled = checked; };
+
+        ui::NumberField& field = addField(row.getContent(), style);
+        field.onChanged = [value](float number) { value().value = number; };
+
+        row.onUpdate = [&box, &field, value = std::move(value)]
+        {
+            const engine::Override<float>& number = value();
+            box.setChecked(number.enabled);
+            field.setEnabled(number.enabled);
+            field.setValue(number.value);
+        };
+
+        return row;
+    }
+
+    PropertyRow& PropertyList::addOverride(std::string name, Property<engine::Override<math::Vec3>> linear)
+    {
+        PropertyRow& row = addRow(std::move(name));
+        auto& box = row.getContent().add<ui::Checkbox>();
+        box.onChanged = [linear](bool checked) { linear().enabled = checked; };
+
+        auto& picker = row.getContent().add<ui::ColorPicker>();
+        picker.setStretch(1.0f);
+        picker.onChanged = [linear](ui::Color color) { linear().value = toLinear(color); };
+
+        row.onUpdate = [&box, &picker, linear = std::move(linear)]
+        {
+            const engine::Override<math::Vec3>& color = linear();
+            box.setChecked(color.enabled);
+            picker.setEnabled(color.enabled);
+            picker.setColor(toSrgb(color.value));
+        };
+
+        return row;
     }
 
     template<typename V>

@@ -24,7 +24,7 @@ namespace vlx::engine
         setMaterials(settings, files);
     }
 
-    MaterialTextures::MaterialTextures(const assets::AssetDatabase& database, ReadyMaterials ready) : m_database(database), m_ready(std::move(ready.textures)), m_materials(std::move(ready.materials))
+    MaterialTextures::MaterialTextures(const assets::AssetDatabase& database, ReadyMaterials ready, Purpose purpose) : m_database(database), m_purpose(purpose), m_ready(std::move(ready.textures)), m_materials(std::move(ready.materials))
     {
         m_textures.reserve(m_ready.size());
 
@@ -131,6 +131,7 @@ namespace vlx::engine
         material.tint = file.tint;
         material.refraction = file.refraction;
         material.thickness = file.thickness;
+        material.decalChanges = file.decalChanges;
         material.hasFile = true;
     }
 
@@ -140,7 +141,7 @@ namespace vlx::engine
 
         assets::MaterialData& data = material.data;
 
-        if(file.surface != assets::AlphaMode::Mask)
+        if(file.surface != assets::AlphaMode::Mask || shader.isJoined(assets::SurfaceInput::CutOut))
             data.baseColorTexture = k_noTexture;
 
         data.normalTexture = k_noTexture;
@@ -160,19 +161,27 @@ namespace vlx::engine
     void MaterialTextures::applyShader(const assets::ShaderGraph& shader, const TextureSearch& findTexture, UsedMaterial& material) const
     {
         const assets::ShaderPlan plan(shader);
-        material.shader = m_purpose == Purpose::Scene ? SceneProgram::makeSetup(plan, material.data.alphaMode) : plan.getSetup();
+        material.shader = m_purpose != Purpose::Preview ? SceneProgram::makeSetup(plan, material.data.alphaMode) : plan.getSetup();
 
-        for(const uint32_t id : plan.getValueNodes())
+        for(const assets::ShaderPlan::Value& value : plan.getValues())
         {
-            const assets::ShaderNode& node = *shader.find(id);
+            const assets::ShaderNode& node = *shader.find(value.node);
             BoxValue& box = material.boxValues.emplace_back();
             box.content = node.content;
+
+            if(value.input)
+            {
+                box.value = math::Vec3(node.getInputNumber(*value.input));
+                continue;
+            }
 
             switch(node.type)
             {
                 case assets::ShaderNodeType::Texture:
                     box.texture = findTexture(node.texture, node.content == assets::TextureContent::Color);
                     box.value = math::Vec3(node.content == assets::TextureContent::Color ? k_missingColor : k_missingNumber);
+                    box.smallestRepeat = shader.findSmallestRepeat(node.id);
+                    box.cutsHoles = material.data.alphaMode == assets::AlphaMode::Mask && shader.findCutOutTexture() == node.id;
                     break;
 
                 case assets::ShaderNodeType::Color: box.value = node.color; break;
@@ -266,6 +275,9 @@ namespace vlx::engine
 
     bool MaterialTextures::isAlwaysFullSize(size_t texture) const
     {
+        if(m_purpose == Purpose::FarMeshes)
+            return false;
+
         return m_ready.empty() ? getSource(texture).isAlwaysFullSize(m_database) : m_ready[texture].alwaysFullSize;
     }
 
@@ -322,12 +334,14 @@ namespace vlx::engine
 
                 assets::TextureKind kind = assets::TextureKind::Data;
 
-                if(box.content == assets::TextureContent::Color)
+                if(box.cutsHoles)
+                    kind = assets::TextureKind::Cutout;
+                else if(box.content == assets::TextureContent::Color)
                     kind = assets::TextureKind::Color;
                 else if(box.content == assets::TextureContent::Normal)
                     kind = assets::TextureKind::Normal;
 
-                use(*box.texture, {.kind = kind, .compressed = compressed});
+                use(*box.texture, {.kind = kind, .alphaCutoff = box.cutsHoles ? material.alphaCutoff : 0.0f, .compressed = compressed});
             }
         }
 

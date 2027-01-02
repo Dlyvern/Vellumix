@@ -1,5 +1,6 @@
 #include "new_script.hpp"
 
+#include "build_source.hpp"
 #include "game_source.hpp"
 
 #include "engine/assets/created_files.hpp"
@@ -18,6 +19,8 @@
 #include <iterator>
 #include <span>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 namespace vlx::editor
 {
@@ -25,6 +28,28 @@ namespace vlx::editor
     {
         std::ifstream stream(file, std::ios::binary);
         return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    }
+
+    static bool replaceText(const std::filesystem::path& file, const std::string& text)
+    {
+        std::filesystem::path temporary = file;
+        temporary += ".tmp";
+
+        std::ofstream stream(temporary, std::ios::binary);
+        stream << text;
+        stream.close();
+
+        std::error_code error;
+
+        if(stream)
+            std::filesystem::rename(temporary, file, error);
+
+        if(stream && !error)
+            return true;
+
+        VLX_ERROR("Failed to change {}", core::toUtf8(file));
+        std::filesystem::remove(temporary, error);
+        return false;
     }
 
     static bool isUpper(char letter)
@@ -65,7 +90,10 @@ namespace vlx::editor
 
         std::error_code error;
 
-        if(std::filesystem::exists(getFile(), error) || GameSource(readText(getGameFile())).hasScript(m_name))
+        const std::filesystem::path source = getFile(getSource());
+        const bool hasFile = std::filesystem::exists(getFile(getHeader()), error) || std::filesystem::exists(source, error);
+
+        if(hasFile || source == getGameFile() || GameSource(readText(getGameFile())).hasScript(m_name))
             return State::Taken;
 
         return State::Ready;
@@ -76,9 +104,9 @@ namespace vlx::editor
         return toSnakeCase(m_name) + ".hpp";
     }
 
-    std::filesystem::path NewScript::getFile() const
+    std::string NewScript::getSource() const
     {
-        return m_project.getRoot() / "scripts" / core::fromUtf8(getHeader());
+        return toSnakeCase(m_name) + ".cpp";
     }
 
     std::optional<NewScript::Created> NewScript::create() const
@@ -88,9 +116,8 @@ project(Game LANGUAGES CXX)
 
 find_package(Vellumix REQUIRED)
 
-vlx_add_game_library(game
-    scripts/game.cpp
-)
+file(GLOB_RECURSE sources CONFIGURE_DEPENDS scripts/*.cpp)
+vlx_add_game_library(game ${sources})
 )";
 
         constexpr std::string_view k_gameText = R"(#include "engine/game.hpp"
@@ -111,12 +138,15 @@ void registerGame(vlx::engine::Game& game)
             return std::filesystem::exists(file, error) || files.writeFile(std::as_bytes(std::span(text)), file);
         };
 
-        if(!files.createFolder(getFile().parent_path()) || !write(getFile(), makeText()))
+        const std::filesystem::path header = getFile(getHeader());
+        const std::filesystem::path source = getFile(getSource());
+
+        if(!files.createFolder(source.parent_path()) || !write(header, makeHeaderText()) || !write(source, makeSourceText()))
             return std::nullopt;
 
         if(m_project.libraries.empty())
         {
-            if(!write(m_project.getRoot() / "CMakeLists.txt", k_buildText) || !write(getGameFile(), k_gameText))
+            if(!write(getBuildFile(), k_buildText) || !write(getGameFile(), k_gameText))
                 return std::nullopt;
 
             project::Project project = m_project;
@@ -129,14 +159,20 @@ void registerGame(vlx::engine::Game& game)
         }
 
         files.keep();
-        VLX_INFO("Created the script {} in {}", m_name, core::toUtf8(getFile()));
+        VLX_INFO("Created the script {} in {}", m_name, core::toUtf8(source));
 
-        Created created{m_name, getFile(), {}};
+        Created created{m_name, source, {}, {}};
 
         if(!addToGame())
         {
-            created.missingLines = std::format("{}\n{}", GameSource::makeInclude(getHeader()), GameSource::makeCall(m_name));
-            VLX_WARN("{} was not added to registerGame, these lines are missing there:\n{}", m_name, created.missingLines);
+            created.missingInGame = std::format("{}\n{}", GameSource::makeInclude(getHeader()), GameSource::makeCall(m_name));
+            VLX_WARN("{} was not added to registerGame, these lines are missing there:\n{}", m_name, created.missingInGame);
+        }
+
+        if(!addToBuild())
+        {
+            created.missingInBuild = "scripts/" + getSource();
+            VLX_WARN("{} was not added to CMakeLists.txt, this file is missing in vlx_add_game_library: {}", m_name, created.missingInBuild);
         }
 
         return created;
@@ -163,12 +199,22 @@ void registerGame(vlx::engine::Game& game)
         return isLetter(m_name.front()) && std::ranges::all_of(m_name, isAllowed) && !isReserved && fitsFile;
     }
 
-    std::filesystem::path NewScript::getGameFile() const
+    std::filesystem::path NewScript::getFile(std::string_view name) const
     {
-        return m_project.getRoot() / "scripts" / "game.cpp";
+        return m_project.getScriptsDirectory() / core::fromUtf8(name);
     }
 
-    std::string NewScript::makeText() const
+    std::filesystem::path NewScript::getGameFile() const
+    {
+        return getFile("game.cpp");
+    }
+
+    std::filesystem::path NewScript::getBuildFile() const
+    {
+        return m_project.getRoot() / "CMakeLists.txt";
+    }
+
+    std::string NewScript::makeHeaderText() const
     {
         std::string guard = toSnakeCase(m_name) + "_HPP";
         std::ranges::transform(guard, guard.begin(), [](char letter) { return static_cast<char>(std::toupper(static_cast<unsigned char>(letter))); });
@@ -181,46 +227,53 @@ void registerGame(vlx::engine::Game& game)
 class {1} : public vlx::engine::script::Script
 {{
 public:
-    void onStart() override
-    {{
-
-    }}
-
-    void onUpdate(float deltaTime) override
-    {{
-
-    }}
+    void onStart() override;
+    void onUpdate(float deltaTime) override;
 }};
 
 #endif //{0}
 )", guard, m_name);
     }
 
+    std::string NewScript::makeSourceText() const
+    {
+        return std::format(R"(#include "{0}"
+
+void {1}::onStart()
+{{
+
+}}
+
+void {1}::onUpdate(float deltaTime)
+{{
+
+}}
+)", getHeader(), m_name);
+    }
+
     bool NewScript::addToGame() const
     {
-        const std::filesystem::path file = getGameFile();
-        GameSource source(readText(file));
+        GameSource game(readText(getGameFile()));
+        return game.addScript(m_name, getHeader()) && replaceText(getGameFile(), game.getText());
+    }
 
-        if(!source.addScript(m_name, getHeader()))
-            return false;
+    bool NewScript::addToBuild() const
+    {
+        const std::filesystem::path root = m_project.getRoot();
+        const std::string text = readText(getBuildFile());
 
-        std::filesystem::path temporary = file;
-        temporary += ".tmp";
-
-        std::ofstream stream(temporary, std::ios::binary);
-        stream << source.getText();
-        stream.close();
-
+        std::vector<std::string> scripts;
         std::error_code error;
 
-        if(stream)
-            std::filesystem::rename(temporary, file, error);
+        for(std::filesystem::recursive_directory_iterator entry(m_project.getScriptsDirectory(), error), end; !error && entry != end; entry.increment(error))
+            if(entry->path().extension() == ".cpp")
+                scripts.push_back(core::toUtf8(entry->path().lexically_relative(root).generic_u8string()));
 
-        if(stream && !error)
-            return true;
+        BuildSource build(text);
 
-        VLX_ERROR("Failed to change {}", core::toUtf8(file));
-        std::filesystem::remove(temporary, error);
-        return false;
+        if(error || !build.addScript("scripts/" + getSource(), std::move(scripts)))
+            return false;
+
+        return build.getText() == text || replaceText(getBuildFile(), build.getText());
     }
 } //namespace vlx::editor

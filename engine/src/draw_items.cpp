@@ -21,9 +21,14 @@ namespace vlx::engine
         return chosen;
     }
 
+    const GeometryBuffer* DrawBatch::findGeometry() const
+    {
+        return itemCount > 0 ? geometry : nullptr;
+    }
+
     DrawBatch DrawItems::makeBatch(const DrawItem& item)
     {
-        return {item.geometry, item.isMasked(), item.isMirrored(), item.isDoubleSided(), item.getIndexType(), item.hasSubsurface(), item.sways(), item.program};
+        return {item.geometry, item.isMasked(), item.isMirrored(), item.isDoubleSided(), item.getIndexType(), item.hasSubsurface(), item.sways(), item.isGround(), item.program};
     }
 
     uint32_t DrawItems::roundToGroups(uint32_t itemCount)
@@ -53,11 +58,13 @@ namespace vlx::engine
         m_rooms.clear();
         m_items.clear();
         m_levels.clear();
+        m_ownBounds.clear();
         m_instances.clear();
-        m_firstLevels.clear();
+        m_sections.clear();
         m_lastSection = {};
         m_places.assign(items.size(), {});
         m_changes.firstNewLevel = 0;
+        m_changes.firstNewBounds = 0;
         m_changes.slots.clear();
 
         for(const uint32_t index : m_order)
@@ -176,26 +183,33 @@ namespace vlx::engine
         return static_cast<uint32_t>(found - m_batches.begin());
     }
 
-    uint32_t DrawItems::findFirstLevel(const DrawItem& item)
+    DrawItems::SectionPlace DrawItems::findSection(const DrawItem& item)
     {
         const SectionKey section{item.mesh, item.section};
 
         if(section == m_lastSection)
-            return m_lastFirstLevel;
+            return m_lastPlace;
 
-        const auto [found, isNew] = m_firstLevels.try_emplace(section, static_cast<uint32_t>(m_levels.size()));
+        const auto [found, isNew] = m_sections.try_emplace(section);
 
         if(isNew)
         {
+            found->second.firstLevel = static_cast<uint32_t>(m_levels.size());
             m_levels.push_back({item.firstIndex, item.indexCount, 0.0f, item.groups});
 
             for(const SectionLevel& level : item.getLevels())
                 m_levels.push_back({level.firstIndex, level.indexCount, level.error * item.errorScale, level.groups});
+
+            if(item.ownBounds)
+            {
+                found->second.ownBounds = static_cast<uint32_t>(m_ownBounds.size());
+                m_ownBounds.push_back(*item.ownBounds);
+            }
         }
 
         m_lastSection = section;
-        m_lastFirstLevel = found->second;
-        return m_lastFirstLevel;
+        m_lastPlace = found->second;
+        return m_lastPlace;
     }
 
     void DrawItems::makeRoom()
@@ -254,7 +268,9 @@ namespace vlx::engine
         const uint32_t slot = batch.firstItem + place.slot;
         const uint32_t flags = (item.section == 0 ? k_startsObject : 0) | (item.isTranslucent() ? k_translucent : 0) | (item.isDoubleSided() ? k_doubleSided : 0) | (item.sways() ? k_sways : 0);
 
-        m_items[slot] = {item.firstVertex, flags, findFirstLevel(item), item.levelCount + 1};
+        const SectionPlace section = findSection(item);
+
+        m_items[slot] = {item.firstVertex, flags, section.firstLevel, item.levelCount + 1, section.ownBounds};
         m_instances[slot] = {item.objectIndex, item.materialIndex};
         batch.triangleGroupCount += item.groups.count;
         ++batch.itemCount;
@@ -273,6 +289,11 @@ namespace vlx::engine
     std::span<const DrawItems::Level> DrawItems::getLevels() const
     {
         return m_levels;
+    }
+
+    std::span<const math::AABB> DrawItems::getOwnBounds() const
+    {
+        return m_ownBounds;
     }
 
     std::span<const InstanceGpuData> DrawItems::getInstances() const
@@ -294,6 +315,7 @@ namespace vlx::engine
     {
         m_changes.everything = false;
         m_changes.firstNewLevel = m_levels.size();
+        m_changes.firstNewBounds = m_ownBounds.size();
         m_changes.slots.clear();
     }
 } //namespace vlx::engine

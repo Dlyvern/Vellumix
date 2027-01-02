@@ -25,22 +25,27 @@ namespace vlx::editor
         {
             std::string name;
             std::filesystem::path file;
-            std::string missingLines;
+            std::string missingInGame;
+            std::string missingInBuild;
         };
 
         NewScript(std::string_view name, project::Project& project);
 
         State getState() const;
         std::string getHeader() const;
-        std::filesystem::path getFile() const;
+        std::string getSource() const;
 
         std::optional<Created> create() const;
 
     private:
         bool hasValidName() const;
+        std::filesystem::path getFile(std::string_view name) const;
         std::filesystem::path getGameFile() const;
-        std::string makeText() const;
+        std::filesystem::path getBuildFile() const;
+        std::string makeHeaderText() const;
+        std::string makeSourceText() const;
         bool addToGame() const;
+        bool addToBuild() const;
 
         std::string m_name;
         project::Project& m_project;

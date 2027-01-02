@@ -2,6 +2,7 @@
 #define VLX_ENGINE_SCENE_PROGRAMS_HPP
 
 #include "engine/assets/material_data.hpp"
+#include "engine/assets/material_path.hpp"
 #include "engine/assets/shader_plan.hpp"
 
 #include "vellumix/core/handle.hpp"
@@ -10,7 +11,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -27,21 +27,28 @@ namespace vlx::engine
         size_t valueCount{0};
         bool hasSubsurface{false};
         bool hasRoughness{false};
+        bool movesHoles{false};
 
         gpu::Shader lit;
         gpu::Shader surface;
         gpu::Shader surfaceWithSubsurface;
         gpu::Shader probeLook;
 
+        gpu::Shader cutOut;
+        gpu::Shader cutOutMotion;
+        gpu::Shader cutOutMask;
+
         gpu::Shader translucent;
         gpu::Shader translucentAsSolid;
         gpu::Shader translucentMotion;
         gpu::Shader backgroundScatter;
 
+        gpu::Shader decal;
+
         static std::string makeSetup(const assets::ShaderPlan& plan, assets::AlphaMode surface);
     };
 
-    using ProgramMaker = std::function<std::optional<SceneProgram>(const std::filesystem::path& material, const std::string& setup)>;
+    using ProgramMaker = std::function<std::optional<SceneProgram>(const assets::MaterialPath& material, const std::string& setup)>;
 
     class ScenePrograms
     {

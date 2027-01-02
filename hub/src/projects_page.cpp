@@ -80,6 +80,9 @@ namespace vlx::folio
 
     void ProjectsPage::checkFiles()
     {
+        if(m_projects.reloadIfChanged())
+            m_itemsChanged = true;
+
         for(ProjectItem* item : m_items)
             item->checkFile();
 
@@ -90,6 +93,30 @@ namespace vlx::folio
     void ProjectsPage::setMessage(std::string message)
     {
         m_message = std::move(message);
+    }
+
+    void ProjectsPage::addExisting(const std::filesystem::path& file)
+    {
+        project::Project project;
+
+        if(!project::loadProject(file, project))
+        {
+            m_message = std::format("Could not read {}", core::toUtf8(file));
+            return;
+        }
+
+        m_message = m_projects.add(project) ? "" : k_notSaved;
+        m_selectedFile = project.file.lexically_normal();
+        m_search->setText("");
+        m_itemsChanged = true;
+    }
+
+    void ProjectsPage::setChosenFolder(const std::filesystem::path& folder)
+    {
+        if(m_newDialog->isOpen())
+            m_newDialog->setFolder(folder);
+        else if(m_settingsDialog->isOpen())
+            m_settingsDialog->setFolder(folder);
     }
 
     bool ProjectsPage::acceptsFocus() const
@@ -127,6 +154,12 @@ namespace vlx::folio
             if(event.key == Key::N)
             {
                 askForNew();
+                return true;
+            }
+
+            if(event.key == Key::O)
+            {
+                askForExisting();
                 return true;
             }
 
@@ -182,6 +215,13 @@ namespace vlx::folio
         m_search->onChanged = [this](const std::string&)
         {
             filterItems();
+        };
+
+        auto& existingButton = header.add<ui::Button>("Add existing");
+        existingButton.setTooltip("Add a project that is already on this computer (Ctrl+O)");
+        existingButton.onClicked = [this]
+        {
+            askForExisting();
         };
 
         auto& newButton = header.add<ui::Button>("New project");
@@ -268,11 +308,19 @@ namespace vlx::folio
         {
             addCreated(project);
         };
+        m_newDialog->onBrowse = [this](const std::filesystem::path& startFolder)
+        {
+            askForFolder(startFolder);
+        };
 
         m_settingsDialog = &add<SettingsDialog>(titleFont);
         m_settingsDialog->onSaved = [this](const Settings& settings)
         {
             m_message = m_settings.change(settings) ? "" : "The settings could not be saved";
+        };
+        m_settingsDialog->onBrowse = [this](const std::filesystem::path& startFolder)
+        {
+            askForFolder(startFolder);
         };
     }
 
@@ -339,6 +387,18 @@ namespace vlx::folio
             folder = entries.front().file.parent_path().parent_path();
 
         m_newDialog->ask(std::move(folder));
+    }
+
+    void ProjectsPage::askForExisting()
+    {
+        if(onAddRequested)
+            onAddRequested();
+    }
+
+    void ProjectsPage::askForFolder(const std::filesystem::path& startFolder)
+    {
+        if(onFolderRequested)
+            onFolderRequested(startFolder);
     }
 
     void ProjectsPage::addCreated(const project::Project& project)
@@ -460,7 +520,7 @@ namespace vlx::folio
         }
 
         m_emptyTitle->setText(hasProjects ? "Nothing found" : "No projects yet");
-        m_emptyText->setText(hasProjects ? "No project has this text in its name or path" : "Make a new project, or start Folio with the path of a .vlxproject file");
+        m_emptyText->setText(hasProjects ? "No project has this text in its name or path" : "Make a new project, or add one that is already on this computer");
         m_emptyButton->setText(hasProjects ? "Clear search" : "New project");
         m_emptyButton->setStyle(hasProjects ? ui::ButtonStyle::Normal : ui::ButtonStyle::Accent);
     }

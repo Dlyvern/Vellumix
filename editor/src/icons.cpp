@@ -1,16 +1,21 @@
 #include "icons.hpp"
 
 #include "engine/components/camera.hpp"
+#include "engine/components/decal.hpp"
 #include "engine/components/fog.hpp"
 #include "engine/components/light.hpp"
 #include "engine/components/light_probes.hpp"
 #include "engine/components/physics.hpp"
+#include "engine/components/post_process_volume.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
+#include "engine/components/terrain.hpp"
+#include "engine/components/terrain_shape.hpp"
 #include "engine/components/wind.hpp"
 
 #include "vellumix/ui/canvas.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <initializer_list>
 
@@ -159,6 +164,45 @@ namespace vlx::editor::icons
         canvas.drawLine(at(-0.4f, 0.24f), at(-0.02f, 0.24f), color);
     }
 
+    void drawTerrain(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const auto at = [&](float x, float y) { return center + math::Vec2(x, y) * size; };
+
+        canvas.drawLine(at(-0.48f, 0.3f), at(-0.14f, -0.3f), color);
+        canvas.drawLine(at(-0.14f, -0.3f), at(0.2f, 0.3f), color);
+        canvas.drawLine(at(0.06f, 0.05f), at(0.22f, -0.12f), color);
+        canvas.drawLine(at(0.22f, -0.12f), at(0.48f, 0.3f), color);
+        canvas.drawLine(at(-0.48f, 0.3f), at(0.48f, 0.3f), color);
+    }
+
+    void drawTerrainShape(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const math::Vec2 middle = center + math::Vec2(0.0f, size * 0.2f);
+
+        drawArc(canvas, middle, size * 0.3f, 180.0f, 360.0f, color);
+        canvas.drawLine(middle - math::Vec2(size * 0.48f, 0.0f), middle + math::Vec2(size * 0.48f, 0.0f), color);
+    }
+
+    void drawPostProcessVolume(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        for(const math::Vec2 place : {math::Vec2(0.0f, -0.17f), math::Vec2(-0.17f, 0.13f), math::Vec2(0.17f, 0.13f)})
+            canvas.drawBorder(center + (place - 0.26f) * size, math::Vec2(size * 0.52f), color, 1.0f, size * 0.26f);
+    }
+
+    void drawDecal(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        canvas.drawBorder(center - size * 0.44f, math::Vec2(size * 0.88f), color, 1.0f, size * 0.06f);
+        canvas.drawRect(center - size * math::Vec2(0.24f, 0.2f), math::Vec2(size * 0.42f), color, size * 0.21f);
+        canvas.drawRect(center + size * math::Vec2(0.14f, 0.12f), math::Vec2(size * 0.18f), color, size * 0.09f);
+    }
+
+    void drawLifeSpan(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        canvas.drawBorder(center - size * 0.44f, math::Vec2(size * 0.88f), color, 1.0f, size * 0.44f);
+        canvas.drawLine(center, center - math::Vec2(0.0f, size * 0.28f), color);
+        canvas.drawLine(center, center + math::Vec2(size * 0.2f, 0.0f), color);
+    }
+
     void drawRigidBody(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
     {
         const math::Vec2 ground(size * 0.42f, size * 0.44f);
@@ -188,17 +232,29 @@ namespace vlx::editor::icons
         canvas.drawRect(center - size * 0.14f, math::Vec2(size * 0.28f), color, size * 0.04f);
     }
 
+    void drawCharacter(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
+    {
+        const auto at = [&](float x, float y) { return center + math::Vec2(x, y) * size; };
+
+        canvas.drawBorder(at(-0.13f, -0.46f), math::Vec2(size * 0.26f), color, 1.0f, size * 0.13f);
+        canvas.drawLine(at(0.0f, -0.2f), at(0.0f, 0.12f), color);
+        canvas.drawLine(at(-0.26f, -0.04f), at(0.26f, -0.04f), color);
+        canvas.drawLine(at(0.0f, 0.12f), at(-0.2f, 0.46f), color);
+        canvas.drawLine(at(0.0f, 0.12f), at(0.2f, 0.46f), color);
+    }
+
     void drawScript(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
     {
+        const float thickness = std::max(size * 0.07f, 1.0f);
         const auto at = [&](float x, float y) { return center + math::Vec2(x, y) * size; };
 
         for(const float side : {-1.0f, 1.0f})
         {
-            canvas.drawLine(at(side * 0.24f, -0.26f), at(side * 0.5f, 0.0f), color);
-            canvas.drawLine(at(side * 0.5f, 0.0f), at(side * 0.24f, 0.26f), color);
+            canvas.drawLine(at(side * 0.24f, -0.26f), at(side * 0.5f, 0.0f), color, thickness);
+            canvas.drawLine(at(side * 0.5f, 0.0f), at(side * 0.24f, 0.26f), color, thickness);
         }
 
-        canvas.drawLine(at(0.1f, -0.36f), at(-0.1f, 0.36f), color);
+        canvas.drawLine(at(0.1f, -0.36f), at(-0.1f, 0.36f), color, thickness);
     }
 
     void drawFolder(ui::Canvas& canvas, math::Vec2 center, float size, ui::Color color)
@@ -345,6 +401,9 @@ namespace vlx::editor::icons
         if(entity.get<components::Camera>())
             return drawCamera;
 
+        if(entity.get<components::Terrain>())
+            return drawTerrain;
+
         if(entity.get<components::StaticMesh>())
             return drawMesh;
 
@@ -362,6 +421,18 @@ namespace vlx::editor::icons
 
         if(entity.get<components::Wind>())
             return drawWind;
+
+        if(entity.get<components::PostProcessVolume>())
+            return drawPostProcessVolume;
+
+        if(entity.get<components::TerrainShape>())
+            return drawTerrainShape;
+
+        if(entity.get<components::Decal>())
+            return drawDecal;
+
+        if(entity.get<components::Character>())
+            return drawCharacter;
 
         if(entity.get<components::RigidBody>())
             return drawRigidBody;

@@ -1,3 +1,4 @@
+#include "build_source.hpp"
 #include "game_source.hpp"
 #include "new_script.hpp"
 #include "test_folder.hpp"
@@ -151,11 +152,63 @@ void registerGame(vlx::engine::Game& game)
         CHECK(source.getText() == text);
     }
 
-    TEST_CASE("New script: the name decides about the file and is checked")
+    TEST_CASE("Build source: a list that names every script finds them by itself from now on")
+    {
+        editor::BuildSource source(R"(cmake_minimum_required(VERSION 3.25)
+project(Game LANGUAGES CXX) # vlx_add_game_library(old scripts/old.cpp)
+
+vlx_add_game_library(game
+    scripts/game.cpp
+    scripts/enemies/wolf.cpp
+)
+)");
+
+        REQUIRE(source.addScript("scripts/door.cpp", {"scripts/door.cpp", "scripts/enemies/wolf.cpp", "scripts/game.cpp"}));
+        CHECK(source.getText() == R"(cmake_minimum_required(VERSION 3.25)
+project(Game LANGUAGES CXX) # vlx_add_game_library(old scripts/old.cpp)
+
+file(GLOB_RECURSE sources CONFIGURE_DEPENDS scripts/*.cpp)
+vlx_add_game_library(game ${sources})
+)");
+
+        const std::string changed = source.getText();
+        CHECK(source.addScript("scripts/lamp.cpp", {"scripts/door.cpp", "scripts/enemies/wolf.cpp", "scripts/game.cpp", "scripts/lamp.cpp"}));
+        CHECK(source.getText() == changed);
+    }
+
+    TEST_CASE("Build source: line ends and the place in the line stay as they are")
+    {
+        editor::BuildSource source("if(WIN32)\r\n\tvlx_add_game_library(game scripts/game.cpp)\r\nendif()\r\n");
+
+        REQUIRE(source.addScript("scripts/door.cpp", {"scripts/game.cpp", "scripts/door.cpp"}));
+        CHECK(source.getText() == "if(WIN32)\r\n\tfile(GLOB_RECURSE sources CONFIGURE_DEPENDS scripts/*.cpp)\r\n\tvlx_add_game_library(game ${sources})\r\nendif()\r\n");
+    }
+
+    TEST_CASE("Build source: a list without a clear meaning is left alone")
+    {
+        std::string text;
+
+        SUBCASE("Empty") { text = ""; }
+        SUBCASE("A script was left out") { text = "vlx_add_game_library(game scripts/game.cpp)\n"; }
+        SUBCASE("A file from somewhere else") { text = "vlx_add_game_library(game scripts/game.cpp scripts/old.cpp shared/math.cpp)\n"; }
+        SUBCASE("Own variable") { text = "vlx_add_game_library(game ${files})\n"; }
+        SUBCASE("Used name") { text = "set(sources a.cpp)\nvlx_add_game_library(game scripts/game.cpp scripts/old.cpp)\n"; }
+        SUBCASE("Comment in the list") { text = "vlx_add_game_library(game\n    scripts/game.cpp # the start\n    scripts/old.cpp\n)\n"; }
+        SUBCASE("Two libraries") { text = "vlx_add_game_library(game scripts/game.cpp)\nvlx_add_game_library(tools scripts/old.cpp)\n"; }
+        SUBCASE("Search in a comment") { text = "# file(GLOB_RECURSE sources CONFIGURE_DEPENDS scripts/*.cpp)\n"; }
+        SUBCASE("Search that misses new files") { text = "file(GLOB files scripts/*.cpp)\nvlx_add_game_library(game ${files})\n"; }
+
+        editor::BuildSource source(text);
+        CHECK_FALSE(source.addScript("scripts/door.cpp", {"scripts/door.cpp", "scripts/game.cpp", "scripts/old.cpp"}));
+        CHECK(source.getText() == text);
+    }
+
+    TEST_CASE("New script: the name decides about the files and is checked")
     {
         EmptyProject empty;
 
         CHECK(editor::NewScript("Door", empty.project).getHeader() == "door.hpp");
+        CHECK(editor::NewScript("Door", empty.project).getSource() == "door.cpp");
         CHECK(editor::NewScript(" DoorOpener ", empty.project).getHeader() == "door_opener.hpp");
         CHECK(editor::NewScript("NPCWalker2", empty.project).getHeader() == "npc_walker2.hpp");
         CHECK(editor::NewScript("Door_Opener", empty.project).getHeader() == "door_opener.hpp");
@@ -170,6 +223,9 @@ void registerGame(vlx::engine::Game& game)
             CHECK_FALSE(empty.create(name));
         }
 
+        CHECK(empty.check("Game") == State::Taken);
+        CHECK_FALSE(empty.create("Game"));
+
         CHECK_FALSE(std::filesystem::exists(empty.folder.getPath() / "scripts"));
     }
 
@@ -180,13 +236,15 @@ void registerGame(vlx::engine::Game& game)
 
         REQUIRE(created);
         CHECK(created->name == "DoorOpener");
-        CHECK(created->file == empty.folder.getPath() / "scripts" / "door_opener.hpp");
-        CHECK(created->missingLines.empty());
+        CHECK(created->file == empty.folder.getPath() / "scripts" / "door_opener.cpp");
+        CHECK(created->missingInGame.empty());
+        CHECK(created->missingInBuild.empty());
 
-        CHECK(empty.read("scripts/door_opener.hpp").find("class DoorOpener : public vlx::engine::script::Script\n{\npublic:\n    void onStart() override\n") != std::string::npos);
+        CHECK(empty.read("scripts/door_opener.hpp").find("class DoorOpener : public vlx::engine::script::Script\n{\npublic:\n    void onStart() override;\n    void onUpdate(float deltaTime) override;\n};\n") != std::string::npos);
         CHECK(empty.read("scripts/door_opener.hpp").starts_with("#ifndef DOOR_OPENER_HPP\n#define DOOR_OPENER_HPP\n"));
+        CHECK(empty.read("scripts/door_opener.cpp") == "#include \"door_opener.hpp\"\n\nvoid DoorOpener::onStart()\n{\n\n}\n\nvoid DoorOpener::onUpdate(float deltaTime)\n{\n\n}\n");
         CHECK(empty.read("scripts/game.cpp").find("    game.scripts.add<DoorOpener>(\"DoorOpener\");\n}") != std::string::npos);
-        CHECK(empty.read("CMakeLists.txt").find("vlx_add_game_library(game\n    scripts/game.cpp\n)") != std::string::npos);
+        CHECK(empty.read("CMakeLists.txt").ends_with("\n\nfile(GLOB_RECURSE sources CONFIGURE_DEPENDS scripts/*.cpp)\nvlx_add_game_library(game ${sources})\n"));
 
         project::Project saved;
         REQUIRE(project::loadProject(empty.project.file, saved));
@@ -198,15 +256,46 @@ void registerGame(vlx::engine::Game& game)
     {
         EmptyProject empty;
         REQUIRE(empty.create("Door"));
-        empty.folder.write("CMakeLists.txt", "own");
+        const std::string build = empty.read("CMakeLists.txt");
 
         CHECK(empty.check("Door") == State::Taken);
         CHECK_FALSE(empty.create("Door"));
 
-        REQUIRE(empty.create("Lamp"));
-        CHECK(empty.read("CMakeLists.txt") == "own");
+        const auto lamp = empty.create("Lamp");
+        REQUIRE(lamp);
+        CHECK(lamp->missingInBuild.empty());
+        CHECK(empty.read("CMakeLists.txt") == build);
         CHECK(empty.read("scripts/game.cpp").find("add<Door>(\"Door\");\n    game.scripts.add<Lamp>(\"Lamp\");\n}") != std::string::npos);
         CHECK(empty.project.libraries.size() == 1);
+    }
+
+    TEST_CASE("New script: a project with the old list and scripts without a source file goes on working")
+    {
+        EmptyProject empty;
+        empty.project.libraries = {"game"};
+        empty.folder.write("CMakeLists.txt", "vlx_add_game_library(game\n    scripts/game.cpp\n)\n");
+        empty.folder.write("scripts/mover.hpp", "class Mover {};\n");
+        empty.folder.write("scripts/game.cpp", "#include \"mover.hpp\"\n\n#include \"engine/game.hpp\"\n\nvoid registerGame(vlx::engine::Game& game)\n{\n    game.scripts.add<Mover>(\"Mover\");\n}\n");
+
+        const auto created = empty.create("Door");
+
+        REQUIRE(created);
+        CHECK(created->missingInGame.empty());
+        CHECK(created->missingInBuild.empty());
+        CHECK(empty.check("Mover") == State::Taken);
+        CHECK(empty.read("scripts/mover.hpp").starts_with("class Mover {};"));
+        CHECK(empty.read("CMakeLists.txt").find("file(GLOB_RECURSE sources CONFIGURE_DEPENDS scripts/*.cpp)") != std::string::npos);
+        CHECK(empty.read("CMakeLists.txt").find("scripts/game.cpp") == std::string::npos);
+    }
+
+    TEST_CASE("New script: a source file without a header is taken too")
+    {
+        EmptyProject empty;
+        empty.folder.write("scripts/door.cpp", "own code");
+
+        CHECK(empty.check("Door") == State::Taken);
+        CHECK_FALSE(empty.create("Door"));
+        CHECK(empty.read("scripts/door.cpp") == "own code");
     }
 
     TEST_CASE("New script: a script in another file is taken too")
@@ -222,11 +311,14 @@ void registerGame(vlx::engine::Game& game)
     {
         EmptyProject empty;
         empty.folder.write("scripts/game.cpp", "own code");
+        empty.folder.write("CMakeLists.txt", "own build");
         const auto created = empty.create("Door");
 
         REQUIRE(created);
-        CHECK(created->missingLines == "#include \"door.hpp\"\ngame.scripts.add<Door>(\"Door\");");
+        CHECK(created->missingInGame == "#include \"door.hpp\"\ngame.scripts.add<Door>(\"Door\");");
+        CHECK(created->missingInBuild == "scripts/door.cpp");
         CHECK(empty.read("scripts/game.cpp") == "own code");
+        CHECK(empty.read("CMakeLists.txt") == "own build");
         CHECK(std::filesystem::exists(created->file));
         CHECK(empty.project.libraries.size() == 1);
     }

@@ -32,14 +32,21 @@ namespace vlx::editor
 
     void MaterialView::open(const std::filesystem::path& path)
     {
-        m_document.open(path);
+        m_document.open(m_database.getMaterialPath(path));
         showDocument();
     }
 
     void MaterialView::refresh()
     {
-        if(m_document.refresh())
+        if(m_document.refresh(m_database.getMaterialPath(m_document.getPath())))
+        {
             showDocument();
+        }
+        else if(m_document.isChild())
+        {
+            showCustomButton();
+            compile();
+        }
     }
 
     void MaterialView::compile()
@@ -55,6 +62,14 @@ namespace vlx::editor
             m_shader.compile(*shader, m_database.getCacheDirectory());
 
         showCompiler();
+    }
+
+    void MaterialView::openParent()
+    {
+        const std::filesystem::path parent = m_database.getMaterialPath(m_document.getPath()).parent;
+
+        if(!parent.empty() && onParentRequested)
+            onParentRequested(parent);
     }
 
     void MaterialView::turnIntoShader()
@@ -79,7 +94,9 @@ namespace vlx::editor
 
     void MaterialView::focusNodes()
     {
-        if(isCustom())
+        if(m_document.isChild())
+            m_childValues->requestFocus();
+        else if(isCustom())
             m_shaderNodes->focus();
         else
             m_nodes->focus();
@@ -87,6 +104,9 @@ namespace vlx::editor
 
     void MaterialView::showAllNodes()
     {
+        if(m_document.isChild())
+            return;
+
         if(isCustom())
             m_shaderNodes->showAll();
         else
@@ -111,10 +131,13 @@ namespace vlx::editor
         m_values->updatePicker();
         m_shaderNodes->updatePicker();
         m_shaderValues->updatePicker();
+        m_childValues->updatePickers();
 
         engine::assets::MaterialFile material = m_shown;
 
-        if(interacting)
+        const bool needsNewTexture = !material.shader || !material.shader->isJoined(engine::assets::SurfaceInput::CutOut) || material.shader->findCutOutTexture();
+
+        if(interacting && needsNewTexture)
             material.alphaCutoff = m_previewed.alphaCutoff;
 
         if(material != m_previewed || m_shader.getProgram() != m_previewedProgram)
@@ -183,7 +206,9 @@ namespace vlx::editor
         m_custom = &m_header->add<ui::Button>("");
         m_custom->onClicked = [this]
         {
-            if(!isCustom())
+            if(m_document.isChild())
+                openParent();
+            else if(!isCustom())
                 turnIntoShader();
             else if(onNormalRequested)
                 onNormalRequested();
@@ -196,15 +221,19 @@ namespace vlx::editor
         constexpr float k_valuesWidth = 300.0f;
         constexpr math::Vec2 k_padding(8.0f);
 
-        ui::DockPanel& nodes = m_dock->addPanel("Nodes");
-        nodes.setClosable(false);
-        m_nodes = &nodes.getContent().add<MaterialNodes>(m_document, m_database, m_pictures, assetPictures);
+        m_nodesPanel = &m_dock->addPanel("Nodes");
+        m_nodesPanel->setClosable(false);
+        ui::Widget& nodes = m_nodesPanel->getContent();
+        m_nodes = &nodes.add<MaterialNodes>(m_document, m_database, m_pictures, assetPictures);
         m_nodes->setStretch(1.0f);
         m_nodes->onSelected = [this] { showValues(); };
 
-        m_shaderNodes = &nodes.getContent().add<ShaderNodes>(m_document, m_database, m_pictures, assetPictures);
+        m_shaderNodes = &nodes.add<ShaderNodes>(m_document, m_database, m_pictures, assetPictures);
         m_shaderNodes->setStretch(1.0f);
         m_shaderNodes->onSelected = [this] { showValues(); };
+
+        m_childValues = &nodes.add<ChildValues>(m_document, m_database, m_pictures, assetPictures);
+        m_childValues->setStretch(1.0f);
 
         m_previewPanel = &m_dock->addPanel("Preview", ui::DockSide::Left);
         m_previewPanel->setSize({k_previewWidth, 0.0f});
@@ -213,25 +242,27 @@ namespace vlx::editor
         m_preview->setStretch(1.0f);
         addPanelSwitch(*m_previewPanel, "Shows or hides the preview. While it is hidden it costs nothing.");
 
-        ui::DockPanel& values = m_dock->addPanel("Values", ui::DockSide::Right);
-        values.setSize({k_valuesWidth, 0.0f});
-        values.getContent().setLayout({ui::Direction::Column, 0.0f, k_padding});
-        m_values = &values.getContent().add<MaterialValues>(m_document, m_database, m_pictures, assetPictures);
+        m_valuesPanel = &m_dock->addPanel("Values", ui::DockSide::Right);
+        m_valuesPanel->setSize({k_valuesWidth, 0.0f});
+        ui::Widget& values = m_valuesPanel->getContent();
+        values.setLayout({ui::Direction::Column, 0.0f, k_padding});
+        m_values = &values.add<MaterialValues>(m_document, m_database, m_pictures, assetPictures);
         m_values->setStretch(1.0f);
-        m_shaderValues = &values.getContent().add<ShaderValues>(m_document, m_database, m_pictures, assetPictures);
+        m_shaderValues = &values.add<ShaderValues>(m_document, m_database, m_pictures, assetPictures);
         m_shaderValues->setStretch(1.0f);
-        addPanelSwitch(values, "Shows or hides the values of the selected box");
+        m_valuesSwitch = &addPanelSwitch(*m_valuesPanel, "Shows or hides the values of the selected box");
 
         m_dock->onChanged = [this] { showPanelSwitches(); };
         showPanelSwitches();
     }
 
-    void MaterialView::addPanelSwitch(ui::DockPanel& panel, std::string tooltip)
+    ui::Checkbox& MaterialView::addPanelSwitch(ui::DockPanel& panel, std::string tooltip)
     {
         auto& box = m_header->add<ui::Checkbox>(panel.getTitle());
         box.setTooltip(std::move(tooltip));
         box.onChanged = [&panel](bool) { panel.getToggleAction().trigger(); };
         m_switches.push_back({&panel, &box});
+        return box;
     }
 
     void MaterialView::showDocument()
@@ -281,10 +312,14 @@ namespace vlx::editor
         {
             m_shaderNodes->reset();
             showMode();
-            focusNodes();
+
+            if(!m_document.isChild())
+                focusNodes();
         }
 
-        if(isCustom())
+        if(m_document.isChild())
+            m_childValues->update();
+        else if(isCustom())
             m_shaderNodes->update();
         else
             m_nodes->update();
@@ -306,12 +341,50 @@ namespace vlx::editor
 
     void MaterialView::showMode()
     {
-        m_shownCustom = isCustom();
-        m_nodes->setVisible(!m_shownCustom);
-        m_shaderNodes->setVisible(m_shownCustom);
-        m_compile->setVisible(m_shownCustom);
+        const bool isChild = m_document.isChild();
 
-        if(m_shownCustom)
+        m_shownCustom = isCustom();
+        m_nodes->setVisible(!m_shownCustom && !isChild);
+        m_shaderNodes->setVisible(m_shownCustom && !isChild);
+        m_childValues->setVisible(isChild);
+        m_compile->setVisible(m_shownCustom && !isChild);
+
+        showCustomButton();
+        showPanels();
+        showValues();
+    }
+
+    void MaterialView::showPanels()
+    {
+        const bool isChild = m_document.isChild();
+
+        if(isChild == m_shownChild)
+            return;
+
+        m_shownChild = isChild;
+        m_nodesPanel->setTitle(isChild ? "Values" : "Nodes");
+        m_valuesSwitch->setVisible(!isChild);
+
+        if(isChild)
+            m_hadValues = m_valuesPanel->isOpen();
+
+        if(isChild)
+            m_valuesPanel->close();
+        else if(m_hadValues)
+            m_valuesPanel->open();
+
+        showPanelSwitches();
+    }
+
+    void MaterialView::showCustomButton()
+    {
+        if(m_document.isChild())
+        {
+            m_custom->setText("Open parent");
+            m_custom->setTooltip("Opens the material that this one is made from. All boxes and lines belong to it.");
+            m_custom->setEnabled(!m_database.getMaterialPath(m_document.getPath()).parent.empty());
+        }
+        else if(m_shownCustom)
         {
             m_custom->setText("Back to normal material");
             m_custom->setTooltip("Removes all boxes and lines that you made. The material looks like it did before you turned it into a custom shader.");
@@ -319,14 +392,15 @@ namespace vlx::editor
         else
         {
             m_custom->setText("Turn into custom shader");
-            m_custom->setTooltip("Builds this material again out of boxes and lines that you can change. At first it looks exactly the same.\nFor now only the ball shows your boxes and lines, objects in the scene keep the normal look.");
+            m_custom->setTooltip("Builds this material again out of boxes and lines that you can change. At first it looks exactly the same.");
         }
-
-        showValues();
     }
 
     void MaterialView::showValues()
     {
+        if(m_document.isChild())
+            return;
+
         const bool showsBox = isCustom() && m_shaderNodes->getSelected() != engine::assets::ShaderGraph::k_surface;
         m_values->setVisible(!showsBox);
         m_shaderValues->setVisible(showsBox);

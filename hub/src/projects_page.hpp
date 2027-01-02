@@ -34,8 +34,12 @@ namespace vlx::folio
         void update();
         void checkFiles();
         void setMessage(std::string message);
+        void addExisting(const std::filesystem::path& file);
+        void setChosenFolder(const std::filesystem::path& folder);
 
         std::function<void()> onOpened;
+        std::function<void()> onAddRequested;
+        std::function<void(const std::filesystem::path& startFolder)> onFolderRequested;
 
     protected:
         bool acceptsFocus() const override;
@@ -52,6 +56,8 @@ namespace vlx::folio
         void open(const std::filesystem::path& file);
         void openSelected();
         void askForNew();
+        void askForExisting();
+        void askForFolder(const std::filesystem::path& startFolder);
         void addCreated(const project::Project& project);
         void askToRemove();
         void removeSelected();

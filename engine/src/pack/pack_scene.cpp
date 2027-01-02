@@ -1,6 +1,7 @@
 #include "pack/pack_scene.hpp"
 
 #include "assets/asset_json.hpp"
+#include "scene_cells.hpp"
 #include "scene_folder.hpp"
 
 #include "engine/assets/material_file.hpp"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <exception>
 #include <unordered_set>
+#include <utility>
 
 namespace vlx::engine
 {
@@ -65,12 +67,33 @@ namespace vlx::engine
 
         try
         {
-            nlohmann::json json = SceneFolder(scene).read();
-            nlohmann::json& entities = json.at("entities");
-            addAssets(addAssets, entities);
+            const SceneFolder folder(scene);
+            SceneFolder::Main main = folder.readMain();
+            nlohmann::json& entities = main.json.at("entities");
 
+            if(!main.unknown.is_null())
+            {
+                for(nlohmann::json& entity : main.unknown.at("entities"))
+                    entities.push_back(std::move(entity));
+            }
+
+            addAssets(addAssets, entities);
             result.hasCamera = std::ranges::any_of(entities, [](const nlohmann::json& entity) { return entity.contains("camera"); });
-            result.text = json.dump();
+            result.loadsEverything = SceneCells::arrange(main.json).world.loadEverything;
+            result.text = main.json.dump();
+
+            std::vector<CellPlace> places;
+
+            for(const auto& [place, info] : main.cells)
+                places.push_back(place);
+
+            std::vector<nlohmann::json> cells = folder.readCells(main, places);
+
+            for(size_t i = 0; i < places.size(); ++i)
+            {
+                addAssets(addAssets, cells[i].at("entities"));
+                result.cells.emplace(places[i], Cell{cells[i].dump(), main.cells.at(places[i])});
+            }
         }
         catch(const std::exception& error)
         {

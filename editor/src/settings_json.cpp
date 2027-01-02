@@ -65,7 +65,7 @@ namespace vlx::editor
 
         for(const engine::SettingSection& section : engine::getSettingSections())
             for(const engine::Setting& setting : section.settings)
-                if(!setting.isLevel() && section.scope != engine::SettingScope::Game)
+                if(!setting.isLevel() && section.scope != engine::SettingScope::Game && section.scope != engine::SettingScope::Editor)
                     values[setting.getName()] = toJson(setting.read(settings));
 
         return values;
@@ -120,7 +120,7 @@ namespace vlx::editor
         {
             for(const engine::Setting& setting : section.settings)
             {
-                if(setting.isLevel() || section.scope == engine::SettingScope::Person || section.scope == engine::SettingScope::Game)
+                if(setting.isLevel() || section.scope == engine::SettingScope::Person || section.scope == engine::SettingScope::Game || section.scope == engine::SettingScope::Editor)
                     continue;
 
                 nlohmann::json& argument = arguments[setting.getName()];
@@ -134,6 +134,7 @@ namespace vlx::editor
                     case Type::Option: argument["type"] = "string"; break;
                     case Type::Text: argument["type"] = "string"; break;
                     case Type::Size: argument["type"] = "string"; break;
+                    case Type::Color: argument["type"] = "string"; break;
                 }
 
                 if(!setting.getOptions().empty())

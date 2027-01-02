@@ -50,6 +50,7 @@ namespace vlx::tests
         saved.tint = {0.2f, 0.7f, 0.4f};
         saved.refraction = 1.33f;
         saved.thickness = 0.8f;
+        saved.decalChanges = {.color = false, .normal = true, .roughness = false, .glow = true};
         saved.color = {0.1f, 0.2f, 0.3f, 0.4f};
         saved.roughness = 0.7f;
         saved.metallic = 0.6f;
@@ -154,6 +155,56 @@ namespace vlx::tests
         CHECK(readMaterial(folder.getPath() / "Old.vlxmaterial").surface == AlphaMode::Opaque);
     }
 
+    TEST_CASE("Materials: a decal covers everything until somebody chooses another opacity")
+    {
+        const TestFolder folder;
+        const MaterialFile decal = readMaterial(folder.write("Dirt.vlxmaterial", R"({"formatVersion": 1, "surface": "decal"})"));
+        CHECK(decal.surface == AlphaMode::Decal);
+        CHECK(decal.opacity == 1.0f);
+        CHECK(decal.decalChanges == DecalChanges{});
+        CHECK_FALSE(decal.decalChanges.glow);
+
+        CHECK(readMaterial(folder.write("Dirt.vlxmaterial", R"({"formatVersion": 1, "surface": "decal", "opacity": 0.3})")).opacity == 0.3f);
+        CHECK(readMaterial(folder.write("Glass.vlxmaterial", R"({"formatVersion": 1, "surface": "translucent"})")).opacity == MaterialData::k_usualOpacity);
+
+        MaterialFile material;
+        material.setSurface(AlphaMode::Decal);
+        CHECK(material.opacity == 1.0f);
+        material.setSurface(AlphaMode::Translucent);
+        CHECK(material.opacity == MaterialData::k_usualOpacity);
+
+        material.opacity = 0.6f;
+        material.setSurface(AlphaMode::Decal);
+        CHECK(material.surface == AlphaMode::Decal);
+        CHECK(material.opacity == 0.6f);
+    }
+
+    TEST_CASE("Materials: glass starts clear until somebody chooses another roughness")
+    {
+        const float usual = MaterialFile{}.roughness;
+        MaterialFile material;
+        CHECK(usual == MaterialData::getUsualRoughness(AlphaMode::Opaque));
+
+        material.setSurface(AlphaMode::Translucent);
+        CHECK(material.roughness == 0.0f);
+        material.setSurface(AlphaMode::Opaque);
+        CHECK(material.roughness == usual);
+        material.setSurface(AlphaMode::Decal);
+        CHECK(material.roughness == usual);
+
+        material.roughness = 0.3f;
+        material.setSurface(AlphaMode::Translucent);
+        CHECK(material.roughness == 0.3f);
+
+        for(const auto texture : {&MaterialFile::roughnessTexture, &MaterialFile::occlusionRoughnessMetalTexture})
+        {
+            MaterialFile textured;
+            textured.*texture = AssetReference{{}, "rough.png"};
+            textured.setSurface(AlphaMode::Translucent);
+            CHECK(textured.roughness == usual);
+        }
+    }
+
     TEST_CASE("Materials: many files read at once keep their own values and IDs")
     {
         constexpr uint64_t k_count = 64;
@@ -185,7 +236,7 @@ namespace vlx::tests
         for(uint64_t i = 0; i < k_count; ++i)
         {
             const std::string name = "Material" + std::to_string(i);
-            CHECK(database.findPath(AssetId{i + 1}) == paths.at(name));
+            CHECK(database.findPath(AssetId{i + 1}) == paths.at(name).file);
             CHECK(files.contains(name) == (i != k_broken));
 
             if(i != k_broken && files.contains(name))
@@ -499,6 +550,10 @@ namespace vlx::tests
         folder.write("New Material 2.vlxmaterial", "{}");
         CHECK(suggestMaterialName(root) == "New Material 3");
         CHECK(suggestMaterialName(root / "other") == "New Material");
+
+        CHECK(suggestMaterialName(root, "Fire_Child") == "Fire_Child");
+        folder.write("Fire_Child.vlxmaterial", "{}");
+        CHECK(suggestMaterialName(root, "Fire_Child") == "Fire_Child 2");
 
         CHECK(makeMaterialPath(root, "Wood") == root / "Wood.vlxmaterial");
         CHECK(makeMaterialPath(root, "  Old wood ") == root / "Old wood.vlxmaterial");

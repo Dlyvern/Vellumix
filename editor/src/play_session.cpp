@@ -6,24 +6,34 @@
 
 namespace vlx::editor
 {
-    PlaySession::PlaySession(engine::World& world, engine::ModelLoader& models, const engine::script::ScriptRegistry& registry, engine::InputMap& inputMap, engine::Scene& edited) : m_world(world), m_models(models), m_registry(registry), m_inputMap(inputMap), m_edited(edited)
+    PlaySession::PlaySession(engine::World& world, engine::ModelLoader& models, const engine::assets::AssetDatabase& database, engine::FileStreamer& streamer, const engine::script::ScriptRegistry& registry, engine::InputMap& inputMap, engine::Scene& edited) : m_world(world), m_models(models), m_database(database), m_registry(registry), m_inputMap(inputMap), m_edited(edited), m_playedWorld(streamer, models.makePlayedModels())
     {
 
     }
 
-    void PlaySession::start()
+    void PlaySession::setWorldLoading(const engine::WorldLoadingSettings& settings)
+    {
+        m_playedWorld.setDistanceShare(settings.getDistanceShare());
+        m_playedWorld.setWhenMissing(settings.whenMissing);
+    }
+
+    void PlaySession::start(std::vector<engine::PlayedCell> cells, const math::Vec3& freeCamera)
     {
         if(m_copy)
             return;
 
+        m_started = false;
+        m_waiting = false;
         m_paused = false;
         m_stepRequested = false;
         platform::Diagnostics::setLine("Play mode", "running");
 
         m_copy = &m_world.copyScene(m_edited);
         m_models.setOpenScenes({&m_edited, m_copy});
+        m_materials = engine::script::ScriptMaterials::find(m_registry, m_database);
+        m_models.keepLoaded(m_materials.getIds());
+        m_playedWorld.start(*m_copy, std::move(cells), findViewer(freeCamera));
         show(*m_copy);
-        m_simulation.start(*m_copy, m_registry, m_inputMap);
     }
 
     void PlaySession::stop()
@@ -32,8 +42,15 @@ namespace vlx::editor
             return;
 
         show(m_edited);
-        m_simulation.stop();
+
+        if(m_started)
+            m_simulation.stop();
+
+        m_started = false;
+        m_waiting = false;
+        m_playedWorld.stop();
         m_models.setOpenScenes({&m_edited});
+        m_models.keepLoaded({});
         m_world.destroyScene(*std::exchange(m_copy, nullptr));
         platform::Diagnostics::removeLine("Play mode");
     }
@@ -57,15 +74,20 @@ namespace vlx::editor
         platform::Diagnostics::setLine("Play mode", "paused");
     }
 
-    void PlaySession::update(float deltaTime, const platform::Input& input)
+    void PlaySession::update(float deltaTime, const platform::Input& input, const math::Vec3& freeCamera)
     {
         if(!m_copy)
             return;
 
-        if(std::exchange(m_stepRequested, false))
-            m_simulation.step(input);
-        else if(!m_paused)
-            m_simulation.update(deltaTime, input);
+        const math::Vec3 viewer = findViewer(freeCamera);
+        m_playedWorld.update(viewer);
+        m_waiting = m_playedWorld.isWaiting(viewer) || (!m_started && m_models.isLoadingKept());
+
+        if(m_waiting)
+            return;
+
+        simulate(deltaTime, input);
+        m_waiting = m_playedWorld.isWaiting(findViewer(freeCamera));
     }
 
     PlayState PlaySession::getState() const
@@ -81,9 +103,36 @@ namespace vlx::editor
         return m_copy != nullptr;
     }
 
+    bool PlaySession::isWaiting() const
+    {
+        return m_waiting;
+    }
+
     bool PlaySession::wantsMouseLocked() const
     {
-        return m_copy && !m_paused && m_simulation.wantsMouseLocked();
+        return m_started && !m_paused && m_simulation.wantsMouseLocked();
+    }
+
+    const engine::PlayedWorld& PlaySession::getPlayedWorld() const
+    {
+        return m_playedWorld;
+    }
+
+    math::Vec3 PlaySession::findViewer(const math::Vec3& freeCamera) const
+    {
+        const engine::Entity camera = m_copy->getActiveCamera();
+        return camera.isValid() ? camera.getWorldPosition() : freeCamera;
+    }
+
+    void PlaySession::simulate(float deltaTime, const platform::Input& input)
+    {
+        if(!std::exchange(m_started, true))
+            m_simulation.start(*m_copy, m_registry, m_inputMap, m_materials);
+
+        if(std::exchange(m_stepRequested, false))
+            m_simulation.step(input);
+        else if(!m_paused && deltaTime > 0.0f)
+            m_simulation.update(deltaTime, input);
     }
 
     void PlaySession::show(engine::Scene& scene)

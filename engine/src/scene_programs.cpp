@@ -12,7 +12,12 @@ namespace vlx::engine
 {
     std::string SceneProgram::makeSetup(const assets::ShaderPlan& plan, assets::AlphaMode surface)
     {
-        return surface == assets::AlphaMode::Translucent ? "translucent\n" + plan.getSetup() : plan.getSetup();
+        switch(surface)
+        {
+            case assets::AlphaMode::Translucent: return "translucent\n" + plan.getSetup();
+            case assets::AlphaMode::Decal: return "decal\n" + plan.getSetup();
+            default: return plan.getSetup();
+        }
     }
 
     ProgramId ScenePrograms::add(SceneProgram program)
@@ -71,7 +76,7 @@ namespace vlx::engine
         version.add(sizeof(MaterialGpuData));
         version.add(sizeof(BoxValueGpuData));
 
-        for(const std::string_view shader : {"static_mesh.vert", "static_mesh.frag", "static_mesh_surface.frag", "static_mesh_subsurface.frag", "probe_look.frag", "static_mesh_translucent.frag", "translucent_motion.vert", "translucent_motion.frag", "background_scatter.frag"})
+        for(const std::string_view shader : {"static_mesh.vert", "static_mesh.frag", "static_mesh_surface.frag", "static_mesh_subsurface.frag", "probe_look.frag", "shadow_masked.frag", "object_motion.vert", "object_motion.frag", "static_mesh_translucent.frag", "translucent_motion.vert", "translucent_motion.frag", "background_scatter.frag", "decal.vert", "decal.frag"})
             version.add(gpu::loadShader(shader).getId());
 
         return version.get();

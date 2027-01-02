@@ -1,5 +1,7 @@
 #include "linear_color.hpp"
 
+#include "engine/srgb.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -10,8 +12,7 @@ namespace vlx::editor
     {
         const auto convert = [](float channel)
         {
-            const float value = channel <= 0.0031308f ? channel * 12.92f : 1.055f * std::pow(channel, 1.0f / 2.4f) - 0.055f;
-            return static_cast<uint8_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+            return static_cast<uint8_t>(std::lround(std::clamp(engine::linearToSrgb(channel), 0.0f, 1.0f) * 255.0f));
         };
 
         return {convert(linear.x), convert(linear.y), convert(linear.z)};
@@ -19,11 +20,7 @@ namespace vlx::editor
 
     math::Vec3 toLinear(ui::Color srgb)
     {
-        const auto convert = [](uint8_t channel)
-        {
-            const float value = static_cast<float>(channel) / 255.0f;
-            return value <= 0.04045f ? value / 12.92f : std::pow((value + 0.055f) / 1.055f, 2.4f);
-        };
+        const auto convert = [](uint8_t channel) { return engine::srgbToLinear(static_cast<float>(channel) / 255.0f); };
 
         return {convert(srgb.r), convert(srgb.g), convert(srgb.b)};
     }

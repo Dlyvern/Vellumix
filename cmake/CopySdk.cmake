@@ -34,7 +34,10 @@ foreach(library IN LISTS libraries)
     copy_to_sdk(${library} lib/${name})
 endforeach()
 
-foreach(name VellumixConfig.cmake BuildScripts.cmake library_build.cpp)
+list(TRANSFORM definitions REPLACE "(.+)" "\"\\1\"" OUTPUT_VARIABLE quoted_definitions)
+list(JOIN quoted_definitions ", " quoted_definitions)
+
+foreach(name VellumixConfig.cmake BuildScripts.cmake library_build.cpp vscode/c_cpp_properties.json vscode/settings.json)
     configure_file(${SOURCE}/cmake/sdk/${name}.in ${TO}/${name} @ONLY)
     set_property(GLOBAL APPEND PROPERTY SDK_FILES ${name})
 endforeach()

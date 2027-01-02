@@ -18,7 +18,7 @@
 namespace vlx::engine::assets
 {
     static constexpr uint32_t k_magic = 0x50584C56;
-    static constexpr uint32_t k_formatVersion = 5;
+    static constexpr uint32_t k_formatVersion = 6;
     static constexpr std::string_view k_extension = ".vlxpicture";
 
     PictureCache::PictureCache(const std::filesystem::path& cacheDirectory, const std::filesystem::path& assetsDirectory) : m_directory(cacheDirectory / "pictures"), m_assets(assetsDirectory)

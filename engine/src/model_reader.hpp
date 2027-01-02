@@ -41,6 +41,7 @@ namespace vlx::engine
             std::filesystem::path cacheDirectory;
             assets::MaterialPaths materials;
             std::shared_ptr<const PackFile> pack;
+            bool onlyMaterials{false};
         };
 
         struct Packed

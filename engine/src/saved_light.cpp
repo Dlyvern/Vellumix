@@ -88,7 +88,7 @@ namespace vlx::engine
         light.neededCount = fill->getPlaceCount();
         light.missingCount = fill->countMissing(*index);
 
-        if(fill->scene != index->getScene())
+        if(fill->scene != index->getScene().flatten())
             light.coverage = Coverage::SceneChanged;
         else
             light.coverage = light.missingCount > 0 ? Coverage::PlacesMissing : Coverage::Complete;

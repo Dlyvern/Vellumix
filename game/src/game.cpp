@@ -76,6 +76,7 @@ namespace vlx::game
             VLX_INFO("Loaded the scripts of {}", core::toUtf8(file));
         }
 
+        m_materials = m_pack->readScriptMaterials();
         return true;
     }
 
@@ -144,6 +145,7 @@ namespace vlx::game
         m_renderer->setSettings(m_settings);
         m_renderer->setScene(&m_scene);
         m_renderer->setCamera(&m_camera);
+        m_renderer->getSceneRenderer().setFarWorld(&m_models->getFarWorld());
 
         engine::Pipelines& pipelines = m_renderer->getPipelines();
         pipelines.setAutomatic(m_settings.shaders.compileAtStart);
@@ -163,6 +165,13 @@ namespace vlx::game
 
         if(!m_scene.getActiveCamera().isValid())
             return fail("The start scene has no camera, so the game has nothing to show.\n\nOpen the scene in Vellumix, add a Camera where the game should start, save the scene and build the game again.");
+
+        m_models->keepLoaded(m_materials.getIds());
+        m_models->getFarWorld().open(m_pack->findFarCells(scene));
+        m_playedWorld = std::make_unique<engine::PlayedWorld>(m_streamer, m_models->makePlayedModels());
+        m_playedWorld->setDistanceShare(m_settings.world.getDistanceShare());
+        m_playedWorld->setWhenMissing(m_settings.world.whenMissing);
+        m_playedWorld->start(m_scene, m_pack->findCells(scene), findViewer());
 
         m_renderer->getSceneRenderer().openProbeFile(*m_pack, scene);
         return true;
@@ -222,32 +231,49 @@ namespace vlx::game
         }
     }
 
+    math::Vec3 Game::findViewer()
+    {
+        const engine::Entity camera = m_scene.getActiveCamera();
+        return camera.isValid() ? camera.getWorldPosition() : m_camera.getPosition();
+    }
+
     bool Game::finishLoading()
     {
-        if(m_models->isLoading())
+        if(m_playedWorld->isBusy() || m_models->isLoading() || !m_models->getFarWorld().isComplete())
             return false;
 
         engine::Pipelines& pipelines = m_renderer->getPipelines();
 
         if(pipelines.isAutomatic() && !std::exchange(m_isPreparing, true))
+        {
             pipelines.prepare(m_scene);
+
+            for(const engine::assets::AssetId material : m_materials.getIds())
+                pipelines.prepare(m_assets.findMaterial(material));
+        }
 
         return pipelines.isReady();
     }
 
     void Game::simulate(float seconds)
     {
+        const math::Vec3 viewer = findViewer();
+        m_playedWorld->update(viewer);
+
         if(!m_isLoaded && finishLoading())
         {
             m_isLoaded = true;
-            m_simulation.start(m_scene, m_scripts, m_inputMap);
+            m_simulation.start(m_scene, m_scripts, m_inputMap, m_materials);
         }
 
-        if(!m_isLoaded)
+        m_isWaiting = m_playedWorld->isWaiting(viewer);
+
+        if(!m_isLoaded || m_isWaiting)
             return;
 
         m_simulation.update(seconds, m_window->getInput());
         m_window->setCursorMode(m_simulation.wantsMouseLocked() ? platform::CursorMode::Locked : platform::CursorMode::Normal);
+        m_isWaiting = m_playedWorld->isWaiting(findViewer());
     }
 
     void Game::update(float seconds)
@@ -264,6 +290,7 @@ namespace vlx::game
 
         sceneRenderer.setSceneLoading(m_models->isLoading());
         m_renderer->setEnabled(m_isLoaded);
+        m_renderer->holdPicture(m_isWaiting);
         m_renderer->update(seconds);
         m_renderGraph->execute();
     }

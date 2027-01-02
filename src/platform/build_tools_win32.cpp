@@ -71,4 +71,24 @@ namespace vlx::platform
 
         return std::filesystem::is_regular_file(installed, error) ? installed : findInVisualStudio(programs);
     }
+
+    std::filesystem::path findVsCode()
+    {
+        const std::filesystem::path places[]
+        {
+            std::filesystem::path(readVariable(L"LOCALAPPDATA")) / "Programs/Microsoft VS Code/Code.exe",
+            std::filesystem::path(readVariable(L"ProgramFiles")) / "Microsoft VS Code/Code.exe",
+            findInPath(L"code.cmd").parent_path().parent_path() / "Code.exe"
+        };
+
+        for(const std::filesystem::path& place : places)
+        {
+            std::error_code error;
+
+            if(place.is_absolute() && std::filesystem::is_regular_file(place, error))
+                return place;
+        }
+
+        return {};
+    }
 } //namespace vlx::platform

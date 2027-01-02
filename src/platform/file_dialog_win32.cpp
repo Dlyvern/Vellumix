@@ -19,7 +19,7 @@
 
 namespace vlx::platform
 {
-    std::optional<std::filesystem::path> FileDialog::open(const Window& owner) const
+    std::optional<std::filesystem::path> FileDialog::show(const Window& owner, Target target, const std::filesystem::path& startFolder) const
     {
         using Microsoft::WRL::ComPtr;
 
@@ -47,9 +47,23 @@ namespace vlx::platform
 
         FILEOPENDIALOGOPTIONS options = 0;
         dialog->GetOptions(&options);
-        dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR);
+        options |= FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR;
 
-        if(!m_extensions.empty())
+        if(target == Target::Folder)
+            options |= FOS_PICKFOLDERS;
+
+        dialog->SetOptions(options);
+
+        if(!startFolder.empty())
+        {
+            const std::filesystem::path path = std::filesystem::path(startFolder).make_preferred();
+            ComPtr<IShellItem> folder;
+
+            if(SUCCEEDED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&folder))))
+                dialog->SetFolder(folder.Get());
+        }
+
+        if(target == Target::File && !m_extensions.empty())
         {
             std::string pattern;
 
@@ -75,7 +89,7 @@ namespace vlx::platform
 
         if(FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &text)))
         {
-            VLX_ERROR("The chosen file has no path on this computer");
+            VLX_ERROR("The chosen file or folder has no path on this computer");
             return std::nullopt;
         }
 

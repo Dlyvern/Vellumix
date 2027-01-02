@@ -4,6 +4,7 @@
 
 #include "vellumix/core/path.hpp"
 #include "vellumix/platform/clipboard.hpp"
+#include "vellumix/platform/open_folder.hpp"
 #include "vellumix/ui/canvas.hpp"
 
 #include <chrono>
@@ -162,6 +163,7 @@ namespace vlx::folio
 
         m_open->setText(state == ProjectState::Running ? "Running" : "Open");
         m_open->setEnabled(state == ProjectState::Ready && !running);
+        m_showInFolder->setEnabled(state != ProjectState::Missing);
     }
 
     void ProjectDetails::setOpenStyle(ui::ButtonStyle style)
@@ -197,6 +199,12 @@ namespace vlx::folio
     void ProjectDetails::addMenu(ui::Button& button)
     {
         m_menu = &button.add<ui::Menu>();
+        m_showInFolder = &m_menu->addItem("Show in folder");
+        m_showInFolder->onClicked = [this]
+        {
+            platform::showInFolder(m_entry.file);
+        };
+
         m_menu->addItem("Copy path").onClicked = [this]
         {
             platform::setClipboardText(getFolder());

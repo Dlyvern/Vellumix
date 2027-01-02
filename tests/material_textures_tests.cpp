@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vlx::tests
@@ -94,17 +95,17 @@ namespace vlx::tests
         const MaterialTextures textures = project.make(paint, MaterialTextures::Purpose::Preview);
 
         const engine::assets::ShaderPlan plan(*paint.shader);
-        const std::vector<uint32_t>& nodes = plan.getValueNodes();
+        const std::vector<engine::assets::ShaderPlan::Value>& planned = plan.getValues();
         const std::vector<MaterialTextures::BoxValue>& values = textures.getMaterials().at(0).boxValues;
-        REQUIRE(nodes.size() == 6);
-        REQUIRE(values.size() == nodes.size());
+        REQUIRE(planned.size() == 6);
+        REQUIRE(values.size() == planned.size());
 
         const std::vector<std::optional<engine::assets::TextureImport>> imports = textures.findImports();
 
-        for(size_t i = 0; i < nodes.size(); ++i)
+        for(size_t i = 0; i < planned.size(); ++i)
         {
             CAPTURE(i);
-            const ShaderNode& node = *paint.shader->find(nodes[i]);
+            const ShaderNode& node = *paint.shader->find(planned[i].node);
             const MaterialTextures::BoxValue& value = values[i];
             CHECK(value.content == node.content);
             CHECK(value.texture.has_value() == (node.type == ShaderNodeType::Texture));
@@ -126,6 +127,92 @@ namespace vlx::tests
                 CHECK(imports[*value.texture]->kind == kind);
             }
         }
+    }
+
+    TEST_CASE("Material textures: a texture whose alpha makes the holes is imported like the texture of a leaf")
+    {
+        const PaintedProject project;
+        const auto cutOut = engine::assets::ShaderEnd{ShaderGraph::k_surface, static_cast<uint32_t>(SurfaceInput::CutOut)};
+        const engine::assets::ShaderEnd alpha{1, static_cast<uint32_t>(engine::assets::TextureOutput::Alpha)};
+
+        engine::assets::MaterialFile paint;
+        paint.surface = engine::assets::AlphaMode::Mask;
+        paint.alphaCutoff = 0.3f;
+        paint.shader.emplace();
+        REQUIRE(paint.shader->add(makeTexture("stone.tga", TextureContent::Color)) == 1);
+        paint.shader->join({alpha, cutOut});
+
+        const auto findUse = [&project](const engine::assets::MaterialFile& file)
+        {
+            const MaterialTextures textures = project.make(file, MaterialTextures::Purpose::Scene);
+            REQUIRE(textures.getMaterials().size() == 1);
+            REQUIRE(textures.getMaterials()[0].boxValues.size() == 1);
+            const MaterialTextures::BoxValue& box = textures.getMaterials()[0].boxValues[0];
+            REQUIRE(box.texture);
+            return std::pair(box.cutsHoles, textures.findImports().at(*box.texture).value());
+        };
+
+        const auto [cutsHoles, import] = findUse(paint);
+        CHECK(cutsHoles);
+        CHECK(import.kind == TextureKind::Cutout);
+        CHECK(import.alphaCutoff == 0.3f);
+
+        paint.surface = engine::assets::AlphaMode::Opaque;
+        CHECK_FALSE(findUse(paint).first);
+        CHECK(findUse(paint).second.kind == TextureKind::Color);
+    }
+
+    TEST_CASE("Material textures: the numbers of empty inputs reach the graphics card")
+    {
+        const PaintedProject project;
+
+        for(const uint32_t emptyInput : {0u, 1u})
+        {
+            CAPTURE(emptyInput);
+
+            ShaderGraph graph;
+            const uint32_t stone = graph.add(makeTexture("stone.tga", TextureContent::Color));
+            const uint32_t product = graph.add({.type = ShaderNodeType::Multiply});
+            graph.join({{stone}, {product, 1 - emptyInput}});
+            graph.join({{product}, {ShaderGraph::k_surface, static_cast<uint32_t>(SurfaceInput::BaseColor)}});
+            graph.find(product)->setInputNumber(emptyInput, 0.25f);
+            graph.find(product)->setInputNumber(1 - emptyInput, 9.0f);
+
+            engine::assets::MaterialFile paint;
+            paint.shader = graph;
+
+            const MaterialTextures textures = project.make(paint, MaterialTextures::Purpose::Scene);
+            const std::vector<MaterialTextures::BoxValue>& values = textures.getMaterials().at(0).boxValues;
+            REQUIRE(values.size() == 2);
+            CHECK(values[0].texture);
+            CHECK_FALSE(values[1].texture);
+            CHECK(values[1].value == math::Vec3(0.25f));
+        }
+    }
+
+    TEST_CASE("Material textures: a texture that a box makes bigger asks for more detail")
+    {
+        const PaintedProject project;
+
+        ShaderGraph graph;
+        const uint32_t stone = graph.add(makeTexture("stone.tga", TextureContent::Color));
+        const uint32_t bumps = graph.add(makeTexture("bumps.tga", TextureContent::Normal));
+        const uint32_t move = graph.add({.type = ShaderNodeType::MoveTexture});
+        graph.find(move)->setInputNumber(2, 0.5f);
+        graph.join({{move}, {stone, 0}});
+        graph.join({{stone}, {ShaderGraph::k_surface, static_cast<uint32_t>(SurfaceInput::BaseColor)}});
+        graph.join({{bumps}, {ShaderGraph::k_surface, static_cast<uint32_t>(SurfaceInput::Normal)}});
+
+        engine::assets::MaterialFile paint;
+        paint.shader = graph;
+
+        const MaterialTextures textures = project.make(paint, MaterialTextures::Purpose::Scene);
+        const std::vector<MaterialTextures::BoxValue>& values = textures.getMaterials().at(0).boxValues;
+        REQUIRE(values.size() == 5);
+        CHECK(values[3].texture);
+        CHECK(values[3].smallestRepeat == 0.5f);
+        CHECK(values[4].texture);
+        CHECK(values[4].smallestRepeat == 1.0f);
     }
 
     TEST_CASE("Material textures: in the scene a material keeps its normal look beside its boxes")

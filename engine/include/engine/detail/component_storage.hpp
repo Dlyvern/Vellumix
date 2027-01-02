@@ -17,6 +17,8 @@ namespace vlx::engine::detail
         virtual ~IComponentStorage() = default;
         virtual void remove(EntityId entity) = 0;
         virtual std::unique_ptr<IComponentStorage> clone() const = 0;
+        virtual bool contains(EntityId entity) const = 0;
+        virtual void copyTo(std::unique_ptr<IComponentStorage>& target, EntityId source, EntityId entity) const = 0;
     };
 
     // Sparse set: components packed in m_dense, m_sparse maps entity index -> position in m_dense
@@ -27,6 +29,25 @@ namespace vlx::engine::detail
         std::unique_ptr<IComponentStorage> clone() const override
         {
             return std::make_unique<ComponentStorage<T>>(*this);
+        }
+
+        bool contains(EntityId entity) const override
+        {
+            return findPosition(entity) != k_none;
+        }
+
+        void copyTo(std::unique_ptr<IComponentStorage>& target, EntityId source, EntityId entity) const override
+        {
+            const uint32_t position = findPosition(source);
+
+            if(position == k_none)
+                return;
+
+            if(!target)
+                target = std::make_unique<ComponentStorage<T>>();
+
+            T value = m_dense[position];
+            static_cast<ComponentStorage<T>&>(*target).add(entity, std::move(value));
         }
 
         T& add(EntityId entity, T value)
@@ -49,16 +70,8 @@ namespace vlx::engine::detail
 
         T* get(EntityId entity)
         {
-            if(entity.index >= m_sparse.size())
-                return nullptr;
-
-            const uint32_t position = m_sparse[entity.index];
-
-            // Same index but other generation means an old, destroyed entity
-            if(position == k_none || m_entities[position].generation != entity.generation)
-                return nullptr;
-
-            return &m_dense[position];
+            const uint32_t position = findPosition(entity);
+            return position != k_none ? &m_dense[position] : nullptr;
         }
 
         void remove(EntityId entity) override
@@ -95,6 +108,17 @@ namespace vlx::engine::detail
 
     private:
         static constexpr uint32_t k_none = UINT32_MAX;
+
+        uint32_t findPosition(EntityId entity) const
+        {
+            if(entity.index >= m_sparse.size())
+                return k_none;
+
+            const uint32_t position = m_sparse[entity.index];
+
+            // Same index but other generation means an old, destroyed entity
+            return position != k_none && m_entities[position].generation == entity.generation ? position : k_none;
+        }
 
         std::vector<uint32_t> m_sparse;
         std::vector<EntityId> m_entities;

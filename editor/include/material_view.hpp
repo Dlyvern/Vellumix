@@ -6,6 +6,7 @@
 #include "material_nodes.hpp"
 #include "material_values.hpp"
 #include "preview_view.hpp"
+#include "shader/child_values.hpp"
 #include "shader/material_compiler.hpp"
 #include "shader/material_shader.hpp"
 #include "shader/shader_nodes.hpp"
@@ -57,6 +58,7 @@ namespace vlx::editor
 
         std::function<void()> onSaveRequested;
         std::function<void()> onNormalRequested;
+        std::function<void(const std::filesystem::path&)> onParentRequested;
 
     protected:
         void onDraw(ui::Canvas& canvas) override;
@@ -70,7 +72,8 @@ namespace vlx::editor
 
         void addHeader();
         void addPanels(const PreviewDesc& desc, AssetPictures& assetPictures);
-        void addPanelSwitch(ui::DockPanel& panel, std::string tooltip);
+        ui::Checkbox& addPanelSwitch(ui::DockPanel& panel, std::string tooltip);
+        void openParent();
         void turnIntoShader();
         bool isCustom() const;
 
@@ -78,6 +81,8 @@ namespace vlx::editor
         void showChanges();
         void showPanelSwitches();
         void showMode();
+        void showCustomButton();
+        void showPanels();
         void showValues();
         void showCompiler();
 
@@ -87,6 +92,8 @@ namespace vlx::editor
         MaterialShader m_shader;
         std::optional<uint64_t> m_shownRevision;
         bool m_shownCustom{false};
+        bool m_shownChild{false};
+        bool m_hadValues{false};
         engine::assets::MaterialFile m_shown;
         engine::assets::MaterialFile m_previewed;
         std::shared_ptr<const engine::MaterialProgram> m_previewedProgram;
@@ -98,12 +105,16 @@ namespace vlx::editor
         ui::Button* m_custom{nullptr};
         ui::Widget* m_error{nullptr};
         ui::DockArea* m_dock{nullptr};
+        ui::DockPanel* m_nodesPanel{nullptr};
         ui::DockPanel* m_previewPanel{nullptr};
+        ui::DockPanel* m_valuesPanel{nullptr};
+        ui::Checkbox* m_valuesSwitch{nullptr};
         PreviewView* m_preview{nullptr};
         MaterialNodes* m_nodes{nullptr};
         MaterialValues* m_values{nullptr};
         ShaderNodes* m_shaderNodes{nullptr};
         ShaderValues* m_shaderValues{nullptr};
+        ChildValues* m_childValues{nullptr};
         std::vector<PanelSwitch> m_switches;
     };
 } //namespace vlx::editor

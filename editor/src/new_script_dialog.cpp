@@ -59,11 +59,11 @@ namespace vlx::editor
                 break;
 
             case State::Taken:
-                setNote("There is already a script with this name", ui::TextStyle::Warning);
+                setNote("This name is already taken in the scripts folder", ui::TextStyle::Warning);
                 break;
 
             case State::Ready:
-                setNote(std::format("Saved as scripts/{}", script.getHeader()), ui::TextStyle::Dim);
+                setNote(std::format("Saved as scripts/{} and .hpp", script.getSource()), ui::TextStyle::Dim);
                 break;
         }
 

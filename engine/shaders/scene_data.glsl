@@ -1,6 +1,7 @@
 #ifndef VLX_SCENE_DATA_GLSL
 #define VLX_SCENE_DATA_GLSL
 
+#include "ground_data.glsl"
 #include "probe_data.glsl"
 #include "shadow_data.glsl"
 
@@ -71,6 +72,12 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Sc
     uvec2 motion;
     uvec2 rays;
     uvec2 boxValues;
+    uint decalColorTexture;
+    uint decalSlopeTexture;
+    uint decalRoughnessTexture;
+    float materialTime;
+    uint decalGlowTexture;
+    GroundData ground;
 };
 
 #endif

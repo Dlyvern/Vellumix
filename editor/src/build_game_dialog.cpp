@@ -19,11 +19,11 @@ namespace vlx::editor
     using engine::GamePacker;
     using engine::SavedLight;
 
-    BuildGameDialog::BuildGameDialog(core::ThreadPool& threadPool, engine::assets::AssetDatabase& database, AssetPictures& pictures, const SceneDocument& document, const SceneShaders& shaders)
-        : ui::Dialog("Build Game"), m_threadPool(threadPool), m_database(database), m_document(document), m_shaders(shaders)
+    BuildGameDialog::BuildGameDialog(core::ThreadPool& threadPool, engine::assets::AssetDatabase& database, AssetPictures& pictures, const SceneDocument& document, const SceneShaders& shaders, const engine::script::ScriptRegistry& registry)
+        : ui::Dialog("Build Game"), m_threadPool(threadPool), m_database(database), m_document(document), m_shaders(shaders), m_registry(registry)
     {
         constexpr float k_width = 640.0f;
-        constexpr float k_contentHeight = 308.0f;
+        constexpr float k_contentHeight = 332.0f;
         constexpr float k_nameWidth = 96.0f;
         constexpr float k_gap = 14.0f;
 
@@ -109,13 +109,14 @@ namespace vlx::editor
         m_messages->add<ui::Label>("This is the Debug editor. Its games start only on computers with Visual Studio.").setStyle(ui::TextStyle::Warning);
 #endif
 
-        for(ui::Label** label : {&m_note, &m_details, &m_customShaders, &m_warning})
+        for(ui::Label** label : {&m_note, &m_details, &m_extras, &m_customShaders, &m_warning})
         {
             *label = &m_messages->add<ui::Label>("");
             (*label)->setElide(ui::Elide::End);
         }
 
         m_details->setStyle(ui::TextStyle::Dim);
+        m_extras->setStyle(ui::TextStyle::Dim);
         m_warning->setStyle(ui::TextStyle::Warning);
     }
 
@@ -233,7 +234,22 @@ namespace vlx::editor
         m_details->setVisible(!details.empty());
         m_details->setText(std::move(details));
         m_warning->setText(std::move(warning));
+        showExtras({});
         showCustomShaders({});
+    }
+
+    void BuildGameDialog::showExtras(const engine::PackContents& contents)
+    {
+        std::string text;
+
+        if(contents.farBytes > 0)
+            text = std::format("{} far {} ({})", contents.farCellCount, contents.farCellCount == 1 ? "version" : "versions", formatBytes(contents.farBytes));
+
+        if(contents.lightBytes > 0)
+            text += std::format("{}saved light ({})", text.empty() ? "" : ", ", formatBytes(contents.lightBytes));
+
+        m_extras->setVisible(!text.empty());
+        m_extras->setText(std::move(text));
     }
 
     void BuildGameDialog::showCustomShaders(const engine::PackContents& contents)
@@ -299,7 +315,8 @@ namespace vlx::editor
         std::filesystem::path pack = game.program;
         pack.replace_extension(engine::GamePack::k_extension);
 
-        m_packer = std::make_unique<GamePacker>(m_threadPool, m_database, GamePacker::Job{m_sceneId, pack, m_includesLight->isChecked(), m_settingsFile, m_project->libraries, m_shaders.getProgramMaker()});
+        const auto materials = engine::script::ScriptMaterials::find(m_registry, m_database);
+        m_packer = std::make_unique<GamePacker>(m_threadPool, m_database, GamePacker::Job{m_sceneId, pack, m_includesLight->isChecked(), m_settingsFile, m_project->libraries, m_shaders.getProgramMaker(), materials});
         showProgress(true);
     }
 
@@ -372,6 +389,7 @@ namespace vlx::editor
         else
             showMessages("The scene has no camera, so the game can not show it. Add one, save and build again.", ui::TextStyle::Warning, describeContents(contents), warning);
 
+        showExtras(contents);
         showCustomShaders(contents);
     }
 
@@ -388,13 +406,8 @@ namespace vlx::editor
 
     std::string BuildGameDialog::describeContents(const engine::PackContents& contents)
     {
-        std::string text = std::format("{} {} ({}), {} {} ({}), {} {}", contents.modelCount, contents.modelCount == 1 ? "model" : "models", formatBytes(contents.modelBytes), contents.textureCount,
+        return std::format("{} {} ({}), {} {} ({}), {} {}", contents.modelCount, contents.modelCount == 1 ? "model" : "models", formatBytes(contents.modelBytes), contents.textureCount,
             contents.textureCount == 1 ? "texture" : "textures", formatBytes(contents.textureBytes), contents.materialCount, contents.materialCount == 1 ? "material" : "materials");
-
-        if(contents.lightBytes > 0)
-            text += std::format(", saved light ({})", formatBytes(contents.lightBytes));
-
-        return text;
     }
 
     std::string BuildGameDialog::describeLight(const SavedLight& light)

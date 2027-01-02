@@ -50,7 +50,7 @@ namespace vlx::platform
         argv.push_back(nullptr);
 
         const int input = open("/dev/null", O_RDONLY | O_CLOEXEC);
-        const int log = open(desc.logFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        const int log = open(desc.logFile.empty() ? "/dev/null" : desc.logFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
         const pid_t id = input >= 0 && log >= 0 ? fork() : -1;
 
         if(id == 0)

@@ -1,6 +1,8 @@
 #ifndef VLX_ENGINE_TONEMAPPER_HPP
 #define VLX_ENGINE_TONEMAPPER_HPP
 
+#include "engine/color_grading_settings.hpp"
+
 #include "vellumix/gpu/command_list.hpp"
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/gpu/format.hpp"
@@ -48,10 +50,13 @@ namespace vlx::engine
 
         void setLocalExposure(const LocalExposure* localExposure);
 
+        void setColorGrading(const ColorGradingSettings& settings);
+
     private:
         Tonemapper() = default;
 
         void render(gpu::CommandList& commands);
+        uint64_t writeColorGrading(gpu::CommandList& commands) const;
         bool draw(gpu::CommandList& commands, graph::TargetHandle target, const gpu::GraphicsPipelineDesc& pipeline, const void* push, uint32_t pushSize) const;
 
         graph::RenderGraph* m_graph{nullptr};
@@ -63,6 +68,7 @@ namespace vlx::engine
         graph::TargetHandle m_fxaaInput;
         graph::TargetHandle m_stretchInput;
         const LocalExposure* m_localExposure{nullptr};
+        ColorGradingSettings m_colorGrading;
         TonemapCurve m_curve{TonemapCurve::AgX};
         bool m_fxaa{false};
     };

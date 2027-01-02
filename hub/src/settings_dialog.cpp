@@ -21,7 +21,8 @@ namespace vlx::folio
         setContentHeight(k_contentHeight);
         getContent().setLayout({.direction = ui::Direction::Column, .gap = k_gap});
 
-        m_folder = &addRow("Folder for new projects").add<ui::TextField>();
+        auto& folderRow = addRow("Folder for new projects");
+        m_folder = &folderRow.add<ui::TextField>();
         m_folder->setStretch(1.0f);
         m_folder->setPlaceholder("Next to your latest project");
         m_folder->onChanged = [this](const std::string&)
@@ -31,6 +32,14 @@ namespace vlx::folio
         m_folder->onSubmitted = [this](const std::string&)
         {
             save();
+        };
+
+        auto& browse = folderRow.add<ui::Button>("Browse");
+        browse.setTooltip("Choose the folder");
+        browse.onClicked = [this]
+        {
+            if(onBrowse)
+                onBrowse(core::fromUtf8(m_folder->getText()));
         };
 
         m_afterOpen = &addRow("When a project opens").add<ui::ComboBox>();
@@ -67,12 +76,20 @@ namespace vlx::folio
         m_folder->requestFocus();
     }
 
+    void SettingsDialog::setFolder(std::filesystem::path folder)
+    {
+        m_folder->setText(core::toUtf8(folder.make_preferred()));
+        showState();
+        m_folder->requestFocus();
+    }
+
     ui::Widget& SettingsDialog::addRow(std::string label)
     {
         constexpr float k_labelWidth = 170.0f;
+        constexpr float k_gap = 8.0f;
 
         auto& row = getContent().add<ui::Widget>();
-        row.setLayout({.direction = ui::Direction::Row, .align = ui::Align::Center});
+        row.setLayout({.direction = ui::Direction::Row, .gap = k_gap, .align = ui::Align::Center});
         row.add<ui::Label>(std::move(label)).setSize({k_labelWidth, 0.0f});
         return row;
     }

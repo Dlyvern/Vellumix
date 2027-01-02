@@ -2,7 +2,7 @@
 #define VLX_ENGINE_PROBE_INDEX_HPP
 
 #include "probe_block.hpp"
-#include "scene_look.hpp"
+#include "world_look.hpp"
 
 #include "vellumix/math/aabb.hpp"
 
@@ -25,10 +25,10 @@ namespace vlx::engine
         using Blocks = std::unordered_map<ProbeBlock, Block, ProbeBlockHash>;
 
         ProbeIndex() = default;
-        ProbeIndex(const ProbeKind& kind, SceneLook scene);
+        ProbeIndex(const ProbeKind& kind, WorldLook scene);
 
         void set(const ProbeBlock& block, const Block& content);
-        void setScene(SceneLook scene);
+        void setScene(WorldLook scene);
         void forget(const math::AABB& area);
 
         bool contains(const ProbeCell& cell) const;
@@ -36,7 +36,7 @@ namespace vlx::engine
         const Blocks& getBlocks() const;
 
         const ProbeKind& getKind() const;
-        const SceneLook& getScene() const;
+        const WorldLook& getScene() const;
         uint32_t getPhotoCount() const;
         uint64_t getBytes() const;
         uint64_t getRevision() const;
@@ -45,7 +45,7 @@ namespace vlx::engine
         void count(const Block& content, bool isAdded);
 
         ProbeKind m_kind;
-        SceneLook m_scene;
+        WorldLook m_scene;
         Blocks m_blocks;
         uint32_t m_photoCount{0};
         uint64_t m_bytes{0};

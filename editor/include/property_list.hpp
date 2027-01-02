@@ -1,6 +1,8 @@
 #ifndef VLX_EDITOR_PROPERTY_LIST_HPP
 #define VLX_EDITOR_PROPERTY_LIST_HPP
 
+#include "engine/override.hpp"
+
 #include "vellumix/math/math.hpp"
 #include "vellumix/ui/widget.hpp"
 
@@ -15,6 +17,7 @@
 
 namespace vlx::ui
 {
+    class Button;
     class Label;
 } //namespace vlx::ui
 
@@ -55,6 +58,7 @@ namespace vlx::editor
         PropertyRow& enableIf(std::function<bool()> condition);
         PropertyRow& showIf(std::function<bool()> condition);
         PropertyRow& shortenName();
+        PropertyRow& canReset(std::string tooltip, std::function<bool()> isChanged, std::function<void()> reset);
 
         void update();
         ui::Widget& getContent();
@@ -64,8 +68,10 @@ namespace vlx::editor
     private:
         ui::Label* m_name{nullptr};
         ui::Widget* m_content{nullptr};
+        ui::Button* m_reset{nullptr};
         std::function<bool()> m_isEnabled;
         std::function<bool()> m_isShown;
+        std::function<bool()> m_isChanged;
     };
 
     class PropertyList : public ui::Widget
@@ -77,9 +83,12 @@ namespace vlx::editor
 
         PropertyRow& addRow(std::string name);
         PropertyRow& addText(std::function<std::string()> text);
+        PropertyRow& addTextField(std::string name, std::string placeholder, std::function<std::string()> get, std::function<void(const std::string&)> set);
 
         PropertyRow& addNumber(std::string name, NumberStyle style, std::function<float()> get, std::function<void(float)> set);
         PropertyRow& addNumber(std::string name, NumberStyle style, Property<float> value);
+        PropertyRow& addOverride(std::string name, const NumberStyle& style, Property<engine::Override<float>> value);
+        PropertyRow& addOverride(std::string name, Property<engine::Override<math::Vec3>> linear);
         PropertyRow& addVector(std::string name, NumberStyle style, std::function<math::Vec3()> get, std::function<void(math::Vec3)> set, std::function<void()> reset);
         PropertyRow& addVector(std::string name, NumberStyle style, std::function<math::Vec2()> get, std::function<void(math::Vec2)> set);
         PropertyRow& addCheckbox(std::string name, Property<bool> value);
@@ -102,6 +111,8 @@ namespace vlx::editor
         }
 
     private:
+        class TextField;
+
         template<typename V>
         PropertyRow& addAxes(std::string name, const NumberStyle& style, std::function<V()> get, std::function<void(V)> set);
 

@@ -248,6 +248,18 @@ namespace vlx::engine
         m_grids[place.grid].markPlaced(place.slot);
     }
 
+    void ProbeGrids::markIncomplete(uint32_t probe)
+    {
+        const Place place = find(probe);
+        m_grids[place.grid].markIncomplete(place.slot);
+    }
+
+    void ProbeGrids::finishIncomplete(const WorldGaps& gaps)
+    {
+        for(ProbeGrid& grid : m_grids)
+            grid.finishIncomplete(gaps);
+    }
+
     bool ProbeGrids::move(uint32_t probe, const math::Vec3& offset)
     {
         const Place place = find(probe);
@@ -285,6 +297,12 @@ namespace vlx::engine
     {
         const Place place = find(probe);
         return m_grids[place.grid].isReady(place.slot);
+    }
+
+    bool ProbeGrids::isIncomplete(uint32_t probe) const
+    {
+        const Place place = find(probe);
+        return m_grids[place.grid].isIncomplete(place.slot);
     }
 
     bool ProbeGrids::hasSettled(uint32_t probe, double time) const

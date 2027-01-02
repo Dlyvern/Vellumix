@@ -52,6 +52,9 @@ namespace vlx::physics
         World::Impl& world = *m_world->m_impl;
         world.wakeTouching(*body);
         world.system.GetBodyInterfaceNoLock().SetPositionAndRotation(body->GetID(), toJolt(position), toJolt(rotation), JPH::EActivation::Activate);
+
+        if(body->IsStatic())
+            world.wakeTouching(*body);
     }
 
     void Body::moveTo(const math::Vec3& position, const math::Quat& rotation, float deltaTime)

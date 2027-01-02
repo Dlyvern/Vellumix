@@ -53,6 +53,7 @@ namespace vlx::folio
         ui::Label* m_info{nullptr};
         ui::Button* m_more{nullptr};
         ui::Menu* m_menu{nullptr};
+        ui::MenuItem* m_showInFolder{nullptr};
         ui::Button* m_open{nullptr};
 
         ProjectEntry m_entry;

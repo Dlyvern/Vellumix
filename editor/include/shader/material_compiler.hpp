@@ -8,9 +8,11 @@
 #include "engine/material_program.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
+#include "vellumix/gpu/shader.hpp"
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -56,6 +58,8 @@ namespace vlx::editor
 
         static CompiledMaterial compileNow(const ShaderCompiler& compiler, const engine::assets::ShaderCache& cache, const engine::assets::ShaderPlan& plan);
 
+        std::function<void(const gpu::Shader&)> onUnused;
+
     private:
         struct Running
         {
@@ -63,10 +67,15 @@ namespace vlx::editor
             std::future<CompiledMaterial> result;
         };
 
+        void finishRunning();
+        void forgetUnused();
+        bool isUsed(const gpu::Shader& shader) const;
+
         core::ThreadPool& m_threadPool;
         std::shared_ptr<const ShaderCompiler> m_compiler;
         std::vector<std::shared_ptr<Job>> m_waiting;
         std::optional<Running> m_running;
+        std::vector<std::shared_ptr<const engine::MaterialProgram>> m_programs;
     };
 } //namespace vlx::editor
 

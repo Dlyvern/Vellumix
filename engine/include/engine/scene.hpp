@@ -4,6 +4,8 @@
 #include "entity_id.hpp"
 #include "components/transform.hpp"
 #include "detail/component_storage.hpp"
+#include "present_cells.hpp"
+#include "world_settings.hpp"
 
 #include "vellumix/core/pool.hpp"
 
@@ -54,6 +56,7 @@ namespace vlx::engine
         template<typename T> T* get();
         template<typename T> void remove();
 
+        void copyFrom(Entity source);
         void destroy();
 
         bool operator==(const Entity&) const = default;
@@ -78,9 +81,16 @@ namespace vlx::engine
         Scene& operator=(const Scene&) = delete;
 
         Entity createEntity();
+        void destroy(std::span<const Entity> entities);
         void clear();
 
         std::unique_ptr<Scene> clone() const;
+
+        void setWorldSettings(const WorldSettings& settings);
+        const WorldSettings& getWorldSettings() const;
+
+        PresentCells& presentCells();
+        const PresentCells& getPresentCells() const;
 
         // fn(Entity, T&). Do not add or remove T inside fn
         template<typename T, typename Fn> void each(Fn&& fn);
@@ -128,7 +138,9 @@ namespace vlx::engine
         bool takeChanges(Changes& changes);
         void markRestructured(EntityId entity);
 
+        void copyComponents(const Scene& scene, EntityId source, EntityId entity);
         void destroyEntity(EntityId entity);
+        void removeTree(EntityId entity);
         void removeEntity(EntityId entity);
         bool isAlive(EntityId entity) const;
 
@@ -150,6 +162,8 @@ namespace vlx::engine
         core::Pool<Node, EntityId> m_entities; // every entity has a Transform
         std::vector<EntityId> m_roots;
         EntityId m_activeCamera;
+        WorldSettings m_worldSettings;
+        PresentCells m_presentCells;
         uint64_t m_revision{1};
         std::vector<Change> m_changes;
         uint64_t m_forgottenRevision{1};

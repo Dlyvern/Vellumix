@@ -1,24 +1,32 @@
 #include "engine/assets/shader_graph.hpp"
 
+#include "vellumix/core/text.hpp"
+
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <format>
 #include <utility>
 
 namespace vlx::engine::assets
 {
+    static constexpr NumberRange k_share{0.0f, 1.0f};
+
     static constexpr std::array k_surfaceInputs
     {
-        ShaderPin{.key = "baseColor", .name = "Base color", .type = ShaderValueType::Color, .isShare = true},
+        ShaderPin{.key = "baseColor", .name = "Base color", .type = ShaderValueType::Color, .range = k_share},
         ShaderPin{.key = "normal", .name = "Normal", .type = ShaderValueType::Color},
-        ShaderPin{.key = "roughness", .name = "Roughness", .type = ShaderValueType::Number, .isShare = true},
-        ShaderPin{.key = "metallic", .name = "Metallic", .type = ShaderValueType::Number, .isShare = true},
-        ShaderPin{.key = "occlusion", .name = "Occlusion", .type = ShaderValueType::Number, .isShare = true},
+        ShaderPin{.key = "roughness", .name = "Roughness", .type = ShaderValueType::Number, .range = k_share},
+        ShaderPin{.key = "metallic", .name = "Metallic", .type = ShaderValueType::Number, .range = k_share},
+        ShaderPin{.key = "occlusion", .name = "Occlusion", .type = ShaderValueType::Number, .range = k_share},
         ShaderPin{.key = "glow", .name = "Glow", .type = ShaderValueType::Color},
-        ShaderPin{.key = "subsurface", .name = "Subsurface", .type = ShaderValueType::Number, .isShare = true},
-        ShaderPin{.key = "cutOut", .name = "Cut-out", .type = ShaderValueType::Number, .ready = false, .isShare = true},
-        ShaderPin{.key = "opacity", .name = "Opacity", .type = ShaderValueType::Number, .isShare = true}
+        ShaderPin{.key = "subsurface", .name = "Subsurface", .type = ShaderValueType::Number, .range = k_share},
+        ShaderPin{.key = "cutOut", .name = "Cut-out", .type = ShaderValueType::Number, .range = k_share},
+        ShaderPin{.key = "opacity", .name = "Opacity", .type = ShaderValueType::Number, .range = k_share}
     };
+
+    static constexpr std::array k_textureInputs{ShaderPin{"place", "Place", ShaderValueType::Place}};
 
     static constexpr std::array k_textureOutputs
     {
@@ -40,18 +48,44 @@ namespace vlx::engine::assets
     {
         ShaderPin{"a", "A", std::nullopt, 0.0f},
         ShaderPin{"b", "B", std::nullopt, 1.0f},
-        ShaderPin{.key = "amount", .name = "Amount", .type = ShaderValueType::Number, .normalValue = 0.5f, .isShare = true}
+        ShaderPin{.key = "amount", .name = "Amount", .type = ShaderValueType::Number, .normalValue = 0.5f, .range = k_share}
     };
+
+    static constexpr std::array k_timeInputs{ShaderPin{"speed", "Speed", ShaderValueType::Number, 1.0f}};
+    static constexpr std::array k_timeOutputs{ShaderPin{"seconds", "Seconds", ShaderValueType::Number}, ShaderPin{"wave", "Wave", ShaderValueType::Number}};
+
+    static constexpr std::array k_moveTextureInputs
+    {
+        ShaderPin{"sideways", "Sideways", ShaderValueType::Number},
+        ShaderPin{"upAndDown", "Up and down", ShaderValueType::Number},
+        ShaderPin{"repeat", "Repeat", ShaderValueType::Number, 1.0f}
+    };
+
+    static constexpr std::array k_moveTextureOutputs{ShaderPin{"place", "Place", ShaderValueType::Place}};
+
+    static constexpr std::array k_noiseInputs
+    {
+        ShaderPin{.key = "size", .name = "Size", .type = ShaderValueType::Number, .normalValue = 0.25f, .range = NumberRange{0.01f, 100.0f}},
+        ShaderPin{"place", "Place", ShaderValueType::Place}
+    };
+
+    static constexpr std::array k_noiseOutputs{ShaderPin{"noise", "Noise", ShaderValueType::Number}};
+    static constexpr std::array k_edgeGlowInputs{ShaderPin{.key = "sharpness", .name = "Sharpness", .type = ShaderValueType::Number, .normalValue = 3.0f, .range = NumberRange{0.0f, 100.0f}, .dragSpeed = 0.02f}};
+    static constexpr std::array k_edgeGlowOutputs{ShaderPin{"edge", "Edge", ShaderValueType::Number}};
 
     static constexpr std::array k_kinds
     {
         ShaderNodeKind{ShaderNodeType::Surface, "surface", "Surface", k_surfaceInputs, {}},
-        ShaderNodeKind{ShaderNodeType::Texture, "texture", "Texture", {}, k_textureOutputs, true},
+        ShaderNodeKind{ShaderNodeType::Texture, "texture", "Texture", k_textureInputs, k_textureOutputs, true},
         ShaderNodeKind{ShaderNodeType::Color, "color", "Color", {}, k_colorOutputs, true},
         ShaderNodeKind{ShaderNodeType::Number, "number", "Number", {}, k_numberOutputs, true},
         ShaderNodeKind{ShaderNodeType::Multiply, "multiply", "Multiply", k_multiplyInputs, k_results, false, true},
         ShaderNodeKind{ShaderNodeType::Add, "add", "Add", k_addInputs, k_results, false, true},
-        ShaderNodeKind{ShaderNodeType::Mix, "mix", "Mix", k_mixInputs, k_results}
+        ShaderNodeKind{ShaderNodeType::Mix, "mix", "Mix", k_mixInputs, k_results},
+        ShaderNodeKind{ShaderNodeType::Time, "time", "Time", k_timeInputs, k_timeOutputs},
+        ShaderNodeKind{ShaderNodeType::MoveTexture, "moveTexture", "Move Texture", k_moveTextureInputs, k_moveTextureOutputs},
+        ShaderNodeKind{ShaderNodeType::Noise, "noise", "Noise", k_noiseInputs, k_noiseOutputs},
+        ShaderNodeKind{ShaderNodeType::EdgeGlow, "edgeGlow", "Edge Glow", k_edgeGlowInputs, k_edgeGlowOutputs}
     };
 
     const ShaderNodeKind& ShaderNodeKind::get(ShaderNodeType type)
@@ -65,6 +99,57 @@ namespace vlx::engine::assets
         return found == k_kinds.end() ? nullptr : &*found;
     }
 
+    bool ShaderPin::hasNumber() const
+    {
+        return type != ShaderValueType::Place;
+    }
+
+    NumberRange ShaderPin::getRange() const
+    {
+        return range.value_or(NumberRange{-ShaderGraph::k_largestNumber, ShaderGraph::k_largestNumber});
+    }
+
+    void ShaderNode::setInputNumber(uint32_t input, float value)
+    {
+        const ShaderPin& pin = ShaderNodeKind::get(type).inputs[input];
+        const NumberRange range = pin.getRange();
+
+        if(value == pin.normalValue)
+            inputNumbers.erase(input);
+        else
+            inputNumbers[input] = std::clamp(value, range.min, range.max);
+    }
+
+    float ShaderNode::getInputNumber(uint32_t input) const
+    {
+        const auto found = inputNumbers.find(input);
+        return found == inputNumbers.end() ? ShaderNodeKind::get(type).inputs[input].normalValue : found->second;
+    }
+
+    bool ShaderNode::accepts(const ShaderValue& value) const
+    {
+        switch(type)
+        {
+            case ShaderNodeType::Number: return std::holds_alternative<float>(value);
+            case ShaderNodeType::Color: return std::holds_alternative<math::Vec3>(value);
+            case ShaderNodeType::Texture: return std::holds_alternative<AssetReference>(value);
+            default: return false;
+        }
+    }
+
+    void ShaderNode::setValue(const ShaderValue& value)
+    {
+        if(!accepts(value))
+            return;
+
+        if(const auto* newNumber = std::get_if<float>(&value))
+            number = *newNumber;
+        else if(const auto* newColor = std::get_if<math::Vec3>(&value))
+            color = *newColor;
+        else
+            texture = std::get<AssetReference>(value);
+    }
+
     ShaderGraph::ShaderGraph() : m_nodes(1)
     {
 
@@ -75,8 +160,11 @@ namespace vlx::engine::assets
         if(node.id == k_surface || find(node.id))
             node.id = std::ranges::max(m_nodes, {}, &ShaderNode::id).id + 1;
 
+        const uint32_t id = node.id;
+        const std::string name = node.name;
         m_nodes.push_back(std::move(node));
-        return m_nodes.back().id;
+        setName(id, name);
+        return id;
     }
 
     void ShaderGraph::remove(uint32_t id)
@@ -86,6 +174,29 @@ namespace vlx::engine::assets
 
         std::erase_if(m_lines, [id](const ShaderLine& line) { return line.from.node == id || line.to.node == id; });
         std::erase_if(m_nodes, [id](const ShaderNode& node) { return node.id == id; });
+    }
+
+    void ShaderGraph::setName(uint32_t id, std::string_view name)
+    {
+        ShaderNode* node = find(id);
+
+        if(node)
+            node->name = ShaderNodeKind::get(node->type).hasValue ? makeFreeName(id, core::trim(name)) : std::string();
+    }
+
+    std::string ShaderGraph::makeFreeName(uint32_t id, std::string_view name) const
+    {
+        const auto isUsed = [this, id](const std::string& text)
+        {
+            return std::ranges::any_of(m_nodes, [&](const ShaderNode& node) { return node.id != id && node.name == text; });
+        };
+
+        std::string result(name);
+
+        for(uint32_t number = 2; !result.empty() && isUsed(result); ++number)
+            result = std::format("{} {}", name, number);
+
+        return result;
     }
 
     void ShaderGraph::join(const ShaderLine& line)
@@ -108,6 +219,12 @@ namespace vlx::engine::assets
     const ShaderNode* ShaderGraph::find(uint32_t id) const
     {
         const auto found = std::ranges::find(m_nodes, id, &ShaderNode::id);
+        return found == m_nodes.end() ? nullptr : &*found;
+    }
+
+    ShaderNode* ShaderGraph::findNamed(std::string_view name)
+    {
+        const auto found = name.empty() ? m_nodes.end() : std::ranges::find(m_nodes, name, &ShaderNode::name);
         return found == m_nodes.end() ? nullptr : &*found;
     }
 
@@ -134,21 +251,42 @@ namespace vlx::engine::assets
 
     NumberRange ShaderGraph::findRange(const ShaderEnd& output) const
     {
-        constexpr NumberRange k_free{-k_largestNumber, k_largestNumber};
-        bool isUsed = false;
+        std::optional<NumberRange> widest;
 
         for(const ShaderLine& line : m_lines)
         {
             if(line.from != output)
                 continue;
 
-            if(!ShaderNodeKind::get(find(line.to.node)->type).inputs[line.to.pin].isShare)
-                return k_free;
-
-            isUsed = true;
+            const NumberRange range = ShaderNodeKind::get(find(line.to.node)->type).inputs[line.to.pin].getRange();
+            widest = widest ? NumberRange{std::min(widest->min, range.min), std::max(widest->max, range.max)} : range;
         }
 
-        return isUsed ? NumberRange{} : k_free;
+        return widest.value_or(NumberRange{-k_largestNumber, k_largestNumber});
+    }
+
+    float ShaderGraph::findSmallestRepeat(uint32_t texture) const
+    {
+        const std::optional<ShaderEnd> place = findSource({texture, static_cast<uint32_t>(TextureInput::Place)});
+
+        if(!place)
+            return 1.0f;
+
+        constexpr auto k_repeat = static_cast<uint32_t>(MoveTextureInput::Repeat);
+        const std::optional<ShaderEnd> source = findSource({place->node, k_repeat});
+
+        if(!source)
+            return std::abs(find(place->node)->getInputNumber(k_repeat));
+
+        const ShaderNode& number = *find(source->node);
+        return number.type == ShaderNodeType::Number ? std::abs(number.number) : 0.0f;
+    }
+
+    std::optional<uint32_t> ShaderGraph::findCutOutTexture() const
+    {
+        const std::optional<ShaderEnd> source = findSource({k_surface, static_cast<uint32_t>(SurfaceInput::CutOut)});
+        const bool isAlpha = source && source->pin == static_cast<uint32_t>(TextureOutput::Alpha) && find(source->node)->type == ShaderNodeType::Texture;
+        return isAlpha ? std::optional(source->node) : std::nullopt;
     }
 
     LineProblem ShaderGraph::check(const ShaderLine& line) const
@@ -159,9 +297,6 @@ namespace vlx::engine::assets
         if(!from || !to || line.from.pin >= ShaderNodeKind::get(from->type).outputs.size() || line.to.pin >= ShaderNodeKind::get(to->type).inputs.size())
             return LineProblem::Unknown;
 
-        if(!ShaderNodeKind::get(to->type).inputs[line.to.pin].ready)
-            return LineProblem::NotReady;
-
         const std::vector<uint32_t> before = sortUpTo(line.from.node);
 
         if(std::ranges::find(before, line.to.node) != before.end())
@@ -171,14 +306,19 @@ namespace vlx::engine::assets
         changed.join(line);
         const std::unordered_map<uint32_t, ShaderValueType> results = changed.findResults();
 
-        const bool fits = std::ranges::all_of(changed.m_lines, [&](const ShaderLine& other)
+        for(const ShaderLine& other : changed.m_lines)
         {
-            const ShaderNode& target = *changed.find(other.to.node);
-            const bool wantsNumber = ShaderNodeKind::get(target.type).inputs[other.to.pin].type == ShaderValueType::Number;
-            return !wantsNumber || findType(*changed.find(other.from.node), other.from.pin, results) == ShaderValueType::Number;
-        });
+            const std::optional<ShaderValueType> wanted = ShaderNodeKind::get(changed.find(other.to.node)->type).inputs[other.to.pin].type;
+            const ShaderValueType type = findType(*changed.find(other.from.node), other.from.pin, results);
 
-        return fits ? LineProblem::None : LineProblem::ColorIntoNumber;
+            if((wanted == ShaderValueType::Place) != (type == ShaderValueType::Place))
+                return type == ShaderValueType::Place ? LineProblem::PlaceIntoOther : LineProblem::NeedsPlace;
+
+            if(wanted == ShaderValueType::Number && type == ShaderValueType::Color)
+                return LineProblem::ColorIntoNumber;
+        }
+
+        return LineProblem::None;
     }
 
     std::vector<uint32_t> ShaderGraph::sortUpTo(uint32_t id) const

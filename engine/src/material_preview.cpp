@@ -25,10 +25,7 @@ namespace vlx::engine
 
     }
 
-    MaterialPreview::~MaterialPreview()
-    {
-        setProgram(nullptr);
-    }
+    MaterialPreview::~MaterialPreview() = default;
 
     void MaterialPreview::open(const assets::MaterialFile& material, std::shared_ptr<const MaterialProgram> program)
     {
@@ -37,6 +34,7 @@ namespace vlx::engine
 
         m_assets.clear();
         m_model = {};
+        m_clock = {};
 
         MaterialTextures textures(m_database, source, {}, applyProgram(material, std::move(program)), MaterialTextures::Purpose::Preview);
         m_textures = std::make_unique<ModelTextures>(m_device, m_assets, m_threadPool, m_database, std::move(textures), nullptr);
@@ -59,7 +57,7 @@ namespace vlx::engine
     assets::MaterialFiles MaterialPreview::applyProgram(const assets::MaterialFile& material, std::shared_ptr<const MaterialProgram> program)
     {
         const bool fits = program && material.shader && assets::ShaderPlan(*material.shader).getSetup() == program->setup;
-        setProgram(fits ? std::move(program) : nullptr);
+        m_program = fits ? std::move(program) : nullptr;
 
         assets::MaterialFiles files{{k_materialName, material}};
 
@@ -67,16 +65,6 @@ namespace vlx::engine
             files.at(k_materialName).shader.reset();
 
         return files;
-    }
-
-    void MaterialPreview::setProgram(std::shared_ptr<const MaterialProgram> program)
-    {
-        const bool isReplaced = m_program && (!program || program->preview != m_program->preview);
-
-        if(isReplaced)
-            m_device.destroyPipelines(m_program->preview);
-
-        m_program = std::move(program);
     }
 
     void MaterialPreview::setLook(const PreviewLook& look)
@@ -103,6 +91,15 @@ namespace vlx::engine
 
         if(m_textures)
             m_textures->setMaximumSize(size);
+    }
+
+    void MaterialPreview::advance(float seconds)
+    {
+        if(!m_program || !m_program->moves)
+            return;
+
+        m_clock.advance(seconds);
+        m_isOutdated = true;
     }
 
     void MaterialPreview::update()

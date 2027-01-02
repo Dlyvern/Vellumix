@@ -22,7 +22,7 @@ namespace vlx::engine::assets
     template<typename T, size_t Count>
     using JsonOptions = std::array<std::pair<std::string_view, T>, Count>;
 
-    inline constexpr JsonOptions<AlphaMode, 3> k_surfaceOptions{{{"solid", AlphaMode::Opaque}, {"cutout", AlphaMode::Mask}, {"translucent", AlphaMode::Translucent}}};
+    inline constexpr JsonOptions<AlphaMode, 4> k_surfaceOptions{{{"solid", AlphaMode::Opaque}, {"cutout", AlphaMode::Mask}, {"translucent", AlphaMode::Translucent}, {"decal", AlphaMode::Decal}}};
 
     template<typename T, size_t Count>
     std::optional<T> readOption(const nlohmann::json& json, const char* key, const JsonOptions<T, Count>& options)

@@ -14,6 +14,8 @@ const uint k_translucent = 2u;
 const uint k_doubleSided = 4u;
 const uint k_sways = 8u;
 
+const uint k_noBounds = 0xFFFFFFFFu;
+
 const uint k_slotsPerGroup = 64u;
 
 const uint k_onlyMovedObjects = 1u;
@@ -28,7 +30,7 @@ struct Object
 {
     mat4 model;
     vec3 normalX;
-    float sway;
+    uint swayAndFlags;
     vec3 normalY;
     float foot;
     vec3 normalZ;
@@ -42,6 +44,7 @@ struct Item
     uint flags;
     uint firstLevel;
     uint levelCount;
+    uint ownBounds;
 };
 
 struct Level
@@ -246,6 +249,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Cu
     uint slotGroupsPerView;
     uint hasWind;
     Wind wind;
+    ObjectBounds ownBounds;
 };
 
 layout(push_constant) uniform PushConstants
@@ -282,7 +286,7 @@ Plant getPlant(uint object)
 {
     Object found = pc.cull.objects.values[object];
 
-    return makePlant(found.model[3].xz, found.model[3].xz, found.sway, found.foot, found.height);
+    return makePlant(found.model[3].xz, found.model[3].xz, unpackUnorm2x16(found.swayAndFlags).x, found.foot, found.height);
 }
 
 void addTriangles(uint view, uint triangles)

@@ -51,11 +51,13 @@ namespace vlx::editor
             Display,
             Quality,
             LightProbes,
+            Scripts,
             Debugging,
             GameLook,
             GameQuality,
             GameLightProbes,
-            GameShaders
+            GameShaders,
+            GameWorld
         };
 
         struct PageText
@@ -87,7 +89,9 @@ namespace vlx::editor
         void addQuality(Page page);
         void addSceneLook();
         void addLightProbes(Page page);
+        void addScripts();
         void addShaders();
+        void addWorld();
         void addDebugging();
 
         void addGroup(Page page, std::string name);
@@ -98,6 +102,7 @@ namespace vlx::editor
         SettingRow& addNumber(Page page, std::string_view name, std::string title, std::string description, NumberStyle style, std::function<math::Vec2()> getRange = {});
         SettingRow& addChoice(Page page, std::string_view name, std::string title, std::string description, std::string suffix = "", std::vector<engine::SettingValue> choices = {});
         SettingRow& addOptions(Page page, std::string_view name, std::string title, std::string description, std::vector<std::string> options);
+        SettingRow& addColor(Page page, std::string_view name, std::string title, std::string description);
 
         static engine::SettingsLayer getLayer(Page page);
         const engine::Settings& getShown(Page page) const;
@@ -118,7 +123,7 @@ namespace vlx::editor
         std::string describeProbes() const;
         std::string describeProbeCache() const;
 
-        static const std::array<PageText, 8> k_pages;
+        static const std::array<PageText, 10> k_pages;
 
         EditorSettings& m_settings;
         engine::SettingsLayers& m_layers;

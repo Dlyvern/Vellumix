@@ -11,14 +11,14 @@ float getDistance(vec3 viewer, Bounds bounds)
     return length(max(max(minimum - viewer, viewer - maximum), vec3(0.0)));
 }
 
-uint chooseLevel(uint view, Item item, uint object)
+uint chooseLevel(uint view, Item item, uint object, Bounds bounds)
 {
     uint level = item.firstLevel;
 
     if(item.levelCount == 1u)
         return level;
 
-    float distance = getDistance(pc.cull.views.values[view].viewer, pc.cull.bounds.values[object]);
+    float distance = getDistance(pc.cull.views.values[view].viewer, bounds);
     float allowedError = pc.cull.views.values[view].error + pc.cull.views.values[view].errorPerMetre * distance;
     float scale = getScale(mat3(pc.cull.objects.values[object].model));
 

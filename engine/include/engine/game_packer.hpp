@@ -4,6 +4,7 @@
 #include "engine/assets/asset_database.hpp"
 #include "engine/assets/asset_id.hpp"
 #include "engine/scene_programs.hpp"
+#include "engine/script/script_materials.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
 
@@ -13,6 +14,7 @@
 #include <filesystem>
 #include <future>
 #include <mutex>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -29,10 +31,12 @@ namespace vlx::engine
         size_t shaderCount{0};
         size_t brokenMaterialCount{0};
         size_t missingCount{0};
+        size_t farCellCount{0};
         uint32_t lightPlaceCount{0};
         uint64_t modelBytes{0};
         uint64_t textureBytes{0};
         uint64_t shaderBytes{0};
+        uint64_t farBytes{0};
         uint64_t lightBytes{0};
         uint64_t totalBytes{0};
         bool hasCamera{false};
@@ -58,6 +62,7 @@ namespace vlx::engine
             std::filesystem::path settings;
             std::vector<std::string> libraries;
             ProgramMaker makeProgram;
+            script::ScriptMaterials materials;
         };
 
         struct Result
@@ -87,16 +92,20 @@ namespace vlx::engine
         struct Plan;
 
         Result pack();
-        void planModels(const PackScene& scene, Plan& plan);
+        std::vector<assets::AssetId> findModels(const PackScene& scene) const;
+        void planModels(std::span<const assets::AssetId> models, Plan& plan);
         bool readModel(Model& model, float share);
         static uint32_t addTexture(Plan& plan, Texture texture);
         static void addPrograms(Plan& plan, const Model& model);
+        void makeFarVersions(const std::filesystem::path& path, const PackScene& scene);
+        void planFarVersions(const PackScene& scene, Plan& plan) const;
         void planTextures(Plan& plan);
         void measure(Texture& texture) const;
 
         bool writePrograms(const Plan& plan, PackWriter& writer, PackContents& contents);
         bool writeModels(Plan& plan, PackWriter& writer, PackContents& contents);
         bool writeTextures(const Plan& plan, PackWriter& writer, PackContents& contents);
+        bool writeFarVersions(const Plan& plan, PackWriter& writer, PackContents& contents);
         bool writeLight(const Plan& plan, PackWriter& writer, PackContents& contents);
 
         void setStep(std::string step);

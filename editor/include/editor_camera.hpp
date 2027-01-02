@@ -11,6 +11,8 @@ namespace vlx::editor
     class EditorCamera
     {
     public:
+        EditorCamera();
+
         void update(const platform::Input& input, platform::Window& window, float dt);
         void animate(float dt);
 

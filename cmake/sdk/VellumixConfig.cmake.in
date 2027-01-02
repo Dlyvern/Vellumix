@@ -9,6 +9,10 @@ function(vlx_add_game_library name)
     set(output ${CMAKE_SOURCE_DIR}/.vlxcache/scripts/$<CONFIG>)
     file(GLOB libraries ${sdk}/lib/*)
 
+    if(NOT ARGN)
+        message(FATAL_ERROR "No .cpp files found. Is there a [ or ] in the project path?")
+    endif()
+
     add_library(${name} SHARED ${ARGN} ${sdk}/library_build.cpp)
     target_compile_features(${name} PRIVATE cxx_std_20)
     target_compile_definitions(${name} PRIVATE @definitions@)

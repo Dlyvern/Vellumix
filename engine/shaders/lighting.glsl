@@ -98,7 +98,7 @@ vec3 evaluateLocalLights(Shading shading, SceneData scene, vec3 position, vec3 g
 
         vec3 arriving = shading.shinesThrough && fromBehind ? evaluateLightThrough(shading, l, illuminance) : evaluateLight(shading, l, illuminance);
         vec3 shadowNormal = shading.shinesThrough && dot(geometricNormal, l) < 0.0 ? -geometricNormal : geometricNormal;
-        result += arriving * localShadow(scene, light, position, shadowNormal);
+        result += arriving * localShadow(scene, light, leaveSurface(scene, position, shadowNormal, l), shadowNormal);
     }
 
     return result;

@@ -53,6 +53,7 @@ namespace vlx::ui
         constexpr float k_numberPadding = 6.0f;
         constexpr float k_numberHeight = 18.0f;
         constexpr float k_minFieldWidth = 64.0f;
+        constexpr float k_minRenameWidth = 120.0f;
         constexpr float k_fieldMargin = 3.0f;
 
         float measureText(const Font* font, const std::string& text)
@@ -314,7 +315,7 @@ namespace vlx::ui
         if(isOnBox(m_hoveredNumber))
             clearHover();
 
-        if(isOnBox(m_typedPin))
+        if(isOnBox(m_typedPin) || m_renamedBox == &box)
             finishTyping(false);
 
         std::erase_if(m_boxes, [&box](const auto& other) { return other.get() == &box; });
@@ -353,6 +354,16 @@ namespace vlx::ui
 
         m_selected = box;
         requestRedraw();
+    }
+
+    void NodeView::startRename(const NodeBox& box)
+    {
+        if(&box == m_renamedBox || !isRenamable(box))
+            return;
+
+        finishTyping(true);
+        m_renamedBox = &box;
+        openField(box.m_title);
     }
 
     void NodeView::showAll()
@@ -408,7 +419,7 @@ namespace vlx::ui
     math::Vec2 NodeView::getBoxSize(const NodeBox& box) const
     {
         const Font* font = getFont();
-        const size_t rows = std::max(box.m_inputs.size(), box.m_outputs.size());
+        const size_t rows = getRowCount(box);
         const float pictureHeight = box.isPictureShown() ? k_pictureSize + k_picturePadding * 2.0f : 0.0f;
         const float contentHeight = std::max(k_rowHeight * static_cast<float>(rows) + k_bottomPadding, pictureHeight);
         math::Vec2 size(std::max(k_minWidth, box.m_width), k_titleHeight + contentHeight);
@@ -422,14 +433,14 @@ namespace vlx::ui
         {
             float width = k_sidePadding * 2.0f - k_textGap + (box.isPictureShown() ? k_pictureSize + k_textGap : 0.0f);
 
-            for(const auto* pins : {&box.m_inputs, &box.m_outputs})
+            for(const bool output : {false, true})
             {
-                if(row >= pins->size())
+                const NodePin* pin = findPinInRow(box, row, output);
+
+                if(!pin)
                     continue;
 
-                const NodePin& pin = *(*pins)[row];
-
-                for(const std::string& text : {pin.m_name, getShownValue(pin)})
+                for(const std::string& text : {pin->m_name, getShownValue(*pin)})
                     width += text.empty() ? 0.0f : measureText(font, text) + k_textGap;
             }
 
@@ -532,9 +543,7 @@ namespace vlx::ui
             m_draggedBox = box;
             m_dragStart = box->m_position;
             m_grab = toPlace(position) - box->m_position;
-
-            if(isOnPicture(*box, position) || isOnColor(*box, position))
-                m_click = position;
+            m_click = position;
         }
 
         select(box);
@@ -594,8 +603,17 @@ namespace vlx::ui
             onBoxMoved(*box);
         else if(click && inside && isOnColor(*box, *click))
             openColor(*box);
-        else if(click && inside && onPictureClicked)
+        else if(click && inside && isOnPicture(*box, *click) && onPictureClicked)
             onPictureClicked(*box, getPictureCorner(*box) + math::Vec2(0.0f, k_pictureSize + k_picturePadding) * m_zoom);
+    }
+
+    void NodeView::onDoubleClick(math::Vec2 position)
+    {
+        if(!m_draggedBox || !isOnTitle(*m_draggedBox, position) || !isRenamable(*m_draggedBox))
+            return;
+
+        m_click.reset();
+        startRename(*std::exchange(m_draggedBox, nullptr));
     }
 
     void NodeView::onMouseLeave()
@@ -791,38 +809,57 @@ namespace vlx::ui
         if(!pin.m_number)
             return;
 
-        if(!m_numberField)
+        m_typedPin = &pin;
+        openField(std::format("{}", pin.m_number->value));
+    }
+
+    void NodeView::openField(const std::string& text)
+    {
+        if(!m_field)
         {
-            m_numberField = &add<RenameField>();
-            m_numberField->onFinished = [this](bool keep) { finishTyping(keep); };
+            m_field = &add<RenameField>();
+            m_field->onFinished = [this](bool keep) { finishTyping(keep); };
         }
 
-        m_typedPin = &pin;
-        m_numberField->start(std::format("{}", pin.m_number->value));
+        m_field->start(text);
         placeFields();
     }
 
     void NodeView::finishTyping(bool keep)
     {
         NodePin* pin = std::exchange(m_typedPin, nullptr);
+        const NodeBox* box = std::exchange(m_renamedBox, nullptr);
 
-        if(!pin)
+        if(!pin && !box)
             return;
 
-        const std::optional<std::string> text = m_numberField->finish();
-        const std::optional<float> value = keep && text ? readNumber(*text) : std::nullopt;
+        const std::string typed = m_field->getText();
+        const std::optional<std::string> changed = m_field->finish();
 
-        if(m_numberField->isFocused())
+        if(m_field->isFocused())
             requestFocus();
 
-        if(!value || !pin->m_number)
+        if(!keep)
             return;
 
-        NodeNumber number = *pin->m_number;
+        if(pin && changed)
+            finishNumber(*pin, *changed);
+        else if(box && typed != box->m_title)
+            onRenamed(*box, typed);
+    }
+
+    void NodeView::finishNumber(NodePin& pin, const std::string& text)
+    {
+        const std::optional<float> value = readNumber(text);
+
+        if(!value || !pin.m_number)
+            return;
+
+        NodeNumber number = *pin.m_number;
         number.value = std::clamp(*value, number.min, number.max);
 
-        if(number != pin->m_number)
-            changeNumber(*pin, number);
+        if(number != pin.m_number)
+            changeNumber(pin, number);
     }
 
     void NodeView::openColor(NodeBox& box)
@@ -857,14 +894,15 @@ namespace vlx::ui
             place(*m_swatch, area.corner, area.size);
         }
 
-        if(!m_typedPin)
+        if(!m_typedPin && !m_renamedBox)
             return;
 
         const Font* font = getFont();
-        const Area area = getValueArea(*m_typedPin);
-        const math::Vec2 size(std::max(area.size.x, k_minFieldWidth), std::ceil(font ? font->getLineHeight() : 0.0f) + k_fieldMargin * 2.0f);
+        const Area area = m_typedPin ? getValueArea(*m_typedPin) : getTitleArea(*m_renamedBox);
+        const float minWidth = m_typedPin ? k_minFieldWidth : k_minRenameWidth;
+        const math::Vec2 size(std::max(area.size.x, minWidth), std::ceil(font ? font->getLineHeight() : 0.0f) + k_fieldMargin * 2.0f);
         const math::Vec2 last = glm::max(getSize() - size, math::Vec2(0.0f));
-        place(*m_numberField, glm::round(glm::clamp(area.corner + (area.size - size) * 0.5f, math::Vec2(0.0f), last)), size);
+        place(*m_field, glm::round(glm::clamp(area.corner + (area.size - size) * 0.5f, math::Vec2(0.0f), last)), size);
     }
 
     void NodeView::select(NodeBox* box)
@@ -926,6 +964,10 @@ namespace vlx::ui
         {
             setTooltip(box->m_picture->tooltip);
         }
+        else if(isOnTitle(*box, mouse) && isRenamable(*box))
+        {
+            setTooltip("Double-click to give it a name");
+        }
     }
 
     void NodeView::clearHover()
@@ -955,11 +997,42 @@ namespace vlx::ui
         return glm::round(getBoxSize(box) * m_zoom);
     }
 
+    size_t NodeView::getRow(const NodePin& pin)
+    {
+        constexpr size_t k_pictureRows = 3;
+        static_assert(k_rowHeight * static_cast<float>(k_pictureRows) >= k_pictureSize + k_picturePadding * 2.0f, "Inputs must start below the picture");
+
+        return pin.m_row + (pin.m_box.isPictureShown() && !pin.m_output ? k_pictureRows : 0);
+    }
+
+    size_t NodeView::getRowCount(const NodeBox& box)
+    {
+        return box.m_inputs.empty() ? box.m_outputs.size() : std::max(box.m_outputs.size(), getRow(*box.m_inputs.back()) + 1);
+    }
+
+    const NodePin* NodeView::findPinInRow(const NodeBox& box, size_t row, bool output)
+    {
+        for(const auto& pin : output ? box.m_outputs : box.m_inputs)
+        {
+            if(getRow(*pin) == row)
+                return pin.get();
+        }
+
+        return nullptr;
+    }
+
     math::Vec2 NodeView::getPinCenter(const NodePin& pin) const
     {
         const float x = pin.m_output ? getShownSize(pin.m_box).x : 0.0f;
-        const float y = k_titleHeight + k_rowHeight * (static_cast<float>(pin.m_row) + 0.5f);
+        const float y = k_titleHeight + k_rowHeight * (static_cast<float>(getRow(pin)) + 0.5f);
         return getCorner(pin.m_box) + math::Vec2(x, y * m_zoom);
+    }
+
+    NodeView::Area NodeView::getTitleArea(const NodeBox& box) const
+    {
+        const float left = k_sidePadding - RenameField::k_padding;
+        const float right = box.m_picture ? k_arrowWidth : left;
+        return {getCorner(box) + math::Vec2(left * m_zoom, 0.0f), math::Vec2(getBoxSize(box).x - left - right, k_titleHeight) * m_zoom};
     }
 
     math::Vec2 NodeView::getPictureCorner(const NodeBox& box) const
@@ -976,8 +1049,8 @@ namespace vlx::ui
     NodeView::Area NodeView::getValueArea(const NodePin& pin) const
     {
         const Font* font = getFont();
-        const auto& others = pin.m_output ? pin.m_box.m_inputs : pin.m_box.m_outputs;
-        const float other = pin.m_row < others.size() ? measureText(font, others[pin.m_row]->m_name) + k_textGap : 0.0f;
+        const NodePin* otherPin = findPinInRow(pin.m_box, getRow(pin), !pin.m_output);
+        const float other = otherPin ? measureText(font, otherPin->m_name) + k_textGap : 0.0f;
 
         const float width = measureText(font, getShownValue(pin));
         const float distance = getBoxSize(pin.m_box).x - k_sidePadding - other;
@@ -1027,6 +1100,16 @@ namespace vlx::ui
     {
         const Area area = getColorArea(box);
         return onColorChanged && box.m_color && isInside(point, area.corner, area.size);
+    }
+
+    bool NodeView::isRenamable(const NodeBox& box) const
+    {
+        return onRenamed && (!canRename || canRename(box));
+    }
+
+    bool NodeView::isOnTitle(const NodeBox& box, math::Vec2 point) const
+    {
+        return isInside(point, getCorner(box), {getShownSize(box).x, k_titleHeight * m_zoom});
     }
 
     bool NodeView::isOnArrow(const NodeBox& box, math::Vec2 point) const

@@ -24,7 +24,7 @@ namespace vlx::engine
         return static_cast<size_t>(std::ranges::count_if(objects, [](const ArrangedObject& object) { return object.parentId && !object.parent; }));
     }
 
-    SceneText SceneCells::split(std::span<SceneObject> objects, const Places& places, std::optional<size_t> activeCamera)
+    SceneText SceneCells::split(std::span<SceneObject> objects, const Places& places, std::optional<size_t> activeCamera, const WorldSettings& world)
     {
         struct Cell
         {
@@ -89,6 +89,9 @@ namespace vlx::engine
 
         if(activeCamera)
             main["activeCamera"] = objects[*activeCamera].saved.id.toString();
+
+        if(world != WorldSettings{})
+            main["world"] = {{"loadDistance", world.loadDistance}, {"loadEverything", world.loadEverything}};
 
         text.main = main.dump(4);
 
@@ -213,10 +216,46 @@ namespace vlx::engine
                 arranged.activeCamera = place->second;
         }
 
+        const auto withWorld = std::ranges::find_if(parts, [](const nlohmann::json* part) { return part->contains("world"); });
+
+        if(withWorld != parts.end())
+            arranged.world = readWorld(**withWorld);
+
         if(repeatedCount > 0)
             VLX_WARN("{} objects are in the scene files twice, only the first one of each is used", repeatedCount);
 
         return arranged;
+    }
+
+    std::vector<bool> SceneCells::findSplit(const ArrangedScene& scene)
+    {
+        const size_t count = scene.objects.size();
+        std::vector<bool> hasChildren(count);
+        std::vector<bool> isSplit(count);
+
+        for(const ArrangedObject& object : scene.objects)
+        {
+            if(object.parent)
+                hasChildren[*object.parent] = true;
+        }
+
+        for(size_t i = 0; i < count; ++i)
+        {
+            const ArrangedObject& object = scene.objects[i];
+            const bool isTop = !object.parent || isSplit[*object.parent];
+            isSplit[i] = isTop && hasChildren[i] && isGroup(*object.json);
+        }
+
+        return isSplit;
+    }
+
+    WorldSettings SceneCells::readWorld(const nlohmann::json& scene)
+    {
+        const nlohmann::json& json = scene.at("world");
+        WorldSettings world;
+        world.loadDistance = json.value("loadDistance", world.loadDistance);
+        world.loadEverything = json.value("loadEverything", world.loadEverything);
+        return world;
     }
 
     ArrangedScene SceneCells::arrangeOneFile(const nlohmann::json& scene)
@@ -308,12 +347,13 @@ namespace vlx::engine
 
     bool SceneCells::isGroup(const nlohmann::json& object)
     {
-        return object.size() == object.count("name") + object.count("transform");
+        constexpr std::array k_parts{"name", "transform", "id", "parent", "order"};
+        return object.size() == static_cast<size_t>(std::ranges::count_if(k_parts, [&](const char* part) { return object.contains(part); }));
     }
 
     bool SceneCells::isAlwaysLoaded(const nlohmann::json& object)
     {
-        constexpr std::array k_components{"alwaysLoaded", "camera", "directionalLight", "fog", "lightProbes", "sky", "wind"};
+        constexpr std::array k_components{"alwaysLoaded", "camera", "directionalLight", "fog", "lightProbes", "postProcessVolume", "sky", "terrain", "terrainShape", "wind"};
         return std::ranges::any_of(k_components, [&](const char* component) { return object.contains(component); });
     }
 

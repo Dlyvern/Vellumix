@@ -1,12 +1,56 @@
 #include "script_errors_tab.hpp"
 
+#include "vellumix/platform/input.hpp"
+#include "vellumix/ui/canvas.hpp"
 #include "vellumix/ui/label.hpp"
 #include "vellumix/ui/scroll_area.hpp"
 
-#include <algorithm>
+#include <format>
+#include <utility>
 
 namespace vlx::editor
 {
+    class ScriptErrorsTab::Row : public ui::Widget
+    {
+    public:
+        void setClickable(std::function<void()> onClicked)
+        {
+            m_onClicked = std::move(onClicked);
+            setCursor(platform::CursorShape::Hand);
+        }
+
+    protected:
+        void onDraw(ui::Canvas& canvas) override
+        {
+            const ui::Theme& theme = getTheme();
+
+            if(m_hovered && m_onClicked)
+                canvas.drawRect({}, getSize(), theme.frameHovered, theme.fieldRadius);
+        }
+
+        void onMouseEnter() override
+        {
+            m_hovered = true;
+            requestRedraw();
+        }
+
+        void onMouseLeave() override
+        {
+            m_hovered = false;
+            requestRedraw();
+        }
+
+        void onMouseRelease(bool inside) override
+        {
+            if(inside && m_onClicked)
+                m_onClicked();
+        }
+
+    private:
+        std::function<void()> m_onClicked;
+        bool m_hovered{false};
+    };
+
     ScriptErrorsTab::ScriptErrorsTab(ui::DockArea& dock, ui::DockPanel& neighbour) : m_dock(dock), m_neighbour(neighbour)
     {
 
@@ -35,7 +79,7 @@ namespace vlx::editor
         area.setStretch(1.0f);
 
         ui::Widget& list = area.getContent();
-        list.setLayout({ui::Direction::Column, k_gap});
+        list.setLayout({ui::Direction::Column});
 
         for(const BuildError& error : errors)
             addError(list, error);
@@ -66,10 +110,11 @@ namespace vlx::editor
         constexpr float k_gap = 12.0f;
         constexpr float k_placeWidth = 220.0f;
 
-        const std::string tooltip = breakLines(error.text);
+        constexpr math::Vec2 k_padding{4.0f, 3.0f};
 
-        auto& row = list.add<ui::Widget>();
-        row.setLayout({ui::Direction::Row, k_gap});
+        auto& row = list.add<Row>();
+        row.setLayout({ui::Direction::Row, k_gap, k_padding});
+        row.setTooltip(breakLines(error.text));
 
         if(!error.file.empty())
         {
@@ -77,13 +122,20 @@ namespace vlx::editor
             place.setStyle(ui::TextStyle::Accent);
             place.setElide(ui::Elide::Start);
             place.setSize({k_placeWidth, 0.0f});
-            place.setTooltip(error.getPlace());
+            place.setIgnoresMouse(true);
+
+            row.setTooltip(std::format("{}\n{}\n\nClick to open this line.", error.getPlace(), breakLines(error.text)));
+            row.setClickable([this, error]
+            {
+                if(onErrorClicked)
+                    onErrorClicked(error);
+            });
         }
 
         auto& text = row.add<ui::Label>(error.text);
         text.setElide(ui::Elide::End);
         text.setStretch(1.0f);
-        text.setTooltip(tooltip);
+        text.setIgnoresMouse(true);
     }
 
     std::string ScriptErrorsTab::breakLines(std::string_view text)

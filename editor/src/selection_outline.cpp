@@ -95,7 +95,7 @@ namespace vlx::editor
         if(!m_camera || !shape)
             return false;
 
-        m_drawer->draw(commands, m_camera->getProjectionMatrix() * m_camera->getViewMatrix(), *shape);
+        m_drawer->draw(commands, {m_camera->getProjectionMatrix() * m_camera->getViewMatrix(), m_camera->getPosition()}, *shape);
         return true;
     }
 

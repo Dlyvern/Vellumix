@@ -1,5 +1,7 @@
 #include "test_input.hpp"
 
+#include "property_list.hpp"
+
 #include "vellumix/ui/action.hpp"
 #include "vellumix/ui/bitmap.hpp"
 #include "vellumix/ui/canvas.hpp"
@@ -1107,14 +1109,223 @@ namespace vlx::tests
         ui::NodeBox& upper = nodes.addBox("Upper");
         upper.setPosition({40.0f, 0.0f});
 
-        tester.drag({250.0f, 160.0f}, {250.0f, 162.0f});
+        tester.drag({250.0f, 160.0f}, {250.0f, 166.0f});
         CHECK(lower.getPosition() == math::Vec2(0.0f, 0.0f));
-        CHECK(upper.getPosition() == math::Vec2(40.0f, 2.0f));
+        CHECK(upper.getPosition() == math::Vec2(40.0f, 6.0f));
 
-        tester.drag({210.0f, 160.0f}, {210.0f, 161.0f});
-        tester.drag({250.0f, 165.0f}, {250.0f, 168.0f});
-        CHECK(lower.getPosition() == math::Vec2(0.0f, 4.0f));
-        CHECK(upper.getPosition() == math::Vec2(40.0f, 2.0f));
+        tester.drag({210.0f, 160.0f}, {210.0f, 165.0f});
+        tester.drag({250.0f, 165.0f}, {250.0f, 170.0f});
+        CHECK(lower.getPosition() == math::Vec2(0.0f, 10.0f));
+        CHECK(upper.getPosition() == math::Vec2(40.0f, 6.0f));
+    }
+
+    struct RenameTester
+    {
+        static constexpr math::Vec2 k_title{230.0f, 164.0f};
+        static constexpr math::Vec2 k_nothing{10.0f, 10.0f};
+
+        RenameTester()
+        {
+            box.addOutput("Color");
+            nodes.onRenamed = [this](const ui::NodeBox& renamed, const std::string& name)
+            {
+                CHECK(&renamed == &box);
+                names.push_back(name);
+            };
+        }
+
+        void doubleClick(math::Vec2 position)
+        {
+            tester.drag(position, position);
+            tester.drag(position, position);
+        }
+
+        UiTester tester;
+        ui::NodeView& nodes{tester.add<ui::NodeView>()};
+        ui::NodeBox& box{nodes.addBox("Color")};
+        std::vector<std::string> names;
+    };
+
+    TEST_CASE("Nodes: a double click on the title gives the box a name")
+    {
+        RenameTester test;
+
+        SUBCASE("Enter keeps it")
+        {
+            test.doubleClick(RenameTester::k_title);
+            test.tester.type(U"Fire color");
+            CHECK(test.names.empty());
+            test.tester.press(Key::Enter);
+            CHECK(test.names == std::vector<std::string>{"Fire color"});
+            CHECK(test.nodes.containsFocus());
+
+            test.tester.type(U"more");
+            test.tester.press(Key::Enter);
+            CHECK(test.names.size() == 1);
+        }
+
+        SUBCASE("a click beside it keeps it")
+        {
+            test.doubleClick(RenameTester::k_title);
+            test.tester.type(U"Fire color");
+            test.tester.drag(RenameTester::k_nothing, RenameTester::k_nothing);
+            CHECK(test.names == std::vector<std::string>{"Fire color"});
+        }
+
+        SUBCASE("Escape does not")
+        {
+            test.doubleClick(RenameTester::k_title);
+            test.tester.type(U"Fire color");
+            test.tester.press(Key::Escape);
+            test.tester.drag(RenameTester::k_nothing, RenameTester::k_nothing);
+            CHECK(test.names.empty());
+        }
+
+        SUBCASE("the same title is no name")
+        {
+            test.doubleClick(RenameTester::k_title);
+            test.tester.press(Key::Enter);
+            CHECK(test.names.empty());
+        }
+
+        SUBCASE("an empty title takes the name away")
+        {
+            test.doubleClick(RenameTester::k_title);
+            test.tester.press(Key::Delete);
+            test.tester.press(Key::Enter);
+            CHECK(test.names == std::vector<std::string>{""});
+        }
+
+        SUBCASE("a key can start it too")
+        {
+            test.nodes.startRename(test.box);
+            test.tester.type(U"Fire color");
+            test.tester.press(Key::Enter);
+            CHECK(test.names == std::vector<std::string>{"Fire color"});
+        }
+
+        SUBCASE("only on the title, and only when this box can have a name")
+        {
+            test.doubleClick(RenameTester::k_title + math::Vec2(0.0f, 40.0f));
+            test.tester.type(U"Fire color");
+            test.tester.press(Key::Enter);
+
+            test.nodes.canRename = [](const ui::NodeBox&) { return false; };
+            test.doubleClick(RenameTester::k_title);
+            test.nodes.startRename(test.box);
+            test.tester.type(U"Fire color");
+            test.tester.press(Key::Enter);
+            CHECK(test.names.empty());
+        }
+
+        SUBCASE("it is gone with its box")
+        {
+            test.doubleClick(RenameTester::k_title);
+            test.tester.type(U"Fire color");
+            test.nodes.removeBox(test.box);
+            test.tester.press(Key::Enter);
+            CHECK(test.names.empty());
+            return;
+        }
+
+        CHECK(test.box.getPosition() == math::Vec2(0.0f));
+    }
+
+    TEST_CASE("Nodes: a hand that is not quite still moves no box")
+    {
+        RenameTester test;
+        int moves = 0;
+        test.nodes.onBoxMoved = [&moves](const ui::NodeBox&) { ++moves; };
+
+        test.tester.drag(RenameTester::k_title, RenameTester::k_title + 2.0f);
+        test.tester.press(RenameTester::k_title);
+        test.tester.move(RenameTester::k_title + 30.0f);
+        test.tester.release(RenameTester::k_title + 30.0f);
+        CHECK(moves == 0);
+        CHECK(test.box.getPosition() == math::Vec2(0.0f));
+
+        test.tester.type(U"Fire color");
+        test.tester.press(Key::Enter);
+        CHECK(test.names == std::vector<std::string>{"Fire color"});
+    }
+
+    TEST_CASE("Property list: a text counts when somebody is done with it")
+    {
+        std::string value = "Fire";
+        std::vector<std::string> changes;
+
+        const auto change = [&](const std::string& text)
+        {
+            changes.push_back(text);
+            value = text == "Smoke" ? "Smoke 2" : text;
+        };
+
+        UiTester tester;
+        auto& list = tester.add<editor::PropertyList>(100.0f);
+        list.addTextField("Name", "No name", [&] { return value; }, change);
+        list.update();
+
+        tester.press(Key::Tab);
+        tester.type(U"Smoke");
+        list.update();
+        CHECK(changes.empty());
+
+        SUBCASE("Enter keeps it and shows what really came out")
+        {
+            tester.press(Key::Enter);
+            CHECK(changes == std::vector<std::string>{"Smoke"});
+
+            tester.type(U"x");
+            tester.press(Key::Enter);
+            CHECK(changes == std::vector<std::string>{"Smoke", "Smoke 2x"});
+        }
+
+        SUBCASE("a value that somebody took back is not written again")
+        {
+            tester.press(Key::Enter);
+            value = "Fire";
+            list.update();
+            list.requestFocus();
+            CHECK(changes.size() == 1);
+        }
+
+        SUBCASE("leaving it keeps it")
+        {
+            list.requestFocus();
+            CHECK(changes == std::vector<std::string>{"Smoke"});
+        }
+
+        SUBCASE("Escape does not")
+        {
+            tester.press(Key::Escape);
+            list.requestFocus();
+            CHECK(changes.empty());
+        }
+    }
+
+    TEST_CASE("Property list: a value that was changed can be brought back")
+    {
+        constexpr math::Vec2 k_arrow{386.0f, 14.0f};
+        bool isChanged = false;
+        int resets = 0;
+
+        UiTester tester;
+        auto& list = tester.add<editor::PropertyList>(100.0f);
+        list.addTextField("Name", "No name", [] { return std::string("Fire"); }, [](const std::string&) {})
+            .canReset("Back to normal", [&] { return isChanged; }, [&] { ++resets; });
+
+        list.update();
+        tester.update();
+        tester.press(k_arrow);
+        tester.release(k_arrow);
+        CHECK(resets == 0);
+
+        isChanged = true;
+        list.update();
+        tester.update();
+        tester.press(k_arrow);
+        tester.release(k_arrow);
+        CHECK(resets == 1);
     }
 
     TEST_CASE("Nodes: the arrow hides the picture and does nothing else")
@@ -1143,6 +1354,43 @@ namespace vlx::tests
         CHECK(nodes.getBoxSize(box).y == tall);
         CHECK(box.getPosition() == math::Vec2(0.0f));
         CHECK(nodes.getSelected() == nullptr);
+    }
+
+    TEST_CASE("Nodes: an input stands below the picture, without one at the top")
+    {
+        UiTester tester;
+        auto& nodes = tester.add<ui::NodeView>();
+        nodes.setWiresEditable(true);
+
+        ui::NodeBox& texture = nodes.addBox("Texture");
+        texture.setPosition({50.0f, 0.0f});
+        const ui::NodePin& place = texture.addInput("Place");
+
+        ui::NodeBox& move = nodes.addBox("Move");
+        move.setPosition({-230.0f, 0.0f});
+        const ui::NodePin& output = move.addOutput("Place");
+        nodes.onWireMoved = [&](const ui::WireMove& wire) { nodes.connect(*wire.output, *wire.newInput); };
+
+        const float plain = nodes.getBoxSize(texture).y;
+        tester.drag({100.0f, 190.0f}, {250.0f, 190.0f});
+        CHECK(nodes.isJoined(place));
+        nodes.clearWires();
+
+        texture.setPicture(ui::NodePicture{nullptr, "water.png"});
+        CHECK(nodes.getBoxSize(texture).y > plain);
+        tester.drag({100.0f, 190.0f}, {250.0f, 190.0f});
+        CHECK_FALSE(nodes.isJoined(place));
+        tester.drag({100.0f, 190.0f}, {250.0f, 262.0f});
+        CHECK(nodes.isJoined(place));
+        CHECK(nodes.isJoined(output));
+        nodes.clearWires();
+
+        for(int i = 0; i < 4; ++i)
+            texture.addOutput("Color");
+
+        CHECK(nodes.getBoxSize(texture).y == ui::NodeView::getBoxHeight(4));
+        texture.addOutput("Alpha");
+        CHECK(nodes.getBoxSize(texture).y == ui::NodeView::getBoxHeight(5));
     }
 
     TEST_CASE("Nodes: a click on the picture is told, a drag on it moves the box")

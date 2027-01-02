@@ -4,9 +4,14 @@
 #include "engine/asset_store.hpp"
 #include "engine/assets/asset_database.hpp"
 #include "engine/assets/asset_meta.hpp"
+#include "engine/assets/asset_reference.hpp"
 #include "engine/assets/model_data.hpp"
 #include "engine/assets/texture_import.hpp"
+#include "engine/components/decal.hpp"
+#include "engine/components/missing_mesh.hpp"
+#include "engine/components/own_materials.hpp"
 #include "engine/detail_level.hpp"
+#include "engine/far_world.hpp"
 #include "engine/geometry_buffer.hpp"
 #include "engine/load_progress.hpp"
 #include "engine/model_import.hpp"
@@ -34,6 +39,7 @@
 
 namespace vlx::engine
 {
+    class FarMaterials;
     class GamePack;
     class LoadBudget;
     class ModelImporter;
@@ -41,6 +47,8 @@ namespace vlx::engine
     class ModelTextures;
     class PackFile;
     class StreamedTextures;
+    class TerrainMeshes;
+    struct PlayedModels;
 
     struct Model
     {
@@ -64,6 +72,11 @@ namespace vlx::engine
         const Model* load(const std::filesystem::path& path);
         void loadInBackground(const std::filesystem::path& path);
         void loadInBackground(std::span<const assets::AssetId> ids);
+        void loadFor(std::span<const Entity> entities);
+        bool isLoadingFor(Entity entity) const;
+        void keepLoaded(std::vector<assets::AssetId> files);
+        bool isLoadingKept() const;
+        PlayedModels makePlayedModels();
         void addToScene(Scene& scene, const std::filesystem::path& path, AddedCallback onAdded = {});
         MeshId loadPrimitive(Primitive primitive);
 
@@ -82,6 +95,7 @@ namespace vlx::engine
 
         void update(const TextureNeeds& needs);
         bool isLoading() const;
+        bool isLoadingModels() const;
         void sharpenTextures();
         bool isSharpening() const;
         const TextureStreamingStats& getTextureStreamingStats() const;
@@ -97,12 +111,16 @@ namespace vlx::engine
         void freeUnused();
         void unloadAll();
 
+        FarWorld& getFarWorld();
+
         void removeOutdatedImports();
 
         LoadProgressCallback onProgress;
         std::function<void(const std::filesystem::path&)> onFailed;
 
     private:
+        static constexpr GeometrySize k_smallestBuffer{.vertices = 64 * 1024, .indexWords = 128 * 1024, .groups = 2 * 1024};
+
         enum class LoadState
         {
             Waiting,
@@ -131,10 +149,17 @@ namespace vlx::engine
         struct MeshUpload
         {
             GeometrySize waiting;
+            GeometrySize smallestBuffer{k_smallestBuffer};
             std::shared_ptr<GeometryBuffer> buffer;
             std::future<GeometryMemory> memory;
             std::optional<GeometryRange> range;
             uint64_t writtenBytes{0};
+        };
+
+        struct FarUpload
+        {
+            FarWorld::Finished finished;
+            MeshUpload upload;
         };
 
         struct NewObjects
@@ -184,6 +209,7 @@ namespace vlx::engine
         void reportSharpening();
         void report(float fraction);
 
+        bool isLoading(assets::AssetId source) const;
         LoadingModels::iterator findLoading(const std::filesystem::path& key);
         const LoadedModel* findLoaded(assets::AssetId id) const;
         LoadingModel& request(const std::filesystem::path& key);
@@ -207,16 +233,25 @@ namespace vlx::engine
         void findPlaces();
         void placeMeshes(Clock::time_point end);
         void loadOwnMaterials();
+        std::vector<assets::AssetReference> loadMaterials(components::OwnMaterials& materials);
+        bool loadMaterial(components::Decal& decal);
+        std::optional<assets::AssetReference> loadMaterial(const assets::AssetReference& file);
+        const LoadedModel* findOrLoad(const components::MissingMesh& missing);
+        void reportMissing(const assets::AssetReference& missing);
         void reportMissingMeshes();
         void countFrame();
 
         void loadNewParts(LoadBudget& budget);
         bool loadNextTexture(LoadBudget& budget);
         void streamTextures(const TextureNeeds& needs, LoadBudget& budget);
+        void updateTerrain(LoadBudget& budget);
+        void updateFarWorld(LoadBudget& budget);
+        LoadState uploadFarMesh(LoadBudget& budget);
+        GeometrySize findFarBufferSize() const;
         LoadState uploadNextMesh(const assets::PackedMesh& mesh, GeometryBuffers& buffers, MeshUpload& upload, LoadBudget& budget);
         LoadState reserveRange(const assets::PackedMesh& mesh, GeometryBuffers& buffers, MeshUpload& upload, bool waits);
         static std::optional<GeometryPlace> findPlace(const GeometrySize& mesh, const GeometrySize& waiting, GeometryBuffers& buffers);
-        static GeometrySize chooseBufferSize(const GeometrySize& mesh, const GeometrySize& waiting);
+        static GeometrySize chooseBufferSize(const GeometrySize& mesh, const MeshUpload& upload);
         bool prepareGeometry(const GeometrySize& mesh, MeshUpload& upload);
         std::shared_ptr<GeometryBuffer> createGeometry(const GeometrySize& mesh, MeshUpload& upload);
 
@@ -237,14 +272,24 @@ namespace vlx::engine
         std::unique_ptr<StreamedTextures> m_streamedTextures;
         GeometryBuffers m_modelGeometry;
         GeometryBuffers m_primitiveGeometry;
+        GeometryBuffers m_terrainGeometry;
+        GeometryBuffers m_farGeometry;
         LoadedModels m_models;
         LoadingModels m_loadingModels;
         std::deque<std::filesystem::path> m_loadingTextures;
         std::vector<std::unique_ptr<ModelReader>> m_cancelledReaders;
         std::unordered_map<Primitive, MeshId> m_primitives;
+        std::unique_ptr<TerrainMeshes> m_terrainMeshes;
+        std::optional<MeshUpload> m_terrainUpload;
+        std::unique_ptr<FarMaterials> m_farMaterials;
+        std::unique_ptr<FarWorld> m_farWorld;
+        std::optional<FarUpload> m_farUpload;
         std::vector<Scene*> m_openScenes;
+        std::vector<assets::AssetId> m_keptFiles;
         std::deque<NewObjects> m_newObjects;
         std::vector<MeshPlace> m_places;
+        std::unordered_set<assets::AssetId> m_failedModels;
+        std::unordered_set<assets::AssetId> m_reportedAssets;
         std::deque<LeavingModel> m_leavingModels;
         uint64_t m_useCounter{0};
         DetailLevel m_textureQuality{DetailLevel::Full};

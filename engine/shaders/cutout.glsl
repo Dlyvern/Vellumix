@@ -4,14 +4,23 @@
 #include "material_data.glsl"
 #include "tiled_texture.glsl"
 
-bool isCutOut(MaterialData material, vec2 uv)
+float findHoleValue(MaterialData material, vec2 uv)
 {
+#ifdef VLX_BOXES_CUT_OUT
+    return findCutOut(material, uv);
+#else
     float alpha = material.baseColorFactor.a;
 
     if(material.baseColorTexture != k_noTexture)
-        alpha *= sampleTiled(material.baseColorTexture, uv * material.repeat).a;
+        alpha *= sampleTiled(material.baseColorTexture, uv).a;
 
-    return alpha < material.alphaCutoff;
+    return alpha;
+#endif
+}
+
+bool isCutOut(MaterialData material, vec2 uv)
+{
+    return findHoleValue(material, uv * material.repeat) < material.alphaCutoff;
 }
 
 #endif

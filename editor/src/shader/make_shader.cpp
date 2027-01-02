@@ -3,6 +3,7 @@
 #include "vellumix/ui/node_view.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -23,23 +24,16 @@ namespace vlx::editor
     using engine::assets::ShaderNodeType;
     using engine::assets::SurfaceInput;
     using engine::assets::TextureContent;
-
-    enum TextureOutput : uint32_t
-    {
-        Color,
-        Red,
-        Green,
-        Blue
-    };
+    using engine::assets::TextureOutput;
 
     static ShaderEnd addTexture(ShaderGraph& graph, const AssetReference& texture, TextureContent content, TextureOutput output)
     {
         const auto same = std::ranges::find_if(graph.getNodes(), [&](const ShaderNode& node) { return node.texture == texture && node.content == content; });
 
         if(same != graph.getNodes().end())
-            return {same->id, output};
+            return {same->id, static_cast<uint32_t>(output)};
 
-        return {graph.add({.type = ShaderNodeType::Texture, .texture = texture, .content = content}), output};
+        return {graph.add({.type = ShaderNodeType::Texture, .texture = texture, .content = content}), static_cast<uint32_t>(output)};
     }
 
     static ShaderEnd addColor(ShaderGraph& graph, const math::Vec3& color)
@@ -197,6 +191,12 @@ namespace vlx::editor
             join(multiplyNumber(graph, multiplyColor(graph, texture, material.glow / glowStrength), glowStrength), SurfaceInput::Glow);
         }
 
+        if(material.surface == engine::assets::AlphaMode::Mask && material.baseColorTexture)
+            join(multiplyNumber(graph, addTexture(graph, *material.baseColorTexture, TextureContent::Color, TextureOutput::Alpha), material.color.a), SurfaceInput::CutOut);
+
+        if(material.surface == engine::assets::AlphaMode::Decal && material.baseColorTexture)
+            join(multiplyNumber(graph, addTexture(graph, *material.baseColorTexture, TextureContent::Color, TextureOutput::Alpha), material.opacity), SurfaceInput::Opacity);
+
         arrange(graph);
         return graph;
     }
@@ -206,6 +206,7 @@ namespace vlx::editor
         constexpr float k_wide = 190.0f;
         constexpr float k_narrow = 150.0f;
 
-        return type == ShaderNodeType::Texture || type == ShaderNodeType::Surface ? k_wide : k_narrow;
+        constexpr std::array k_wideBoxes{ShaderNodeType::Texture, ShaderNodeType::Surface, ShaderNodeType::Time, ShaderNodeType::MoveTexture, ShaderNodeType::Noise, ShaderNodeType::EdgeGlow};
+        return std::ranges::find(k_wideBoxes, type) == k_wideBoxes.end() ? k_narrow : k_wide;
     }
 } //namespace vlx::editor

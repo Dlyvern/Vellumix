@@ -6,6 +6,7 @@
 #include "probe_fill_result.hpp"
 #include "probe_index.hpp"
 #include "probe_light.hpp"
+#include "world_look.hpp"
 
 #include "engine/assets/asset_id.hpp"
 #include "engine/streaming/stream_queue.hpp"
@@ -19,6 +20,12 @@
 #include <string_view>
 #include <unordered_set>
 #include <vector>
+
+namespace vlx::engine::assets
+{
+    class BinaryReader;
+    class BinaryWriter;
+} //namespace vlx::engine::assets
 
 namespace vlx::engine
 {
@@ -61,6 +68,11 @@ namespace vlx::engine
         bool operator==(const ProbeFile&) const = default;
 
     private:
+        struct CellEntry;
+
+        static void writeWorld(assets::BinaryWriter& writer, const WorldLook& world);
+        static WorldLook readWorld(assets::BinaryReader& reader, bool hasCells);
+
         std::filesystem::path getBlockPath(const ProbeKind& kind, const ProbeBlock& block, std::string_view extension) const;
         FilePlace getPlace(const std::filesystem::path& file) const;
 

@@ -27,6 +27,8 @@ namespace vlx::engine
         bool subsurface{false};
         bool sways{false};
         bool translucent{false};
+        bool decal{false};
+        bool ground{false};
 
         bool operator==(const MeshLook&) const = default;
     };
@@ -37,8 +39,8 @@ struct std::hash<vlx::engine::MeshLook>
 {
     size_t operator()(const vlx::engine::MeshLook& look) const noexcept
     {
-        const uint64_t flags = uint64_t(look.masked) | uint64_t(look.subsurface) << 1 | uint64_t(look.sways) << 2 | uint64_t(look.translucent) << 3;
-        return std::hash<uint64_t>{}(uint64_t(look.program.generation) << 36 | uint64_t(look.program.index) << 4 | flags);
+        const uint64_t flags = uint64_t(look.masked) | uint64_t(look.subsurface) << 1 | uint64_t(look.sways) << 2 | uint64_t(look.translucent) << 3 | uint64_t(look.decal) << 4 | uint64_t(look.ground) << 5;
+        return std::hash<uint64_t>{}(uint64_t(look.program.generation) << 38 | uint64_t(look.program.index) << 6 | flags);
     }
 };
 
@@ -49,10 +51,10 @@ namespace vlx::engine
     public:
         LookPipelines(gpu::Device& device, const ScenePrograms& programs);
 
-        void addSolid(const MeshPipelines& pipelines);
         void addSolid(const ProgramPipelines& pipelines);
         void addTranslucent(const MeshPipelines& pipelines);
         void addTranslucent(const ProgramPipelines& pipelines);
+        void addDecal(const ProgramPipelines& pipelines);
 
         void prepareNormalLooks();
         void update();
@@ -82,6 +84,7 @@ namespace vlx::engine
             bool isReported{false};
         };
 
+        const std::vector<Set>& getSets(const MeshLook& look) const;
         gpu::GraphicsPipelineDesc makePipeline(const Set& set, const MeshLook& look) const;
         std::vector<gpu::GraphicsPipelineDesc> findMissing(const MeshLook& look, gpu::PipelinePriority priority) const;
         void removeOldLooks();
@@ -90,6 +93,7 @@ namespace vlx::engine
         const ScenePrograms& m_programs;
         std::vector<Set> m_solid;
         std::vector<Set> m_translucent;
+        std::vector<Set> m_decal;
         std::unordered_map<MeshLook, KnownLook> m_looks;
         std::vector<MaterialId> m_materialsNotReady;
         size_t m_waitingLooks{0};

@@ -1,6 +1,7 @@
 #ifndef VLX_ENGINE_RENDER_SCENE_HPP
 #define VLX_ENGINE_RENDER_SCENE_HPP
 
+#include "arrived_cells.hpp"
 #include "box_values.hpp"
 #include "detail_limit.hpp"
 #include "draw_items.hpp"
@@ -10,10 +11,11 @@
 #include "material_look.hpp"
 #include "mesh_gpu_data.hpp"
 #include "plant_leans.hpp"
-#include "scene_look.hpp"
+#include "render_decal.hpp"
 #include "scene_table.hpp"
 #include "texture_viewer.hpp"
 #include "translucent_draw.hpp"
+#include "world_look.hpp"
 
 #include "engine/asset_store.hpp"
 #include "engine/components/fog.hpp"
@@ -21,6 +23,9 @@
 #include "engine/components/own_materials.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
+#include "engine/components/terrain.hpp"
+#include "engine/material_clock.hpp"
+#include "engine/placed_meshes.hpp"
 #include "engine/scene.hpp"
 #include "engine/texture_needs.hpp"
 
@@ -34,6 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -43,12 +49,19 @@ namespace vlx::engine
     struct RenderObject
     {
         EntityId entity;
+        PlacedId placed;
         MeshId mesh;
         uint32_t firstItem{0};
         uint32_t itemCount{0};
+        std::optional<CellPlace> cell;
+        bool isGround{false};
+        uint32_t steepMaterial{GroundGpuData::k_noMaterial};
+        float steepAngle{0.0f};
 
-        bool exists() const { return entity.valid(); }
-        bool shows(const RenderObject& other) const { return entity == other.entity && mesh == other.mesh; }
+        bool hasSteepMaterial() const { return steepMaterial != GroundGpuData::k_noMaterial; }
+        bool isPlaced() const { return placed.valid(); }
+        bool exists() const { return entity.valid() || isPlaced(); }
+        bool shows(const RenderObject& other) const { return entity == other.entity && placed == other.placed && mesh == other.mesh; }
     };
 
     struct LightBlockers
@@ -92,22 +105,29 @@ namespace vlx::engine
         struct Changes
         {
             std::span<const math::AABB> objects;
+            std::span<const math::AABB> streamed;
             std::span<const math::AABB> textures;
         };
 
         RenderScene(gpu::Device& device, LookPipelines& looks);
 
-        void advanceWind(float seconds);
+        void advance(float seconds);
         void prepareLooks(Scene& scene, const AssetStore& assets);
         bool prepareMesh(MeshId mesh, Scene* scene, const AssetStore& assets);
         bool prepareMaterial(MaterialId material, Scene* scene, const AssetStore& assets);
-        void gather(Scene& scene, const AssetStore& assets, float emissiveStrength);
+        void gather(Scene& scene, const AssetStore& assets, PlacedMeshes* placed, float emissiveStrength);
         bool isHoldingBack() const;
         bool upload(gpu::CommandList& commands, PlantLeans& plantLeans);
 
         Changes findChanges();
         const std::optional<math::AABB>& findSceneBounds();
-        SceneLook makeLook(const AssetStore& assets) const;
+        WorldLook makeLook(const AssetStore& assets) const;
+        WorldLook::Cells makeNewLooks(const AssetStore& assets) const;
+        const WorldLook::Cells& getLeftLooks() const;
+        void updateCells(Scene& scene);
+        bool hasAllCells() const;
+        const PresentCells* getPresentCells() const;
+        const ArrivedCells& getArrivedCells() const;
         void findTextureNeeds(const TextureViewer& viewer, TextureNeeds& needs);
         LightBlockers countLightBlockers(const math::Vec3& viewer, float viewDistance, const DetailLimit& detail) const;
         void findTranslucent(const math::Frustum& frustum, const DetailLimit& detail, std::vector<TranslucentDraw>& draws) const;
@@ -115,10 +135,12 @@ namespace vlx::engine
 
         uint32_t getObjectCount() const;
         std::span<const RenderLight> getLights() const;
+        std::span<const RenderDecal> getDecals() const;
         const RenderSun& getSun() const;
         const components::Sky& getSky() const;
         const std::optional<components::LightProbes>& getLightProbes() const;
         const std::optional<components::Fog>& getFog() const;
+        const GroundGpuData& getGround() const;
 
         std::span<const DrawBatch> getBatches() const;
         uint32_t getItemCount() const;
@@ -133,16 +155,22 @@ namespace vlx::engine
         uint64_t getWindRevision() const;
         uint64_t getPlantRevision() const;
         bool hasPlants(const math::Frustum& area) const;
+        bool hasMovingHoles() const;
+        bool hasMovingHoles(const math::Frustum& area) const;
+        std::optional<uint32_t> findObject(EntityId entity) const;
         std::optional<uint32_t> findPlant(EntityId entity) const;
+        std::optional<uint32_t> findMaterialIndex(MaterialId material) const;
         math::AABB getMovingBounds(uint32_t object) const;
 
         uint64_t getObjectsAddress() const;
         uint64_t getPreviousObjectsAddress() const;
         uint64_t getMaterialsAddress() const;
         uint64_t getBoxValuesAddress() const;
+        float getMaterialTime() const;
         uint64_t getBoundsAddress() const;
         uint64_t getItemsAddress() const;
         uint64_t getLevelsAddress() const;
+        uint64_t getOwnBoundsAddress() const;
         uint64_t getInstancesAddress() const;
         uint64_t getItemGroupsAddress() const;
         uint64_t getWindAddress() const;
@@ -175,6 +203,7 @@ namespace vlx::engine
         struct GatheredFrom
         {
             const Scene* scene{nullptr};
+            const PlacedMeshes* placed{nullptr};
             uint64_t meshRevision{0};
             float emissiveStrength{0.0f};
             bool hasWind{false};
@@ -200,6 +229,7 @@ namespace vlx::engine
             MaterialLook look;
             ProgramId program;
             bool hasRoughnessBox{false};
+            bool hasMovingHoles{false};
             BoxValues::Range boxValues;
         };
 
@@ -233,10 +263,29 @@ namespace vlx::engine
             bool isMoved{false};
             bool isOutdated{false};
             bool isWaiting{false};
+            bool isHidden{false};
+        };
+
+        struct PlacedLink
+        {
+            PlacedId id;
+            uint32_t object{k_noObject};
+            bool isOutdated{false};
+            bool isWaiting{false};
+        };
+
+        struct Source
+        {
+            RenderObject object;
+            math::Mat4 model{1.0f};
+            const components::OwnMaterials* ownMaterials{nullptr};
+            const components::Terrain* terrain{nullptr};
+            bool receivesDecals{true};
+            bool canSway{true};
         };
 
         static math::Mat4 getModelMatrix(Entity entity, KnownParent& parent);
-        static ObjectGpuData makeObjectData(const math::Mat4& model, const Mesh& mesh, const math::AABB& bounds, bool isPlant);
+        static ObjectGpuData makeObjectData(const math::Mat4& model, const Mesh& mesh, const math::AABB& bounds, bool isPlant, bool receivesDecals);
 
         static bool isPlant(const ObjectGpuData& data);
         static bool isSamePlant(const ObjectGpuData& a, const ObjectGpuData& b);
@@ -252,39 +301,57 @@ namespace vlx::engine
         void findNewMaterials(const AssetStore& assets);
         void applyNewMaterials();
         void markOutdated(EntityId entity);
+        void markOutdated(PlacedId placed);
+        void findOutdatedPlaced(const AssetStore& assets);
         void findMovedObjects(Scene& scene);
         void moveObject(Entity entity, uint32_t object, const AssetStore& assets, KnownParent& parent);
         void remakeObject(Entity entity, const AssetStore& assets, KnownParent& parent);
+        void remakePlaced(PlacedId id, const AssetStore& assets);
+        void fillItems(const Source& source, const Mesh& mesh, uint32_t object, const AssetStore& assets);
         void regroupObject(uint32_t object);
         void removeObject(uint32_t object);
         void removeItems(uint32_t object);
         void removeLastHoles();
         void markObject(uint32_t object);
+        void addChange(const RenderObject& object, const math::AABB& bounds);
+        bool isStreamed(const RenderObject& object) const;
         void checkTransforms(Scene& scene);
         EntityLink& getLink(EntityId entity);
+        PlacedLink& getLink(PlacedId placed);
+        uint32_t& getNumber(const RenderObject& object);
 
         void gatherObjects(Scene& scene, const AssetStore& assets);
         void placeObjects(Scene& scene, const AssetStore& assets);
         void findOutdatedData();
         void trackObjects();
-        uint32_t findPreviousObject(EntityId entity) const;
+        uint32_t findPreviousObject(const RenderObject& object) const;
+        uint32_t findCurrentObject(const RenderObject& object) const;
 
         static MeshLook makeMeshLook(const Mesh& mesh, const MaterialKind& kind, ProgramId program, bool hasWind);
         bool prepareMesh(const Mesh& mesh, const components::OwnMaterials* ownMaterials, bool sways, const AssetStore& assets);
         bool willSway(Scene& scene);
-        bool isReadyToShow(Entity entity, const Mesh& mesh, const AssetStore& assets);
-        ProgramId chooseProgram(EntityId entity, const MeshLook& look, MaterialId material);
-        void waitForLook(EntityId entity);
+        const components::OwnMaterials* findOwnMaterials(Entity entity) const;
+        Source makeSource(Entity entity, MeshId mesh, KnownParent& parent) const;
+        static Source makeSource(PlacedId id, const PlacedMesh& placed);
+        bool isReadyToShow(const Mesh& mesh, const components::OwnMaterials* ownMaterials, bool canSway, const AssetStore& assets);
+        ProgramId chooseProgram(const RenderObject& object, const MeshLook& look, MaterialId material);
+        void waitForLook(const RenderObject& object);
 
         uint32_t takeObject();
         uint32_t takeItems(uint32_t count);
-        void fillObject(Entity entity, const Mesh& mesh, uint32_t firstItem, const AssetStore& assets, KnownParent& parent);
+        void fillObject(const Source& source, const Mesh& mesh, uint32_t firstItem, const AssetStore& assets);
 
         void markItems();
         bool uploadItems(gpu::CommandList& commands);
 
+        static float getSteepAngle(const components::Terrain& terrain);
+        void findSteepMaterial(const Source& source, uint32_t object, const AssetStore& assets);
+        void gatherGround(Scene& scene);
         void gatherSun(Scene& scene);
         void gatherLights(Scene& scene);
+        void gatherDecals(Scene& scene, const AssetStore& assets);
+        void markNewMaterials(size_t firstNew);
+        void addDecalNeeds(const TextureViewer& viewer, TextureNeeds& needs) const;
         template<typename Component>
         static std::optional<Component> findFirst(Scene& scene, const char* name, bool& warnedExtra);
 
@@ -296,13 +363,18 @@ namespace vlx::engine
         void setMaterial(const NewMaterial& material);
         static MaterialLook makeMaterialLook(const Material& material, const SceneProgram* program, const MaterialGpuData& data, const AssetStore& assets);
 
-        bool looksTheSame(size_t object) const;
-        bool usesSameTextures(size_t object) const;
+        bool looksTheSame(size_t object, size_t previous) const;
+        bool usesSameTextures(size_t object, size_t previous) const;
+        WorldLook::Cells makeLooks(const std::set<CellPlace>& cells, const AssetStore& assets) const;
+        std::optional<SceneLook::Object> makeObjectLook(size_t object, const AssetStore& assets) const;
+        static std::set<CellPlace> findCells(Scene& scene, std::span<const EntityId> entities);
         float getScale(size_t object) const;
 
         LookPipelines& m_looks;
         uint64_t m_lookRevision{0};
         std::vector<EntityId> m_waitingEntities;
+        std::vector<PlacedId> m_waitingPlaced;
+        bool m_hasHiddenObjects{false};
         GatheredFrom m_gatheredFrom;
         uint64_t m_assetRevision{0};
         uint64_t m_swapRevision{0};
@@ -314,15 +386,25 @@ namespace vlx::engine
         std::vector<components::StaticMesh> m_knownMeshes;
         std::vector<EntityLink> m_links;
         std::vector<EntityLink> m_previousLinks;
+        PlacedMeshes* m_placed{nullptr};
+        uint64_t m_placedRevision{0};
+        std::vector<PlacedLink> m_placedLinks;
+        std::vector<PlacedLink> m_previousPlacedLinks;
         std::vector<Entity> m_movedFamily;
         std::vector<uint32_t> m_movedObjects;
         std::vector<uint32_t> m_removedObjects;
         std::vector<EntityId> m_outdatedEntities;
-        std::vector<Entity> m_meshEntities;
+        std::vector<PlacedId> m_outdatedPlaced;
+        std::vector<RenderObject> m_shownObjects;
         std::vector<uint32_t> m_newItems;
         std::vector<uint32_t> m_freeObjects;
         std::unordered_map<uint32_t, std::vector<uint32_t>> m_freeItems;
         uint32_t m_objectCount{0};
+        const PresentCells* m_presentCells{nullptr};
+        ArrivedCells m_arrivedCells;
+        WorldLook::Cells m_leftLooks;
+        uint64_t m_cellRevision{0};
+        uint64_t m_cellAssignment{0};
         size_t m_nextCheck{0};
         size_t m_nextNeed{0};
 
@@ -357,17 +439,22 @@ namespace vlx::engine
         SceneTable m_boundsTable;
         SceneTable m_itemTable;
         SceneTable m_levelTable;
+        SceneTable m_ownBoundsTable;
         SceneTable m_instanceTable;
         SceneTable m_itemGroupTable;
         std::vector<math::AABB> m_changes;
+        std::vector<math::AABB> m_streamedChanges;
         std::vector<math::AABB> m_textureChanges;
         std::vector<RenderLight> m_lights;
+        std::vector<RenderDecal> m_decals;
         RenderSun m_sun;
         components::Sky m_sky;
         std::optional<components::LightProbes> m_lightProbes;
         std::optional<components::Fog> m_fog;
+        GroundGpuData m_ground;
         WindGpuData m_wind;
         float m_windTime{0.0f};
+        MaterialClock m_materialClock;
         math::Vec2 m_gustOffset{0.0f};
         uint64_t m_windRevision{0};
         uint64_t m_plantRevision{0};
@@ -379,6 +466,7 @@ namespace vlx::engine
         uint64_t m_boundsAddress{0};
         uint64_t m_itemsAddress{0};
         uint64_t m_levelsAddress{0};
+        uint64_t m_ownBoundsAddress{0};
         uint64_t m_instancesAddress{0};
         uint64_t m_itemGroupsAddress{0};
         uint64_t m_windAddress{0};

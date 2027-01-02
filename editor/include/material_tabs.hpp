@@ -75,6 +75,7 @@ namespace vlx::editor
         void answer();
         void askToTurnNormal(MaterialView& view);
         bool save(MaterialView& view);
+        void refreshChildren(const std::filesystem::path& parent);
 
         void updateCurrent();
         void updateRenderer();

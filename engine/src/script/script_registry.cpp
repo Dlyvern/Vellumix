@@ -33,6 +33,24 @@ namespace vlx::engine::script
         return names;
     }
 
+    void ScriptRegistry::addMaterial(std::string name, std::string file)
+    {
+        const auto [it, inserted] = m_materials.try_emplace(std::move(name), Material{std::move(file), m_owner});
+
+        if(!inserted)
+            VLX_ERROR("Material \"{}\" is already registered", it->first);
+    }
+
+    std::map<std::string, std::string> ScriptRegistry::getMaterials() const
+    {
+        std::map<std::string, std::string> materials;
+
+        for(const auto& [name, material] : m_materials)
+            materials.emplace(name, material.file);
+
+        return materials;
+    }
+
     void ScriptRegistry::addFactory(std::string name, Factory factory)
     {
         const auto [it, inserted] = m_entries.try_emplace(std::move(name), Entry{std::move(factory), m_owner});
@@ -49,6 +67,7 @@ namespace vlx::engine::script
     void ScriptRegistry::removeOwner(const void* owner)
     {
         std::erase_if(m_entries, [owner](const auto& entry) { return entry.second.owner == owner; });
+        std::erase_if(m_materials, [owner](const auto& material) { return material.second.owner == owner; });
     }
 
 } //namespace vlx::engine::script

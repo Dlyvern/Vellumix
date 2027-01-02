@@ -4,6 +4,7 @@
 #include "engine/assets/asset_id.hpp"
 #include "engine/assets/asset_meta.hpp"
 #include "engine/assets/asset_reference.hpp"
+#include "engine/assets/material_path.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace vlx::engine::assets
 {
@@ -28,6 +30,10 @@ namespace vlx::engine::assets
         uint64_t getRevision() const;
         const std::filesystem::path& getRoot() const;
         std::filesystem::path getCacheDirectory() const;
+
+        MaterialPath getMaterialPath(const std::filesystem::path& material) const;
+        std::vector<std::filesystem::path> findChildMaterials(const std::filesystem::path& parent) const;
+        bool isChildMaterial(const std::filesystem::path& material) const;
 
         std::optional<std::filesystem::path> findTexture(const std::filesystem::path& path) const;
         std::optional<AssetId> getOrCreateTextureId(const std::filesystem::path& texture);
@@ -65,6 +71,7 @@ namespace vlx::engine::assets
         uint64_t m_revision{0};
         std::unordered_map<AssetId, std::filesystem::path> m_paths;
         std::unordered_map<std::filesystem::path, AssetId> m_ids;
+        std::unordered_map<std::filesystem::path, AssetReference> m_materialParents;
         std::unordered_map<std::string, Texture> m_textures;
     };
 } //namespace vlx::engine::assets

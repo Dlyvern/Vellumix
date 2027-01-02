@@ -13,6 +13,8 @@ layout(location = 0) out vec2 outUv;
 layout(location = 1) out vec3 outNow;
 layout(location = 2) out vec3 outBefore;
 layout(location = 3) flat out uint outMaterialIndex;
+layout(location = 4) out vec3 outNormal;
+layout(location = 5) out vec3 outWorldPosition;
 
 invariant gl_Position;
 
@@ -36,4 +38,6 @@ void main()
     outNow = (pc.motion.viewProjection * moved.position).xyw;
     outBefore = (pc.motion.previousViewProjection * moved.previousPosition).xyw;
     outMaterialIndex = instance.materialIndex;
+    outNormal = moved.normal;
+    outWorldPosition = moved.position.xyz;
 }

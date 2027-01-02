@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <utility>
 
 namespace vlx::engine
 {
@@ -11,9 +12,8 @@ namespace vlx::engine
     {
         constexpr float k_depthBias = -2.0f;
 
-        auto objectMotion = std::unique_ptr<ObjectMotion>(new ObjectMotion());
-
-        gpu::GraphicsPipelineDesc& opaque = objectMotion->m_pipelines.opaque;
+        MeshPipelines pipelines;
+        gpu::GraphicsPipelineDesc& opaque = pipelines.opaque;
         opaque = makeMeshPipeline();
         opaque.vertexShader = gpu::loadShader("object_motion.vert");
         opaque.fragmentShader = gpu::loadShader("object_motion.frag");
@@ -25,11 +25,12 @@ namespace vlx::engine
         if(opaque.vertexShader.empty() || opaque.fragmentShader.empty())
             return nullptr;
 
-        gpu::GraphicsPipelineDesc& masked = objectMotion->m_pipelines.masked;
-        masked = opaque;
-        masked.constants = {{k_alphaMaskConstant, 1}};
+        pipelines.masked = opaque;
+        pipelines.masked.constants = {{k_alphaMaskConstant, 1}};
+        pipelines.addSwaying();
 
-        objectMotion->m_pipelines.addSwaying();
+        auto objectMotion = std::unique_ptr<ObjectMotion>(new ObjectMotion());
+        objectMotion->m_pipelines = {std::move(pipelines), &SceneProgram::cutOutMotion};
         return objectMotion;
     }
 
@@ -58,8 +59,10 @@ namespace vlx::engine
         return memory.deviceAddress;
     }
 
-    void ObjectMotion::draw(gpu::CommandList& commands, const RenderScene& scene, const GpuDrawList& drawList, uint32_t view, const math::Mat4& jitteredViewProjection) const
+    void ObjectMotion::draw(gpu::CommandList& commands, const RenderScene& scene, const ScenePrograms& programs, const GpuDrawList& drawList, uint32_t view, const math::Mat4& jitteredViewProjection)
     {
+        m_pipelines.update(scene.getBatches(), programs);
+
         if(const uint64_t data = writeData(commands, scene); data != 0)
             drawList.record(commands, scene, view, jitteredViewProjection, m_pipelines, data);
     }

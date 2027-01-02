@@ -7,8 +7,8 @@
 
 #include "translucent.glsl"
 
-layout(location = 4) in vec3 inNow;
-layout(location = 5) in vec3 inBefore;
+layout(location = 5) in vec3 inNow;
+layout(location = 6) in vec3 inBefore;
 
 layout(location = 0) out vec4 outMotion;
 layout(location = 1) out vec4 outDepth;

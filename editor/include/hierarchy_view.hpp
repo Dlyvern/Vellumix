@@ -42,11 +42,15 @@ namespace vlx::editor
         void addTree();
         void addMenus();
         void addCreateItems(ui::Menu& menu, bool asChild);
+        void addTerrainItems(ui::Menu& menu);
 
         void updateFilter();
         void updateFooter();
 
         void createEntity(engine::Primitive primitive, engine::Entity parent);
+        void createTerrain();
+        void createTerrainShape();
+        engine::Entity findTerrain() const;
         void moveItems(const std::vector<ui::TreeItem*>& items);
         void rename(ui::TreeItem& item);
         void removeSelected();

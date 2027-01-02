@@ -29,10 +29,13 @@ namespace vlx::engine::script
             addFactory(std::move(name), []() -> std::unique_ptr<Script> { return std::make_unique<T>(); });
         }
 
+        void addMaterial(std::string name, std::string file);
+
         std::unique_ptr<Script> create(std::string_view name) const;
 
         bool has(std::string_view name) const;
         std::vector<std::string> getNames() const;
+        std::map<std::string, std::string> getMaterials() const;
 
     private:
         friend class engine::GameLibraries;
@@ -45,11 +48,18 @@ namespace vlx::engine::script
             const void* owner{nullptr};
         };
 
+        struct Material
+        {
+            std::string file;
+            const void* owner{nullptr};
+        };
+
         void addFactory(std::string name, Factory factory);
         void setOwner(const void* owner);
         void removeOwner(const void* owner);
 
         std::map<std::string, Entry, std::less<>> m_entries;
+        std::map<std::string, Material> m_materials;
         const void* m_owner{nullptr};
     };
 

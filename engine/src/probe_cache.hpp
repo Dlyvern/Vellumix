@@ -46,7 +46,7 @@ namespace vlx::engine
         void add(const ProbeBlock& block, std::vector<Pictures> places, double time);
         void store(const ProbeCell& cell, const math::Vec3& position, double lookTime, double useTime, std::span<const uint32_t> words);
         void storeLight(const ProbeCell& cell, const math::Vec3& position, const ProbeLight& light, double time, bool isPhotoSaved);
-        void forget(const math::AABB& area, float fineSpacing);
+        std::vector<Pictures> forget(const math::AABB& area, float fineSpacing);
         bool makeRoom(uint64_t bytes, double usedBefore, bool losesNew);
 
         const Pictures* use(const ProbeCell& cell, double time);
@@ -84,7 +84,7 @@ namespace vlx::engine
 
         static uint64_t getBytes(const Pictures& pictures);
         Block& getBlock(const ProbeBlock& block);
-        void change(Block& block, uint32_t index, Pictures pictures);
+        Pictures change(Block& block, uint32_t index, Pictures pictures);
         void remove(Blocks::iterator block);
 
         Blocks m_blocks;

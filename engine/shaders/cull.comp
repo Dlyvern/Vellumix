@@ -48,6 +48,30 @@ Bounds bendBounds(Bounds bounds, uint object)
     return bounds;
 }
 
+Bounds getOwnBounds(Item item, uint object)
+{
+    Bounds bounds = pc.cull.ownBounds.values[item.ownBounds];
+    mat4 model = pc.cull.objects.values[object].model;
+
+    vec3 minimum = vec3(bounds.minimum[0], bounds.minimum[1], bounds.minimum[2]);
+    vec3 maximum = vec3(bounds.maximum[0], bounds.maximum[1], bounds.maximum[2]);
+    vec3 halfSize = (maximum - minimum) * 0.5;
+    vec3 center = (model * vec4((minimum + maximum) * 0.5, 1.0)).xyz;
+    vec3 reach = abs(model[0].xyz) * halfSize.x + abs(model[1].xyz) * halfSize.y + abs(model[2].xyz) * halfSize.z;
+
+    minimum = center - reach;
+    maximum = center + reach;
+    return Bounds(float[3](minimum.x, minimum.y, minimum.z), float[3](maximum.x, maximum.y, maximum.z));
+}
+
+bool isSeen(uint view, Item item, uint object, Bounds bounds)
+{
+    if(sways(item))
+        bounds = bendBounds(bounds, object);
+
+    return isVisible(view, bounds) && isShadowSeen(view, bounds);
+}
+
 void main()
 {
     uint group = gl_WorkGroupID.x;
@@ -70,17 +94,19 @@ void main()
     uint drawFilter = pc.cull.views.values[view].drawFilter;
     Bounds bounds = pc.cull.bounds.values[object];
 
-    if(sways(item))
-        bounds = bendBounds(bounds, object);
-
-    if(item.levelCount > 0u && isVisible(view, bounds) && isShadowSeen(view, bounds) && (drawFilter != k_onlyMovedObjects || sways(item) || hasMoved(object)))
+    if(item.levelCount > 0u && isSeen(view, item, object, bounds) && (drawFilter != k_onlyMovedObjects || sways(item) || hasMoved(object)))
     {
+        bool hasOwnBounds = item.ownBounds != k_noBounds;
+
         if((item.flags & k_startsObject) != 0u)
             atomicAdd(s_objects, 1u);
 
-        if((item.flags & k_translucent) == 0u)
+        if(hasOwnBounds)
+            bounds = getOwnBounds(item, object);
+
+        if((item.flags & k_translucent) == 0u && (!hasOwnBounds || isSeen(view, item, object, bounds)))
         {
-            uint level = chooseLevel(view, item, object);
+            uint level = chooseLevel(view, item, object, bounds);
 
             pc.cull.itemLevels.values[view * pc.cull.itemCount + index] = level;
             atomicOr(s_mask[slot / 32u], 1u << (slot % 32u));

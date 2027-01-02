@@ -2,7 +2,7 @@
 #define VLX_STATIC_MESH_GLSL
 
 #include "bindless.glsl"
-#include "cutout.glsl"
+#include "ground_steps.glsl"
 #include "lighting.glsl"
 #include "material_data.glsl"
 #include "octahedral.glsl"
@@ -16,6 +16,7 @@ layout(location = 0) in vec2 inUv;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec3 inWorldPosition;
 layout(location = 3) flat in uint inMaterialIndex;
+layout(location = 4) flat in uint inObjectFlags;
 
 layout(push_constant) uniform PushConstants
 {
@@ -32,6 +33,8 @@ layout(push_constant) uniform PushConstants
 
 const float k_maxColor = 65000.0;
 
+float textureBiasShare = 1.0;
+
 struct MeshSurface
 {
     Surface surface;
@@ -39,9 +42,15 @@ struct MeshSurface
     float opacity;
 };
 
-vec4 sampleMaterialTexture(uint index, vec2 uv)
+vec4 sampleMaterialTexture(uint index, vec2 uv, float repeat)
 {
-    return sampleTiled(index, uv, pc.scene.textureBias);
+    if(k_ground)
+    {
+        float pixelSize = exp2(pc.scene.textureBias * textureBiasShare) * repeat;
+        return sampleTiled(index, uv, groundStepX * pixelSize, groundStepY * pixelSize);
+    }
+
+    return sampleTiled(index, uv, pc.scene.textureBias * textureBiasShare);
 }
 
 uvec2 findBoxValues()
@@ -49,32 +58,37 @@ uvec2 findBoxValues()
     return pc.scene.boxValues;
 }
 
+float findMaterialTime()
+{
+    return pc.scene.materialTime;
+}
+
 float findBrightestGlow()
 {
     return k_maxColor / pc.scene.exposure;
 }
 
+float findFacing()
+{
+    return abs(dot(normalize(inNormal), normalize(pc.scene.cameraPosition - inWorldPosition)));
+}
+
+float findUvStep(vec2 uv)
+{
+    if(k_ground)
+        return exp2(pc.scene.textureBias * textureBiasShare) * max(length(groundStepX), length(groundStepY));
+
+    return exp2(pc.scene.textureBias * textureBiasShare) * max(length(dFdx(uv)), length(dFdy(uv)));
+}
+
 #include "material_inputs.glsl"
+#include "cutout.glsl"
+#include "ground.glsl"
+#include "normal_map.glsl"
 
 vec3 applyNormalMap(vec3 n, vec3 sampled)
 {
-    vec3 dpdx = dFdx(inWorldPosition);
-    vec3 dpdy = dFdy(inWorldPosition);
-    vec2 duvdx = dFdx(inUv);
-    vec2 duvdy = dFdy(inUv);
-
-    vec3 dpdyPerp = cross(dpdy, n);
-    vec3 dpdxPerp = cross(n, dpdx);
-    vec3 t = dpdyPerp * duvdx.x + dpdxPerp * duvdy.x;
-    vec3 b = dpdyPerp * duvdx.y + dpdxPerp * duvdy.y;
-
-    float lengthSquared = max(dot(t, t), dot(b, b));
-
-    if(lengthSquared <= 0.0)
-        return n;
-
-    float scale = inversesqrt(lengthSquared);
-    return normalize(mat3(t * scale, b * scale, n) * sampled);
+    return applyNormalMap(n, sampled, dFdx(inWorldPosition), dFdy(inWorldPosition), dFdx(inUv), dFdy(inUv));
 }
 
 float contactShadow()
@@ -125,20 +139,51 @@ SoftSurface makeSoftSurface(Surface surface, Shading shading)
     return soft;
 }
 
+bool isHole(MaterialData material)
+{
+#ifdef VLX_BOXES_CUT_OUT
+    const float k_margin = 0.001;
+#else
+    const float k_margin = 0.0;
+#endif
+
+    textureBiasShare = 0.0;
+    float value = findHoleValue(material, inUv * material.repeat);
+    textureBiasShare = 1.0;
+
+    return value < material.alphaCutoff - k_margin;
+}
+
 MeshSurface loadMeshSurface()
 {
     MaterialData material = pc.materials.items[inMaterialIndex];
 
-    if(k_alphaMask && isCutOut(material, inUv))
+    if(k_ground)
+        setGroundSteps(dFdx(inUv) * material.repeat, dFdy(inUv) * material.repeat);
+
+    if(k_alphaMask && isHole(material))
         discard;
 
-    MaterialInputs inputs = loadMaterialInputs(material, inUv * material.repeat);
     vec3 geometricNormal = normalize(inNormal);
 
     if(!gl_FrontFacing)
         geometricNormal = -geometricNormal;
 
-    vec3 n = inputs.hasNormal ? applyNormalMap(geometricNormal, inputs.normal) : geometricNormal;
+    MaterialInputs inputs;
+    vec3 n = geometricNormal;
+
+    if(k_ground)
+    {
+        inputs = loadGroundInputs(pc.materials, inMaterialIndex, pc.scene.ground, inWorldPosition, geometricNormal, inUv);
+        n = inputs.normal;
+    }
+    else
+    {
+        inputs = loadMaterialInputs(material, inUv * material.repeat);
+
+        if(inputs.hasNormal)
+            n = applyNormalMap(geometricNormal, inputs.normal);
+    }
 
     Surface surface;
     surface.albedo = inputs.baseColor;

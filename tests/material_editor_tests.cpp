@@ -133,6 +133,34 @@ namespace vlx::tests
         CHECK(hasWire(textured, {MaterialNode::BaseColorTexture, "Alpha", MaterialNode::Surface, "Cut-out"}));
     }
 
+    TEST_CASE("Material graph: the alpha of the color texture gives a decal its shape")
+    {
+        MaterialFile material = makeTextured();
+        material.surface = AlphaMode::Decal;
+        material.opacity = 0.8f;
+        material.subsurface = 0.5f;
+
+        const MaterialGraph decal = MaterialGraph::make(material, false);
+        CHECK(hasWire(decal, {MaterialNode::BaseColorTexture, "Alpha", MaterialNode::Surface, "Opacity"}));
+        CHECK_FALSE(hasWire(decal, {MaterialNode::BaseColorTexture, "Alpha", MaterialNode::Surface, "Cut-out"}));
+        CHECK(findInput(decal, "Opacity").value == "\xC3\x97 0.80");
+        CHECK_FALSE(findInput(decal, "Glow").enabled);
+        CHECK_FALSE(findInput(decal, "Subsurface").enabled);
+
+        material.glow = math::Vec3(2.0f);
+        material.glowTexture = AssetReference{{}, "wood/glow.png"};
+        CHECK_FALSE(MaterialGraph::make(material, false).isJoined(MaterialNode::Surface, "Glow"));
+
+        material.decalChanges.glow = true;
+        const MaterialGraph neon = MaterialGraph::make(material, false);
+        CHECK(findInput(neon, "Glow").enabled);
+        CHECK(findInput(neon, "Glow").value == "\xC3\x97 2.00");
+        CHECK(hasWire(neon, {MaterialNode::GlowTexture, "Color", MaterialNode::Surface, "Glow"}));
+
+        material.baseColorTexture.reset();
+        CHECK(findInput(MaterialGraph::make(material, false), "Opacity").value == "0.80");
+    }
+
     TEST_CASE("Material document: a drag is one step back, and saving takes the mark away")
     {
         const TestFolder folder;
@@ -215,16 +243,24 @@ namespace vlx::tests
         }
     }
 
-    TEST_CASE("Surface numbers: only glass uses the opacity")
+    TEST_CASE("Surface numbers: only glass and decals use the opacity, and a decal glows only when it is switched on")
     {
         MaterialFile material;
 
-        for(const AlphaMode surface : {AlphaMode::Opaque, AlphaMode::Mask, AlphaMode::Translucent})
+        for(const AlphaMode surface : {AlphaMode::Opaque, AlphaMode::Mask, AlphaMode::Translucent, AlphaMode::Decal})
         {
+            const bool isDecal = surface == AlphaMode::Decal;
             material.surface = surface;
-            CHECK(editor::isSurfaceInputUsed(material, SurfaceInput::Opacity) == (surface == AlphaMode::Translucent));
+            CHECK(editor::isSurfaceInputUsed(material, SurfaceInput::Opacity) == (isDecal || surface == AlphaMode::Translucent));
+            CHECK(editor::isSurfaceInputUsed(material, SurfaceInput::CutOut) == (surface == AlphaMode::Mask));
             CHECK(editor::isSurfaceInputUsed(material, SurfaceInput::Roughness));
+            CHECK(editor::isSurfaceInputUsed(material, SurfaceInput::Glow) == !isDecal);
+            CHECK(editor::isSurfaceInputUsed(material, SurfaceInput::Subsurface) == !isDecal);
         }
+
+        material.decalChanges.glow = true;
+        CHECK(editor::isSurfaceInputUsed(material, SurfaceInput::Glow));
+        CHECK_FALSE(editor::isSurfaceInputUsed(material, SurfaceInput::Subsurface));
     }
 
     TEST_CASE("Material document: a glow keeps its color when it is dragged to nothing and back")
@@ -458,7 +494,7 @@ namespace vlx::tests
         const TestFolder folder;
         MaterialDocument document;
         openMaterial(document, folder, MaterialFile{});
-        CHECK_FALSE(document.refresh());
+        CHECK_FALSE(document.refresh(document.getPath()));
 
         MaterialFile other;
         other.metallic = 1.0f;
@@ -466,11 +502,11 @@ namespace vlx::tests
 
         setRoughness(document, 0.1f);
         document.endFrame(false);
-        CHECK_FALSE(document.refresh());
+        CHECK_FALSE(document.refresh(document.getPath()));
         CHECK(document.getMaterial().roughness == 0.1f);
 
         document.getHistory().undo();
-        CHECK(document.refresh());
+        CHECK(document.refresh(document.getPath()));
         CHECK(document.getMaterial() == other);
     }
 

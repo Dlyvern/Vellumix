@@ -16,6 +16,8 @@ namespace vlx::gpu
     {
         uint32_t width{0};
         uint32_t height{0};
+
+        bool operator==(const Extent2D&) const = default;
     };
 
     enum class TextureUsage

@@ -3,7 +3,6 @@
 #include "assets/binary_file.hpp"
 #include "pack/pack_file.hpp"
 #include "probe_faces.hpp"
-#include "scene_look.hpp"
 
 #include "vellumix/core/log.hpp"
 #include "vellumix/core/path.hpp"
@@ -26,6 +25,8 @@ namespace vlx::engine
         constexpr uint32_t k_lightMagic = 0x4C584C56;
         constexpr uint32_t k_fillMagic = 0x46584C56;
         constexpr uint32_t k_formatVersion = 1;
+        constexpr uint32_t k_indexVersion = 2;
+        constexpr uint32_t k_indexVersionWithoutCells = 1;
         constexpr std::string_view k_folder = "probes";
         constexpr std::string_view k_indexName = "index.vlxprobes";
         constexpr std::string_view k_fillName = "fill.vlxprobes";
@@ -57,15 +58,24 @@ namespace vlx::engine
             math::Vec3 position{0.0f};
         };
 
-        static_assert(sizeof(IndexEntry) == 160 && sizeof(FillEntry) == 80 && sizeof(PhotoEntry) == 20 && sizeof(LightEntry) == 16 && sizeof(SceneLook::Object) == 32 && sizeof(ProbeLighting) == 88, "The files changed, raise k_formatVersion");
+        static_assert(sizeof(IndexEntry) == 160 && sizeof(FillEntry) == 80 && sizeof(PhotoEntry) == 20 && sizeof(LightEntry) == 16 && sizeof(SceneLook::Object) == 32 && sizeof(ProbeLighting) == 88, "The files changed, raise k_formatVersion or k_indexVersion");
 
-        void writeKind(assets::BinaryWriter& writer, uint32_t magic, const ProbeKind& kind)
+        void writeKind(assets::BinaryWriter& writer, uint32_t magic, const ProbeKind& kind, uint32_t version = k_formatVersion)
         {
             writer.write(magic);
-            writer.write(k_formatVersion);
+            writer.write(version);
             writer.write(kind.spacing);
             writer.write(kind.detail);
             writer.write(kind.modelDetail);
+        }
+
+        ProbeKind readKind(assets::BinaryReader& reader)
+        {
+            ProbeKind kind;
+            kind.spacing = reader.read<float>();
+            kind.detail = reader.read<uint32_t>();
+            kind.modelDetail = reader.read<DetailLevel>();
+            return kind;
         }
 
         std::optional<ProbeKind> readKind(assets::BinaryReader& reader, uint32_t magic)
@@ -73,11 +83,7 @@ namespace vlx::engine
             if(reader.read<uint32_t>() != magic || reader.read<uint32_t>() != k_formatVersion)
                 return std::nullopt;
 
-            ProbeKind kind;
-            kind.spacing = reader.read<float>();
-            kind.detail = reader.read<uint32_t>();
-            kind.modelDetail = reader.read<DetailLevel>();
-            return kind;
+            return readKind(reader);
         }
 
         std::optional<ProbeFile::Places> readPhotos(assets::BinaryReader reader, const ProbeKind& kind, const ProbeBlock& block)
@@ -164,6 +170,12 @@ namespace vlx::engine
         }
     } //namespace
 
+    struct ProbeFile::CellEntry
+    {
+        CellPlace place;
+        uint32_t wasSeen{0};
+    };
+
     ProbeFile::ProbeFile(const std::filesystem::path& cacheDirectory, assets::AssetId scene) : m_folder(cacheDirectory / k_folder / scene.toString())
     {
 
@@ -184,10 +196,43 @@ namespace vlx::engine
 
         return writeFile(getIndexPath(), [&](assets::BinaryWriter& writer)
         {
-            writeKind(writer, k_indexMagic, index.getKind());
-            writer.writeArray(index.getScene().getObjects());
+            writeKind(writer, k_indexMagic, index.getKind(), k_indexVersion);
+            writeWorld(writer, index.getScene());
             writer.writeArray(std::span<const IndexEntry>(entries));
         }).has_value();
+    }
+
+    void ProbeFile::writeWorld(assets::BinaryWriter& writer, const WorldLook& world)
+    {
+        static_assert(sizeof(CellEntry) == 12, "The file changed, raise k_indexVersion");
+
+        std::vector<CellEntry> entries;
+        entries.reserve(world.getCells().size());
+
+        for(const auto& [place, look] : world.getCells())
+            entries.push_back({place, look ? 1u : 0u});
+
+        writer.writeArray(world.getAlways().getObjects());
+        writer.writeArray(std::span<const CellEntry>(entries));
+
+        for(const auto& [place, look] : world.getCells())
+        {
+            if(look)
+                writer.writeArray(look->getObjects());
+        }
+    }
+
+    WorldLook ProbeFile::readWorld(assets::BinaryReader& reader, bool hasCells)
+    {
+        WorldLook world(SceneLook(reader.readArray<SceneLook::Object>()));
+
+        if(!hasCells)
+            return world;
+
+        for(const CellEntry& entry : reader.readArray<CellEntry>())
+            world.setCell(entry.place, entry.wasSeen != 0 ? std::optional(SceneLook(reader.readArray<SceneLook::Object>())) : std::nullopt);
+
+        return world;
     }
 
     std::optional<ProbeIndex> ProbeFile::readIndex() const
@@ -199,11 +244,13 @@ namespace vlx::engine
             return std::nullopt;
 
         assets::BinaryReader reader = m_pack ? assets::BinaryReader(packed) : assets::BinaryReader(getIndexPath());
-        const std::optional<ProbeKind> kind = readKind(reader, k_indexMagic);
+        const bool isIndex = reader.read<uint32_t>() == k_indexMagic;
+        const auto version = reader.read<uint32_t>();
 
-        if(kind)
+        if(isIndex && (version == k_indexVersion || version == k_indexVersionWithoutCells))
         {
-            ProbeIndex index(*kind, SceneLook(reader.readArray<SceneLook::Object>()));
+            const ProbeKind kind = readKind(reader);
+            ProbeIndex index(kind, readWorld(reader, version == k_indexVersion));
 
             for(const IndexEntry& entry : reader.readArray<IndexEntry>())
                 index.set(entry.block, entry.content);

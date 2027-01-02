@@ -131,6 +131,7 @@ namespace vlx::ui
         void setWiresEditable(bool editable);
 
         void setSelected(const NodeBox* box);
+        void startRename(const NodeBox& box);
         void showAll();
         void scrollTo(const NodeBox& box);
 
@@ -148,6 +149,9 @@ namespace vlx::ui
         std::function<void(const NodePin&, float)> onNumberChanged;
         std::function<void(const NodeBox&, Color)> onColorChanged;
 
+        std::function<bool(const NodeBox&)> canRename;
+        std::function<void(const NodeBox&, const std::string&)> onRenamed;
+
         std::function<std::string(const NodePin& output, const NodePin& input)> findProblem;
         std::function<void(const WireMove&)> onWireMoved;
 
@@ -161,6 +165,7 @@ namespace vlx::ui
         void onMousePress(math::Vec2 position) override;
         void onMouseMove(math::Vec2 position) override;
         void onMouseRelease(bool inside) override;
+        void onDoubleClick(math::Vec2 position) override;
         void onMouseLeave() override;
         bool onRightClick(math::Vec2 position) override;
         bool onMiddlePress(math::Vec2 position) override;
@@ -217,7 +222,9 @@ namespace vlx::ui
         void dragNumber(float mouse);
         void changeNumber(NodePin& pin, const NodeNumber& number);
         void startTyping(NodePin& pin);
+        void openField(const std::string& text);
         void finishTyping(bool keep);
+        void finishNumber(NodePin& pin, const std::string& text);
         void openColor(NodeBox& box);
         void placeFields();
 
@@ -230,13 +237,19 @@ namespace vlx::ui
         math::Vec2 getOrigin() const;
         math::Vec2 getCorner(const NodeBox& box) const;
         math::Vec2 getShownSize(const NodeBox& box) const;
+        static size_t getRow(const NodePin& pin);
+        static size_t getRowCount(const NodeBox& box);
+        static const NodePin* findPinInRow(const NodeBox& box, size_t row, bool output);
         math::Vec2 getPinCenter(const NodePin& pin) const;
+        Area getTitleArea(const NodeBox& box) const;
         math::Vec2 getPictureCorner(const NodeBox& box) const;
         Area getColorArea(const NodeBox& box) const;
         Area getValueArea(const NodePin& pin) const;
         std::string getShownValue(const NodePin& pin) const;
         NodeBox* findBox(math::Vec2 point) const;
         NodePin* findNumber(math::Vec2 point) const;
+        bool isRenamable(const NodeBox& box) const;
+        bool isOnTitle(const NodeBox& box, math::Vec2 point) const;
         bool isOnArrow(const NodeBox& box, math::Vec2 point) const;
         bool isOnPicture(const NodeBox& box, math::Vec2 point) const;
         bool isOnColor(const NodeBox& box, math::Vec2 point) const;
@@ -268,7 +281,8 @@ namespace vlx::ui
         std::optional<NumberDrag> m_numberDrag;
         const NodePin* m_hoveredNumber{nullptr};
         NodePin* m_typedPin{nullptr};
-        RenameField* m_numberField{nullptr};
+        const NodeBox* m_renamedBox{nullptr};
+        RenameField* m_field{nullptr};
         NodeBox* m_coloredBox{nullptr};
         Swatch* m_swatch{nullptr};
 

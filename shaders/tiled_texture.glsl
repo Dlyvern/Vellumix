@@ -17,6 +17,16 @@ vec4 sampleTiled(uint tiledTexture, vec2 uv)
     return texture(sampler2D(textures[nonuniformEXT(tiledTexture & k_textureMask)], samplers[nonuniformEXT(tiledTexture >> k_firstSamplerBit)]), uv);
 }
 
+vec4 sampleTiled(uint tiledTexture, vec2 uv, vec2 stepX, vec2 stepY)
+{
+    return textureGrad(sampler2D(textures[nonuniformEXT(tiledTexture & k_textureMask)], samplers[nonuniformEXT(tiledTexture >> k_firstSamplerBit)]), uv, stepX, stepY);
+}
+
+vec2 getTiledSize(uint tiledTexture)
+{
+    return vec2(textureSize(sampler2D(textures[nonuniformEXT(tiledTexture & k_textureMask)], samplers[k_samplerNearestClamp]), 0));
+}
+
 uint getMissingLevels(uint tiledTexture)
 {
     return (tiledTexture >> k_firstLevelBit) & 15u;

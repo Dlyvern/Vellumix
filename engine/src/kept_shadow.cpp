@@ -11,9 +11,10 @@ namespace vlx::engine
     {
         m_drawn = false;
         m_holdsPlants.reset();
+        m_holdsHoles.reset();
     }
 
-    void KeptShadow::finishDrawing(bool succeeded, uint64_t windRevision)
+    void KeptShadow::finishDrawing(bool succeeded, const RenderScene& scene)
     {
         if(!succeeded)
         {
@@ -22,12 +23,13 @@ namespace vlx::engine
         }
 
         m_drawn = true;
-        m_windRevision = windRevision;
+        m_windRevision = scene.getWindRevision();
+        m_materialTime = scene.getMaterialTime();
     }
 
-    bool KeptShadow::mayHoldPlants() const
+    bool KeptShadow::mayMove() const
     {
-        return m_holdsPlants.value_or(true);
+        return m_holdsPlants.value_or(true) || m_holdsHoles.value_or(false);
     }
 
     bool KeptShadow::hasOutdatedPlants(const RenderScene& scene, const math::Frustum& area)
@@ -39,5 +41,16 @@ namespace vlx::engine
             m_holdsPlants = scene.hasPlants(area);
 
         return *m_holdsPlants;
+    }
+
+    bool KeptShadow::hasOutdatedHoles(const RenderScene& scene, const math::Frustum& area)
+    {
+        if(m_materialTime == scene.getMaterialTime())
+            return false;
+
+        if(!m_holdsHoles)
+            m_holdsHoles = scene.hasMovingHoles(area);
+
+        return *m_holdsHoles;
     }
 } //namespace vlx::engine

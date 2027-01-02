@@ -2,6 +2,9 @@
 #define VLX_ENGINE_COMPONENTS_SAVED_OBJECT_HPP
 
 #include "engine/assets/asset_id.hpp"
+#include "engine/cell_place.hpp"
+
+#include <optional>
 
 namespace vlx::engine::components
 {
@@ -9,6 +12,7 @@ namespace vlx::engine::components
     {
         assets::AssetId id;
         double order{0.0};
+        std::optional<CellPlace> cell;
 
         bool operator==(const SavedObject&) const = default;
     };

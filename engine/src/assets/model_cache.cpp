@@ -34,6 +34,11 @@ namespace vlx::engine::assets
         return ModelCacheKey{id, *stamp};
     }
 
+    uint32_t ModelCache::getFormatVersion()
+    {
+        return k_formatVersion;
+    }
+
     bool ModelCache::load(const ModelCacheKey& key, const std::filesystem::path& source, ModelData& out, const std::function<void(float)>& onProgress) const
     {
         const auto start = std::chrono::steady_clock::now();
@@ -46,10 +51,7 @@ namespace vlx::engine::assets
 
         BinaryReader reader(file);
 
-        if(reader.read<uint32_t>() != k_magic || reader.read<uint32_t>() != k_formatVersion || reader.read<uint32_t>() != sizeof(PackedVertex))
-            return false;
-
-        if(readKey(reader) != key)
+        if(!hasKey(reader, key))
             return false;
 
         ModelData model;
@@ -69,19 +71,8 @@ namespace vlx::engine::assets
         for(size_t i = 0; i < instanceCount && reader.isGood(); ++i)
             model.instances.push_back(readInstance(reader));
 
-        const size_t textureCount = reader.readCount(1);
-
-        for(size_t i = 0; i < textureCount && reader.isGood(); ++i)
-        {
-            TextureRef& texture = model.texturesData.emplace_back();
-            texture.path = (source.parent_path() / core::fromUtf8(reader.readText())).lexically_normal();
-            texture.srgb = reader.read<uint8_t>() != 0;
-        }
-
-        const size_t materialCount = reader.readCount(1);
-
-        for(size_t i = 0; i < materialCount && reader.isGood(); ++i)
-            model.materialsData.push_back(readMaterial(reader));
+        readTextures(reader, source, model);
+        readMaterials(reader, model);
 
         if(!reader.finish() || !isComplete(model))
         {
@@ -93,6 +84,34 @@ namespace vlx::engine::assets
             return false;
 
         model.loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        out = std::move(model);
+        return true;
+    }
+
+    bool ModelCache::loadMaterials(const ModelCacheKey& key, const std::filesystem::path& source, ModelData& out) const
+    {
+        BinaryReader reader(getFile(key.id));
+
+        if(!hasKey(reader, key))
+            return false;
+
+        const size_t meshCount = reader.readCount(1);
+
+        for(size_t i = 0; i < meshCount && reader.isGood(); ++i)
+            skipMesh(reader);
+
+        const size_t instanceCount = reader.readCount(1);
+
+        for(size_t i = 0; i < instanceCount && reader.isGood(); ++i)
+            readInstance(reader);
+
+        ModelData model;
+        readTextures(reader, source, model);
+        readMaterials(reader, model);
+
+        if(!reader.isGood() || !hasAllTextures(model))
+            return false;
+
         out = std::move(model);
         return true;
     }
@@ -149,6 +168,45 @@ namespace vlx::engine::assets
         return true;
     }
 
+    std::optional<std::vector<std::string>> ModelCache::readMeshes(const ModelCacheKey& key, const std::function<bool(const PackedMesh&)>& onMesh) const
+    {
+        BinaryReader reader(getFile(key.id));
+
+        if(!hasKey(reader, key))
+            return std::nullopt;
+
+        const size_t meshCount = reader.readCount(1);
+
+        for(size_t i = 0; i < meshCount; ++i)
+        {
+            const PackedMesh mesh = readMesh(reader);
+
+            if(!reader.isGood() || !isComplete(mesh) || !onMesh(mesh))
+                return std::nullopt;
+        }
+
+        const size_t instanceCount = reader.readCount(1);
+
+        for(size_t i = 0; i < instanceCount && reader.isGood(); ++i)
+            readInstance(reader);
+
+        const size_t textureCount = reader.readCount(1);
+
+        for(size_t i = 0; i < textureCount && reader.isGood(); ++i)
+        {
+            reader.readText();
+            reader.read<uint8_t>();
+        }
+
+        std::vector<std::string> materials;
+        const size_t materialCount = reader.readCount(1);
+
+        for(size_t i = 0; i < materialCount && reader.isGood(); ++i)
+            materials.push_back(readMaterial(reader).name);
+
+        return reader.finish() ? std::optional(std::move(materials)) : std::nullopt;
+    }
+
     uint64_t ModelCache::findFileSize(AssetId id) const
     {
         std::error_code error;
@@ -180,6 +238,14 @@ namespace vlx::engine::assets
         key.id.value = reader.read<uint64_t>();
         key.source = reader.read<FileStamp>();
         return key;
+    }
+
+    bool ModelCache::hasKey(BinaryReader& reader, const ModelCacheKey& key)
+    {
+        if(reader.read<uint32_t>() != k_magic || reader.read<uint32_t>() != k_formatVersion || reader.read<uint32_t>() != sizeof(PackedVertex))
+            return false;
+
+        return readKey(reader) == key;
     }
 
     void ModelCache::writeMesh(BinaryWriter& writer, const PackedMesh& mesh)
@@ -229,6 +295,25 @@ namespace vlx::engine::assets
         }
 
         return mesh;
+    }
+
+    void ModelCache::skipMesh(BinaryReader& reader)
+    {
+        const auto skipArray = [&reader](size_t elementSize) { reader.skip(reader.readCount(elementSize) * elementSize); };
+
+        reader.readText();
+        reader.skip(sizeof(VertexGrid) + sizeof(math::AABB) + sizeof(uint8_t));
+        skipArray(sizeof(PackedVertex));
+        skipArray(sizeof(uint32_t));
+        skipArray(sizeof(TriangleGroup));
+
+        const size_t partCount = reader.readCount(1);
+
+        for(size_t i = 0; i < partCount && reader.isGood(); ++i)
+        {
+            reader.skip(3 * sizeof(uint32_t) + sizeof(float) + sizeof(GroupRange));
+            skipArray(sizeof(MeshLevel));
+        }
     }
 
     void ModelCache::writeInstance(BinaryWriter& writer, const MeshInstance& instance)
@@ -295,6 +380,44 @@ namespace vlx::engine::assets
         return material;
     }
 
+    void ModelCache::readTextures(BinaryReader& reader, const std::filesystem::path& source, ModelData& model)
+    {
+        const size_t count = reader.readCount(1);
+
+        for(size_t i = 0; i < count && reader.isGood(); ++i)
+        {
+            TextureRef& texture = model.texturesData.emplace_back();
+            texture.path = (source.parent_path() / core::fromUtf8(reader.readText())).lexically_normal();
+            texture.srgb = reader.read<uint8_t>() != 0;
+        }
+    }
+
+    void ModelCache::readMaterials(BinaryReader& reader, ModelData& model)
+    {
+        const size_t count = reader.readCount(1);
+
+        for(size_t i = 0; i < count && reader.isGood(); ++i)
+            model.materialsData.push_back(readMaterial(reader));
+    }
+
+    bool ModelCache::isComplete(const PackedMesh& mesh)
+    {
+        const auto fits = [&mesh](uint32_t offset, uint32_t count, const GroupRange& groups)
+        {
+            if(uint64_t{offset} + count > mesh.indexWords.size() * mesh.getIndicesPerWord() || uint64_t{groups.first} + groups.count > mesh.groups.size())
+                return false;
+
+            const auto first = mesh.groups.begin() + groups.first;
+            return std::all_of(first, first + groups.count, [count](const TriangleGroup& group) { return uint64_t{group.indexOffset} + group.indexCount <= count; });
+        };
+
+        return std::ranges::all_of(mesh.parts, [&fits](const MeshPart& part)
+        {
+            return fits(part.indexOffset, part.indexCount, part.groups)
+                && std::ranges::all_of(part.levels, [&fits](const MeshLevel& level) { return fits(level.indexOffset, level.indexCount, level.groups); });
+        });
+    }
+
     bool ModelCache::isComplete(const ModelData& model)
     {
         for(const MeshInstance& instance : model.instances)
@@ -303,34 +426,15 @@ namespace vlx::engine::assets
                 return false;
         }
 
-        for(const PackedMesh& mesh : model.packedMeshes)
+        return std::ranges::all_of(model.packedMeshes, [&model](const PackedMesh& mesh)
         {
-            const auto fits = [&mesh](uint32_t offset, uint32_t count, const GroupRange& groups)
+            const bool hasMaterials = std::ranges::all_of(mesh.parts, [&model](const MeshPart& part)
             {
-                if(uint64_t{offset} + count > mesh.indexWords.size() * mesh.getIndicesPerWord() || uint64_t{groups.first} + groups.count > mesh.groups.size())
-                    return false;
+                return part.materialIndex == MeshPart::k_noMaterial || part.materialIndex < model.materialsData.size();
+            });
 
-                const auto first = mesh.groups.begin() + groups.first;
-                return std::all_of(first, first + groups.count, [count](const TriangleGroup& group) { return uint64_t{group.indexOffset} + group.indexCount <= count; });
-            };
-
-            for(const MeshPart& part : mesh.parts)
-            {
-                if(!fits(part.indexOffset, part.indexCount, part.groups))
-                    return false;
-
-                if(part.materialIndex != MeshPart::k_noMaterial && part.materialIndex >= model.materialsData.size())
-                    return false;
-
-                for(const MeshLevel& level : part.levels)
-                {
-                    if(!fits(level.indexOffset, level.indexCount, level.groups))
-                        return false;
-                }
-            }
-        }
-
-        return true;
+            return hasMaterials && isComplete(mesh);
+        });
     }
 
     bool ModelCache::hasAllTextures(const ModelData& model)

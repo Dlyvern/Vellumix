@@ -4,8 +4,11 @@
 #include "engine/components/static_mesh.hpp"
 
 #include "vellumix/gpu/shader_file.hpp"
+#include "vellumix/math/frustum.hpp"
 
+#include <array>
 #include <cstddef>
+#include <cstring>
 #include <utility>
 
 namespace vlx::editor
@@ -31,6 +34,10 @@ namespace vlx::editor
         };
 
         auto drawer = std::unique_ptr<EntityDrawer>(new EntityDrawer(assets, renderer));
+        drawer->m_meshShader = gpu::loadShader("static_mesh.vert");
+
+        if(drawer->m_meshShader.empty())
+            return nullptr;
 
         for(const bool isMasked : {false, true})
         {
@@ -68,11 +75,12 @@ namespace vlx::editor
         shape.ownMaterials = entity.get<engine::components::OwnMaterials>();
         shape.model = entity.getWorldMatrix();
         shape.plant = m_renderer.findMovingPlant(entity);
+        shape.drawn = m_renderer.findDrawnObject(entity);
         shape.bounds = shape.plant ? shape.plant->bounds : math::transform(mesh->bounds, shape.model);
         return shape;
     }
 
-    void EntityDrawer::draw(gpu::CommandList& commands, const math::Mat4& viewProjection, const Shape& shape, uint32_t entityValue)
+    void EntityDrawer::draw(gpu::CommandList& commands, const View& view, const Shape& shape, uint32_t entityValue)
     {
         struct PushConstants
         {
@@ -93,7 +101,7 @@ namespace vlx::editor
         const engine::Mesh& mesh = *shape.mesh;
 
         PushConstants push{};
-        push.matrix = shape.plant ? viewProjection : viewProjection * shape.model * mesh.grid.toMatrix();
+        push.matrix = shape.plant ? view.viewProjection : view.viewProjection * shape.model * mesh.grid.toMatrix();
         push.entityValue = entityValue;
 
         if(shape.plant)
@@ -106,10 +114,22 @@ namespace vlx::editor
         commands.setFrontFace(math::isMirrored(shape.model) ? gpu::FrontFace::Clockwise : gpu::FrontFace::CounterClockwise);
 
         const gpu::GraphicsPipelineDesc* boundPipeline = nullptr;
+        const math::Frustum frustum = math::makeFrustum(view.viewProjection * shape.model);
 
         for(const engine::MeshSection& section : mesh.sections)
         {
-            const engine::Material* material = m_assets.get(shape.ownMaterials ? shape.ownMaterials->replace(section.material, m_assets) : section.material);
+            if(section.bounds && !math::intersects(frustum, *section.bounds))
+                continue;
+
+            const engine::MaterialId materialId = shape.ownMaterials ? shape.ownMaterials->replace(section.material, m_assets) : section.material;
+
+            if(drawWithHoles(commands, view, shape, section, materialId, entityValue))
+            {
+                boundPipeline = nullptr;
+                continue;
+            }
+
+            const engine::Material* material = m_assets.get(materialId);
             const bool isMasked = material && material->alphaMode == engine::assets::AlphaMode::Mask;
             const gpu::GraphicsPipelineDesc& pipeline = getPipeline(isMasked, shape.plant.has_value());
 
@@ -119,16 +139,86 @@ namespace vlx::editor
                 mesh.geometry->bind(commands, mesh.indexType);
             }
 
-            commands.setCullMode(material && material->doubleSided ? gpu::CullMode::None : gpu::CullMode::Back);
-
             push.baseColorTexture = isMasked ? m_assets.getShaderIndex(material->baseColor) : engine::assets::MaterialData::k_noTexture;
             push.alphaCutoff = material ? material->alphaCutoff : 0.5f;
             push.flutter = material ? material->flutter : 0.0f;
             push.repeat = material ? material->repeat : math::Vec2(1.0f);
 
             commands.pushConstants(&push, sizeof(push));
-            commands.drawIndexed(section.indexCount, section.firstIndex, static_cast<int32_t>(mesh.firstVertex));
+            drawSection(commands, mesh, section, material);
         }
+    }
+
+    const engine::SceneProgram* EntityDrawer::findCutOutProgram(const engine::Material* material) const
+    {
+        if(!material || !material->usesProgram() || material->alphaMode != engine::assets::AlphaMode::Mask)
+            return nullptr;
+
+        const engine::ScenePrograms& programs = m_assets.getPrograms();
+        const engine::SceneProgram* program = programs.get(programs.find(material->shader));
+        const bool fits = program && !program->cutOutMask.empty() && program->valueCount == material->shaderValues.size();
+        return fits ? program : nullptr;
+    }
+
+    bool EntityDrawer::drawWithHoles(gpu::CommandList& commands, const View& view, const Shape& shape, const engine::MeshSection& section, engine::MaterialId materialId, uint32_t entityValue)
+    {
+        struct PushConstants
+        {
+            math::Mat4 viewProjection;
+            uint64_t objects;
+            uint64_t materials;
+            float value;
+            uint32_t padding;
+            uint64_t instances;
+            uint64_t wind;
+            uint64_t boxValues;
+            math::Vec3 viewer;
+            float materialTime;
+        };
+
+        static_assert(offsetof(PushConstants, value) == 80 && offsetof(PushConstants, boxValues) == 104 && sizeof(PushConstants) == 128, "PushConstants must match static_mesh.vert and object_mask.frag");
+
+        const engine::Material* material = m_assets.get(materialId);
+        const engine::SceneProgram* program = findCutOutProgram(material);
+        const std::optional<uint32_t> materialIndex = program && shape.drawn ? m_renderer.findMaterialIndex(materialId) : std::nullopt;
+
+        if(!materialIndex)
+            return false;
+
+        const std::array<uint32_t, 2> instance{shape.drawn->object, *materialIndex};
+        const gpu::FrameMemory memory = commands.allocateFrameMemory(sizeof(instance));
+
+        if(!memory.valid())
+            return false;
+
+        std::memcpy(memory.data, instance.data(), sizeof(instance));
+
+        PushConstants push{};
+        push.viewProjection = view.viewProjection;
+        push.objects = shape.drawn->objects;
+        push.materials = shape.drawn->materials;
+        push.value = static_cast<float>(entityValue);
+        push.instances = memory.deviceAddress;
+        push.wind = shape.plant ? shape.plant->wind : 0;
+        push.boxValues = shape.drawn->boxValues;
+        push.viewer = view.position;
+        push.materialTime = shape.drawn->materialTime;
+
+        gpu::GraphicsPipelineDesc pipeline = getPipeline(true, shape.plant.has_value());
+        pipeline.vertexShader = m_meshShader;
+        pipeline.fragmentShader = program->cutOutMask;
+
+        commands.bindPipeline(pipeline);
+        shape.mesh->geometry->bind(commands, shape.mesh->indexType);
+        commands.pushConstants(&push, sizeof(push));
+        drawSection(commands, *shape.mesh, section, material);
+        return true;
+    }
+
+    void EntityDrawer::drawSection(gpu::CommandList& commands, const engine::Mesh& mesh, const engine::MeshSection& section, const engine::Material* material)
+    {
+        commands.setCullMode(material && material->doubleSided ? gpu::CullMode::None : gpu::CullMode::Back);
+        commands.drawIndexed(section.indexCount, section.firstIndex, static_cast<int32_t>(mesh.firstVertex + section.vertexOffset));
     }
 
     gpu::GraphicsPipelineDesc& EntityDrawer::getPipeline(bool isMasked, bool isMoving)

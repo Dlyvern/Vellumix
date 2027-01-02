@@ -2,20 +2,29 @@
 
 #include "collider_fit.hpp"
 #include "icons.hpp"
+#include "material_picker.hpp"
 #include "mesh_picker.hpp"
 
 #include "engine/components/always_loaded.hpp"
 #include "engine/components/camera.hpp"
+#include "engine/components/decal.hpp"
 #include "engine/components/fog.hpp"
+#include "engine/components/life_span.hpp"
 #include "engine/components/light.hpp"
 #include "engine/components/light_probes.hpp"
 #include "engine/components/name.hpp"
+#include "engine/components/no_decals.hpp"
 #include "engine/components/physics.hpp"
+#include "engine/components/post_process_volume.hpp"
 #include "engine/components/scripts.hpp"
 #include "engine/components/sky.hpp"
 #include "engine/components/static_mesh.hpp"
+#include "engine/components/terrain.hpp"
+#include "engine/components/terrain_generator.hpp"
+#include "engine/components/terrain_shape.hpp"
 #include "engine/components/wind.hpp"
 
+#include "vellumix/core/path.hpp"
 #include "vellumix/ui/button.hpp"
 #include "vellumix/ui/label.hpp"
 #include "vellumix/ui/menu.hpp"
@@ -84,7 +93,7 @@ namespace vlx::editor
     {
         const engine::Entity entity = m_selection.getEntity();
         const uint32_t found = findComponents<components::Name, components::StaticMesh, components::DirectionalLight, components::PointLight, components::SpotLight, components::Sky, components::LightProbes,
-            components::RigidBody, components::BoxCollider, components::SphereCollider, components::CapsuleCollider, components::Camera, components::Fog, components::Wind>(entity);
+            components::RigidBody, components::BoxCollider, components::SphereCollider, components::CapsuleCollider, components::Character, components::Camera, components::Fog, components::Wind, components::PostProcessVolume, components::Terrain, components::TerrainGenerator, components::TerrainShape, components::Decal, components::LifeSpan>(entity);
 
         if(entity != m_entity || found != m_components || getScripts(entity) != m_scripts || m_outdated)
             showEntity(entity, found);
@@ -136,11 +145,28 @@ namespace vlx::editor
         addHeader();
         addTransform();
 
-        if(entity.get<components::StaticMesh>())
+        if(entity.get<components::Terrain>())
+        {
+            addTerrain();
+            addMaterials();
+        }
+        else if(entity.get<components::StaticMesh>())
         {
             addStaticMesh();
             addMaterials();
         }
+
+        if(entity.get<components::TerrainGenerator>())
+            addTerrainGenerator();
+
+        if(entity.get<components::TerrainShape>())
+            addTerrainShape();
+
+        if(entity.get<components::Decal>())
+            addDecal();
+
+        if(entity.get<components::LifeSpan>())
+            addLifeSpan();
 
         if(entity.get<components::Camera>())
             addCamera();
@@ -166,6 +192,9 @@ namespace vlx::editor
         if(entity.get<components::Wind>())
             addWind();
 
+        if(entity.get<components::PostProcessVolume>())
+            addPostProcessVolume();
+
         if(entity.get<components::RigidBody>())
             addRigidBody();
 
@@ -177,6 +206,9 @@ namespace vlx::editor
 
         if(entity.get<components::CapsuleCollider>())
             addCapsuleCollider();
+
+        if(entity.get<components::Character>())
+            addCharacter();
 
         if(!m_scripts.empty())
             addScripts();
@@ -262,7 +294,7 @@ namespace vlx::editor
 
     void InspectorView::addAlwaysLoaded(PropertyList& list)
     {
-        const bool isWorldWide = findComponents<components::Camera, components::DirectionalLight, components::Fog, components::LightProbes, components::Sky, components::Wind>(m_entity) != 0;
+        const bool isWorldWide = findComponents<components::Camera, components::DirectionalLight, components::Fog, components::LightProbes, components::PostProcessVolume, components::Sky, components::Terrain, components::TerrainShape, components::Wind>(m_entity) != 0;
 
         const auto isLoaded = [entity = m_entity, isWorldWide]() mutable { return isWorldWide || entity.get<components::AlwaysLoaded>(); };
         const auto change = [this, entity = m_entity](bool value) mutable
@@ -277,7 +309,7 @@ namespace vlx::editor
         };
 
         list.addCheckbox("Always loaded", isLoaded, change)
-            .describe("Off = the object belongs to the cell of the World Map where it stands, and is loaded and unloaded with it.\nOn = it and its children are always there, wherever the camera is. For things the whole world needs, like a game manager or a tower that is seen from everywhere.\nCameras, sun, sky, fog, wind and light probes are always loaded.")
+            .describe("Off = the object belongs to the cell of the World Map where it stands, and is loaded and unloaded with it.\nOn = it and its children are always there, wherever the camera is. For things the whole world needs, like a game manager or a tower that is seen from everywhere.\nCameras, sun, sky, fog, wind, terrain, terrain shapes, light probes and post process volumes are always loaded.")
             .enableIf([isWorldWide] { return !isWorldWide; });
     }
 
@@ -309,6 +341,26 @@ namespace vlx::editor
             button.setText(name);
             button.setTooltip(name);
         };
+
+        addReceivesDecals(list);
+    }
+
+    void InspectorView::addReceivesDecals(PropertyList& list)
+    {
+        const auto receives = [entity = m_entity]() mutable { return !entity.get<components::NoDecals>(); };
+        const auto change = [this, entity = m_entity](bool value) mutable
+        {
+            if(entity != m_selection.getEntity())
+                return;
+
+            if(value)
+                entity.remove<components::NoDecals>();
+            else
+                entity.add<components::NoDecals>();
+        };
+
+        list.addCheckbox("Receives decals", receives, change)
+            .describe("Off = decals leave this object alone, also when it stands inside their box. For a pipe or a lamp in front of a wall with a poster.");
     }
 
     void InspectorView::addMaterials()
@@ -507,6 +559,195 @@ namespace vlx::editor
             .describe("Waves of strong and weak wind that travel through the scene.\n0 = the same wind everywhere, 1 = from nearly calm to nearly twice the Strength.");
     }
 
+    void InspectorView::addTerrain()
+    {
+        using Terrain = components::Terrain;
+        PropertyList& list = addProperties(addRemovableSection<Terrain>("Terrain", icons::drawTerrain));
+
+        list.addNumber("Size", {.min = Terrain::k_smallestSize, .max = Terrain::k_largestSize, .speed = 1.0f, .decimals = 0, .suffix = " m"}, bind(&Terrain::size))
+            .describe("How long each side of the ground is. The entity is its middle.");
+        list.addNumber("Texture size", {.min = Terrain::k_smallestTexture, .max = Terrain::k_largestTexture, .speed = 0.05f, .decimals = 1, .suffix = " m"}, bind(&Terrain::textureSize))
+            .describe("How many metres one picture of the material covers before it repeats.\nSmall = fine but it repeats often, large = fewer repeats but blurry up close.\nThe same number as Size = one picture for the whole ground.");
+        list.addNumber("Steep angle", {.min = Terrain::k_smallestAngle, .max = Terrain::k_largestAngle, .speed = 0.2f, .decimals = 0, .suffix = "\xC2\xB0"}, bind(&Terrain::steepAngle))
+            .describe("Ground steeper than this shows the Steep material, flatter ground the normal one.\n0 is flat, 90 is a wall. Without a Steep material it changes nothing.");
+    }
+
+    void InspectorView::addTerrainGenerator()
+    {
+        using Generator = components::TerrainGenerator;
+        const Property<uint32_t> seed = bind(&Generator::seed);
+        PropertyList& list = addProperties(addRemovableSection<Generator>("Terrain Generator", icons::drawTerrain));
+
+        list.addText([] { return "Needs a Terrain on this entity"; })
+            .showIf([entity = m_entity]() mutable { return !entity.get<components::Terrain>(); });
+        list.addNumber("Height", {.min = 0.0f, .max = Generator::k_largestHeight, .speed = 0.2f, .decimals = 1, .suffix = " m"}, bind(&Generator::height))
+            .describe("How far the highest hill can reach above the lowest valley. 0 = flat");
+        list.addNumber("Hill size", {.min = Generator::k_smallestHill, .max = Generator::k_largestHill, .speed = 1.0f, .decimals = 0, .suffix = " m"}, bind(&Generator::hillSize))
+            .describe("How wide the hills are. Small with a large Height = steep mountains, large = a calm wide land");
+        list.addNumber("Seed", {.min = 0.0f, .max = 1000000.0f, .speed = 0.05f, .decimals = 0}, [seed] { return static_cast<float>(seed()); }, [seed](float value) { seed() = static_cast<uint32_t>(value); })
+            .describe("Another number = other hills. The same number always gives the same hills, on every computer.\nA script can set a new one for each new game.");
+    }
+
+    void InspectorView::addTerrainShape()
+    {
+        using Shape = components::TerrainShape;
+        PropertyList& list = addProperties(addRemovableSection<Shape>("Terrain Shape", icons::drawTerrainShape));
+
+        list.addText([] { return "Needs a Terrain in the scene"; })
+            .showIf([entity = m_entity] { return !sceneHas<components::Terrain>(entity); });
+        list.addOptions("Mode", {"Add", "Flat"}, bind(&Shape::mode))
+            .describe("Add = the ground goes up or down, and the hills stay on it.\nFlat = the hills inside are gone and the ground is flat, like for a house or a race track.\nWhere shapes overlap, Flat wins over Add, and the smaller Flat wins over the larger one.");
+        list.addNumber("Size", {.min = Shape::k_smallestSize, .max = Shape::k_largestSize, .speed = 0.5f, .decimals = 0, .suffix = " m"}, bind(&Shape::size))
+            .describe("How wide the shape is from border to border, before the scale of the entity. The entity is its middle.\nThe ground outside does not change.");
+        list.addNumber("Height", {.min = -Shape::k_largestHeight, .max = Shape::k_largestHeight, .speed = 0.1f, .decimals = 1, .suffix = " m"}, bind(&Shape::height))
+            .describe("Add: how far the ground goes up. Below 0 = it goes down.\nFlat: how far above this entity the flat ground is. 0 = exactly where the entity is, so moving the entity up moves the ground up.");
+        list.addNumber("Soft edge", {.min = 0.0f, .max = 1.0f, .speed = 0.005f}, bind(&Shape::softEdge))
+            .describe("How much of the way from the border to the middle is a slope.\n0 = a steep wall at the border, 1 = the slope goes up to the middle.");
+    }
+
+    void InspectorView::addPostProcessVolume()
+    {
+        using Volume = components::PostProcessVolume;
+        const Property<math::Vec3> size = bind(&Volume::size);
+        const Property<bool> wholeScene = bind(&Volume::wholeScene);
+        const auto isBox = [wholeScene] { return !wholeScene(); };
+        const NumberStyle strength{.min = 0.0f, .max = 2.0f, .speed = 0.005f};
+        ui::Section& section = addRemovableSection<Volume>("Post Process Volume", icons::drawPostProcessVolume);
+        PropertyList& list = addProperties(section);
+
+        list.addVector("Size", {.min = 0.01f, .speed = 0.05f}, size, [size](math::Vec3 value) { size() = value; }, [size] { size() = Volume{}.size; })
+            .describe("Metres from wall to wall of the box, before the scale of the entity. The entity is its middle, and the box turns with it.\nThe mood counts while the camera is inside. Objects inside do not matter.")
+            .enableIf(isBox);
+        list.addNumber("Fade distance", {.min = 0.0f, .max = 10000.0f, .speed = 0.02f, .suffix = " m"}, bind(&Volume::fadeDistance))
+            .describe("How far outside the box the mood starts. It gets stronger on the way in. 0 = it switches at once at the wall")
+            .enableIf(isBox);
+        list.addNumber("Priority", {.min = -1000.0f, .max = 1000.0f, .speed = 0.05f, .decimals = 1}, bind(&Volume::priority))
+            .describe("Which box wins where two overlap: the higher number. With the same number the smaller box wins.");
+        list.addCheckbox("Whole scene", wholeScene)
+            .describe("The mood is everywhere, the box does not count. Boxes with the same priority still win in their place.");
+
+        list.addOverride("Temperature", {.min = engine::ColorGradingSettings::k_lowestTemperature, .max = engine::ColorGradingSettings::k_highestTemperature, .speed = 10.0f, .decimals = 0, .suffix = " K"}, bind(&Volume::temperature))
+            .describe("Higher = warmer, more orange, lower = colder, more blue. 6500 = no change.\nNo tick = the value from Edit > Settings > Look.");
+        list.addOverride("Tint", {.min = -1.0f, .max = 1.0f, .speed = 0.005f}, bind(&Volume::tint))
+            .describe("Above 0 = more pink, below 0 = more green. 0 = no change.\nNo tick = the value from Edit > Settings > Look.");
+        list.addOverride("Contrast", strength, bind(&Volume::contrast))
+            .describe("Above 1 = bright gets brighter and dark gets darker, below 1 = flatter. 1 = no change.\nNo tick = the value from Edit > Settings > Look.");
+        list.addOverride("Saturation", strength, bind(&Volume::saturation))
+            .describe("How strong colours are. 0 = black and white, 1 = no change.\nNo tick = the value from Edit > Settings > Look.");
+
+        const auto addTones = [this, &section, &strength](const char* title, Volume::Tones Volume::* member, const std::string& place)
+        {
+            const Property<Volume::Tones> tones = bind(member);
+            PropertyList& rows = addProperties(addSection(section.getContent(), title, nullptr));
+
+            rows.addOverride("Color", [tones]() -> engine::Override<math::Vec3>& { return tones().color; })
+                .describe("Colours " + place + ". They keep their brightness, so a dark and a bright red do the same. White = no change.\nNo tick = the value from Edit > Settings > Look.");
+            rows.addOverride("Brightness", strength, [tones]() -> engine::Override<float>& { return tones().brightness; })
+                .describe("How bright " + place + " are. 0 = black, 2 = twice as bright, 1 = no change.\nNo tick = the value from Edit > Settings > Look.");
+            rows.addOverride("Saturation", strength, [tones]() -> engine::Override<float>& { return tones().saturation; })
+                .describe("How strong colours are in " + place + ". 0 = black and white, 1 = no change.\nNo tick = the value from Edit > Settings > Look.");
+        };
+
+        addTones("Shadows", &Volume::shadows, "the dark parts of the picture");
+        addTones("Midtones", &Volume::midtones, "the parts that are neither dark nor bright");
+        addTones("Highlights", &Volume::highlights, "the bright parts of the picture");
+    }
+
+    void InspectorView::addDecal()
+    {
+        using Decal = components::Decal;
+        const Property<engine::assets::AssetReference> material = bind(&Decal::material);
+        const Property<math::Vec3> size = bind(&Decal::size);
+        const Property<int32_t> sortOrder = bind(&Decal::sortOrder);
+        PropertyList& list = addProperties(addRemovableSection<Decal>("Decal", icons::drawDecal));
+
+        addDecalMaterial(list);
+
+        list.addText([this, material] { return findDecalProblem(material()); })
+            .showIf([this, material] { return !findDecalProblem(material()).empty(); });
+        list.addVector("Size", {.min = 0.001f, .speed = 0.01f, .decimals = 3}, size, [size](math::Vec3 value) { size() = value; }, [size] { size() = Decal{}.size; })
+            .describe("Metres, before the scale of the entity: width and height of the picture, and how deep it reaches.\nThe wall has to be inside the box, the arrow shows the way to it. Turn the entity around the arrow to turn the picture.\nKeep the depth small, 0.2 to 0.5, otherwise things in front of the wall get the picture too. An object can also be left out: switch off \"Receives decals\" in its Static Mesh.");
+        list.addNumber("Fade angle", {.min = 1.0f, .max = 180.0f, .speed = 0.5f, .decimals = 0, .suffix = "\xC2\xB0"}, bind(&Decal::fadeAngle))
+            .describe("How far a surface may be turned away from the arrow and still get the picture. It fades out over the last 20 degrees.\n75 keeps it off the sides of a curb or a pillar, where it would be stretched to long stripes. 180 = every side gets it.");
+        list.addNumber("Soft ends", {.min = 0.0f, .max = 1.0f, .speed = 0.005f, .decimals = 2}, bind(&Decal::softEnds))
+            .describe("How softly the picture ends at the front and the back of the box.\n0 = cut off hard, 0.2 = it fades out over the last fifth on both ends, 1 = it is only full in the middle.");
+        list.addNumber("Fade screen size", {.min = 0.0f, .max = 1.0f, .speed = 0.0005f, .decimals = 3}, bind(&Decal::fadeScreenSize))
+            .describe("How small the decal may look before it disappears, as a part of the height of the picture. 0.01 = one hundredth.\nIt is full at twice this size, fades out below, and costs nothing once it is gone. 0 = it never disappears.");
+        list.addNumber("Sort order", {.min = -1000.0f, .max = 1000.0f, .speed = 0.05f, .decimals = 0}, [sortOrder] { return static_cast<float>(sortOrder()); }, [sortOrder](float value) { sortOrder() = static_cast<int32_t>(value); })
+            .describe("Which decal lies on top where two overlap: the one with the higher number");
+    }
+
+    void InspectorView::addDecalMaterial(PropertyList& list)
+    {
+        constexpr float k_buttonSize = 28.0f;
+
+        const Property<engine::assets::AssetReference> material = bind(&components::Decal::material);
+        PropertyRow& row = list.addRow("Material");
+
+        auto& choice = row.getContent().add<ui::Button>("");
+        choice.setStretch(1.0f);
+
+        auto& picker = choice.add<MaterialPicker>(m_database, m_pictures);
+        picker.onPicked = [this, material](const std::filesystem::path& file)
+        {
+            material() = m_database.makeReference(file);
+
+            if(!m_assets.findMaterial(material().asset).valid())
+                m_models.loadInBackground(file);
+        };
+
+        choice.onClicked = [this, material, &picker]
+        {
+            picker.setFile(m_database.findPath(material()));
+            picker.openBelow();
+        };
+
+        auto& open = row.getContent().add<ui::Button>("");
+        open.setIcon(icons::drawMaterial);
+        open.setSize({k_buttonSize, 0.0f});
+        open.setTooltip("Open in the material editor.\nA change there counts for every decal with this material.");
+        open.onClicked = [this, material]
+        {
+            if(const std::optional<std::filesystem::path> file = m_database.findPath(material()); file && onMaterialOpened)
+                onMaterialOpened(*file);
+        };
+
+        row.onUpdate = [this, material, &choice, &picker, &open]
+        {
+            const engine::assets::AssetReference& reference = material();
+            const std::optional<std::filesystem::path> file = m_database.findPath(reference);
+            const std::string missing = reference == engine::assets::AssetReference{} ? "None" : "Missing: " + core::toUtf8(core::fromUtf8(reference.lastPath).stem());
+
+            picker.update();
+            choice.setText(file ? core::toUtf8(file->stem()) : missing);
+            choice.setTooltip(choice.getText() + "\nClick to choose a material with the surface \"Decal\"");
+            open.setEnabled(file.has_value());
+        };
+    }
+
+    std::string InspectorView::findDecalProblem(const engine::assets::AssetReference& material) const
+    {
+        if(material == engine::assets::AssetReference{})
+            return "Needs a material with the surface Decal";
+
+        const engine::Material* loaded = m_assets.get(m_assets.findMaterial(material.asset));
+        return loaded && loaded->alphaMode != engine::assets::AlphaMode::Decal ? "Set the surface of its material to Decal" : "";
+    }
+
+    void InspectorView::addLifeSpan()
+    {
+        using LifeSpan = components::LifeSpan;
+        const NumberStyle seconds{.min = 0.0f, .speed = 0.05f, .decimals = 2, .suffix = " s"};
+        PropertyList& list = addProperties(addRemovableSection<LifeSpan>("Life Span", icons::drawLifeSpan));
+
+        list.addNumber("Life span", seconds, bind(&LifeSpan::seconds))
+            .describe("How long this entity lives while the scene plays. Then it is deleted, together with its children.\n0 = it stays forever. Stop brings everything back.");
+        list.addNumber("Fade in", seconds, bind(&LifeSpan::fadeIn))
+            .describe("The time a decal needs to appear. 0 = it is there at once.\nOnly decals fade, everything else is there at once.");
+        list.addNumber("Fade out", seconds, bind(&LifeSpan::fadeOut))
+            .describe("The time a decal needs to disappear. It belongs to the life span: 10 seconds with a fade out of 2 start to fade after 8.\nOnly decals fade, everything else disappears at the end.");
+    }
+
     void InspectorView::addRigidBody()
     {
         using Body = components::RigidBody;
@@ -515,8 +756,10 @@ namespace vlx::editor
         const NumberStyle damping{.min = 0.0f, .max = 100.0f, .speed = 0.005f};
         PropertyList& list = addProperties(addRemovableSection<Body>("Rigid Body", icons::drawRigidBody));
 
+        list.addText([] { return "Not used, the Character moves this entity"; })
+            .showIf([entity = m_entity]() mutable { return entity.get<components::Character>() != nullptr; });
         list.addText([] { return "Needs a collider, here or in a child"; })
-            .showIf([entity = m_entity] { return !hasCollider(entity); });
+            .showIf([entity = m_entity]() mutable { return !entity.get<components::Character>() && !hasCollider(entity); });
         list.addNumber("Mass", {.min = 0.001f, .max = 1000000.0f, .speed = 0.05f, .suffix = " kg", .growing = true}, bind(&Body::mass))
             .enableIf(isDynamic);
         list.addNumber("Gravity scale", {.min = -100.0f, .max = 100.0f, .speed = 0.01f, .suffix = " x"}, bind(&Body::gravityScale))
@@ -532,6 +775,9 @@ namespace vlx::editor
             .describe("Only scripts move it, not physics. It pushes and carries other bodies.\nMove it in onFixedUpdate, otherwise bodies on it slide.");
         list.addCheckbox("Fast object", bind(&Body::continuousCollision))
             .describe("For small fast things like bullets: checks the whole way, so they do not fly through thin walls. Costs more.")
+            .enableIf(isDynamic);
+        list.addCheckbox("Lock rotation", bind(&Body::lockRotation))
+            .describe("Bumps and pushes do not turn it, so it never falls over. Scripts can still turn it. Players and enemies better take a Character.")
             .enableIf(isDynamic);
     }
 
@@ -574,6 +820,30 @@ namespace vlx::editor
         addSurface<Capsule>(list);
     }
 
+    void InspectorView::addCharacter()
+    {
+        using Character = components::Character;
+        const Property<math::Vec3> center = bind(&Character::center);
+        const NumberStyle length{.min = 0.001f, .max = 100000.0f, .speed = 0.01f, .decimals = 3, .suffix = " m"};
+        PropertyList& list = addProperties(addRemovableSection<Character>("Character", icons::drawCharacter));
+
+        list.addVector("Center", {.speed = 0.01f}, center, [center](math::Vec3 value) { center() = value; }, [this, center] { center() = fitCollider().getCharacter().center; })
+            .describe("The middle of the upright capsule that walks through the world, before the scale of the entity.\nThe arrow fits it to the mesh. Without a mesh the position of the entity are the feet.");
+        list.addNumber("Radius", length, bind(&Character::radius));
+        list.addNumber("Height", length, bind(&Character::height))
+            .describe("From the feet to the top of the head. Never less than two times the radius.");
+        list.addNumber("Steepest slope", {.min = 0.0f, .max = 89.0f, .speed = 0.2f, .decimals = 1, .suffix = "\xC2\xB0"}, bind(&Character::steepestSlope))
+            .describe("How steep the ground can be to walk up. On steeper ground it slides down.");
+        list.addNumber("Step height", {.min = 0.0f, .max = 1000.0f, .speed = 0.005f, .suffix = " m"}, bind(&Character::stepHeight))
+            .describe("The highest step it climbs by itself, for stairs and curbs. At 0 it only gets over very low edges.");
+        list.addNumber("Mass", {.min = 0.001f, .max = 1000000.0f, .speed = 0.05f, .suffix = " kg", .growing = true}, bind(&Character::mass))
+            .describe("How heavily it presses on things it stands on.");
+        list.addNumber("Strength", {.min = 0.0f, .max = 1000000.0f, .speed = 1.0f, .decimals = 0, .suffix = " N", .growing = true}, bind(&Character::strength))
+            .describe("How strongly it pushes things out of its way. 300 pushes a box of 20 kg easily, one of 100 kg slowly and never one of 500 kg. 0 = pushes nothing");
+        list.addNumber("Gravity scale", {.min = 0.0f, .max = 100.0f, .speed = 0.01f, .suffix = " x"}, bind(&Character::gravityScale))
+            .describe("How strongly gravity pulls it. 1 = normal, 2 = shorter and faster jumps");
+    }
+
     template<typename Collider>
     void InspectorView::addSurface(PropertyList& list)
     {
@@ -581,6 +851,8 @@ namespace vlx::editor
             .describe("0 = ice, 0.5 = wood, 1 = rubber. Both surfaces that touch count.");
         list.addNumber("Bounciness", {.min = 0.0f, .max = 1.0f, .speed = 0.005f}, bind(&Collider::bounciness))
             .describe("How much speed is left after a bounce. 0 = none, 1 = all. The bouncier surface counts.");
+        list.addCheckbox("Trigger", bind(&Collider::trigger))
+            .describe("An area that everything can go through, for doors, pickups and traps.\nScripts hear who comes in and who leaves: onTriggerEnter and onTriggerLeave.");
     }
 
     ColliderFit InspectorView::fitCollider() const
@@ -594,7 +866,7 @@ namespace vlx::editor
             return true;
 
         bool found = false;
-        entity.eachChild([&found](engine::Entity child) { found = found || (!child.get<components::RigidBody>() && hasCollider(child)); });
+        entity.eachChild([&found](engine::Entity child) { found = found || (!child.get<components::RigidBody>() && !child.get<components::Character>() && hasCollider(child)); });
         return found;
     }
 
@@ -659,6 +931,10 @@ namespace vlx::editor
 
         addMenuItem<components::Name>(menu, "Name", entity.get<components::Name>() ? added : "", {"Entity"});
         addMenuItem<components::StaticMesh>(menu, "Static Mesh", entity.get<components::StaticMesh>() ? added : "");
+        addMenuItem<components::Decal>(menu, "Decal", entity.get<components::Decal>() ? added : "")
+            .setTooltip("Puts a picture onto walls and floors, like dirt, a poster or a bullet hole.\nThe picture is a material with the surface Decal. The entity is a box, and everything solid inside the box gets the picture.");
+        addMenuItem<components::LifeSpan>(menu, "Life Span", entity.get<components::LifeSpan>() ? added : "")
+            .setTooltip("Deletes this entity by itself, some seconds after the scene starts to play.\nA decal can fade in and out.");
         addMenuItem<components::Camera>(menu, "Camera", entity.get<components::Camera>() ? added : "")
             .setTooltip("The game is seen through this entity while the scene plays.\nIt looks along its blue axis, away from the arrow. The first camera of a scene is the active one.");
         fillScriptMenu(menu.addMenu("Scripts"));
@@ -672,6 +948,8 @@ namespace vlx::editor
         addMenuItem<components::BoxCollider>(menu, "Box Collider", entity.get<components::BoxCollider>() ? added : "", fitCollider().getBox());
         addMenuItem<components::SphereCollider>(menu, "Sphere Collider", entity.get<components::SphereCollider>() ? added : "", fitCollider().getSphere());
         addMenuItem<components::CapsuleCollider>(menu, "Capsule Collider", entity.get<components::CapsuleCollider>() ? added : "", fitCollider().getCapsule());
+        addMenuItem<components::Character>(menu, "Character", entity.get<components::Character>() ? added : "", fitCollider().getCharacter())
+            .setTooltip("For players, enemies and everyone else who walks. It stands on the ground, slides along walls,\nclimbs stairs and pushes things. A script lets it walk and jump: character().walk() and character().jump().\nIt needs no collider and no Rigid Body.");
         menu.addSeparator();
         addMenuItem<components::Sky>(menu, "Sky",sceneHas<components::Sky>(entity) ? inScene : "");
         addMenuItem<components::LightProbes>(menu, "Light Probes", sceneHas<components::LightProbes>(entity) ? inScene : "")
@@ -680,6 +958,14 @@ namespace vlx::editor
             .setTooltip("Fog over the whole scene, or mist that lies on the ground.\nOne is enough, it does not matter where: the height is a setting of the fog.\nAdd Light Probes too, so that the fog in closed rooms gets as dark as the room.");
         addMenuItem<components::Wind>(menu, "Wind", sceneHas<components::Wind>(entity) ? inScene : "")
             .setTooltip("Bends the plants of the whole scene. One is enough, it does not matter where.\nSway bends a plant: Import Settings of its model > Meshes.\nFlutter makes its leaves tremble: open its material file.");
+        addMenuItem<components::Terrain>(menu, "Terrain", sceneHas<components::Terrain>(entity) ? inScene : entity.get<components::StaticMesh>() ? "has a mesh" : "")
+            .setTooltip("The ground of the whole scene. One is enough.\nAlone it is flat, a Terrain Generator gives it hills.\nThe entity is its middle, and it is always loaded.");
+        addMenuItem<components::TerrainGenerator>(menu, "Terrain Generator", entity.get<components::TerrainGenerator>() ? added : entity.get<components::Terrain>() ? "" : "needs a Terrain")
+            .setTooltip("Gives the Terrain of this entity hills. Without it the ground is flat.\nHow high and how wide they are are values of it, also for scripts.");
+        addMenuItem<components::TerrainShape>(menu, "Terrain Shape", entity.get<components::TerrainShape>() ? added : sceneHas<components::Terrain>(entity) ? "" : "needs a Terrain")
+            .setTooltip("Changes the ground around this entity: a mountain, a hole for a lake or a flat place.\nIt moves, turns and grows with the entity. A scene can have many, and they are always loaded.");
+        addMenuItem<components::PostProcessVolume>(menu, "Post Process Volume", entity.get<components::PostProcessVolume>() ? added : "")
+            .setTooltip("A box with its own mood, like a warm room beside a cool street. It counts while the camera is inside.\nOnly the values with a tick change, the others stay as in the settings. A scene can have many.");
     }
 
     void InspectorView::fillScriptMenu(ui::Menu& menu)
@@ -745,7 +1031,12 @@ namespace vlx::editor
 
     ui::Section& InspectorView::addSection(const std::string& title, ui::IconFunction icon)
     {
-        auto& section = m_content->add<ui::Section>(title);
+        return addSection(*m_content, title, icon);
+    }
+
+    ui::Section& InspectorView::addSection(ui::Widget& parent, const std::string& title, ui::IconFunction icon)
+    {
+        auto& section = parent.add<ui::Section>(title);
         section.setIcon(icon);
         section.setOpen(!m_closedSections.contains(title));
         section.onToggled = [this, title](bool open)

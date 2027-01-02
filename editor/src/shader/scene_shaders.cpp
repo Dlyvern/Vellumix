@@ -28,7 +28,8 @@ namespace vlx::editor
     {
         std::string_view file;
         gpu::Shader SceneProgram::* shader;
-        bool isTranslucent{false};
+        AlphaMode surface{AlphaMode::Opaque};
+        bool onlyForHoles{false};
     };
 
     static constexpr std::array k_passes
@@ -37,10 +38,14 @@ namespace vlx::editor
         ScenePass{"static_mesh_surface.frag", &SceneProgram::surface},
         ScenePass{"static_mesh_subsurface.frag", &SceneProgram::surfaceWithSubsurface},
         ScenePass{"probe_look.frag", &SceneProgram::probeLook},
-        ScenePass{"static_mesh_translucent.frag", &SceneProgram::translucent, true},
-        ScenePass{"static_mesh.frag", &SceneProgram::translucentAsSolid, true},
-        ScenePass{"translucent_motion.frag", &SceneProgram::translucentMotion, true},
-        ScenePass{"background_scatter.frag", &SceneProgram::backgroundScatter, true}
+        ScenePass{"shadow_masked.frag", &SceneProgram::cutOut, AlphaMode::Opaque, true},
+        ScenePass{"object_motion.frag", &SceneProgram::cutOutMotion, AlphaMode::Opaque, true},
+        ScenePass{"object_mask.frag", &SceneProgram::cutOutMask, AlphaMode::Opaque, true},
+        ScenePass{"static_mesh_translucent.frag", &SceneProgram::translucent, AlphaMode::Translucent},
+        ScenePass{"static_mesh.frag", &SceneProgram::translucentAsSolid, AlphaMode::Translucent},
+        ScenePass{"translucent_motion.frag", &SceneProgram::translucentMotion, AlphaMode::Translucent},
+        ScenePass{"background_scatter.frag", &SceneProgram::backgroundScatter, AlphaMode::Translucent},
+        ScenePass{"decal.frag", &SceneProgram::decal, AlphaMode::Decal}
     };
 
     SceneShaders::SceneShaders(core::ThreadPool& threadPool, const std::filesystem::path& sources, const engine::assets::AssetDatabase& database, engine::ScenePrograms& programs)
@@ -66,8 +71,10 @@ namespace vlx::editor
 
             for(const ScenePass& pass : k_passes)
             {
-                if(!(program.*pass.shader).empty())
-                    onUnused(program.*pass.shader);
+                const gpu::Shader& shader = program.*pass.shader;
+
+                if(!shader.empty() && !isUsed(shader))
+                    onUnused(shader);
             }
         }
 
@@ -83,11 +90,21 @@ namespace vlx::editor
 
     void SceneShaders::showSaved(const std::filesystem::path& material)
     {
+        addSaved(material);
+
+        for(const std::filesystem::path& child : m_database.findChildMaterials(material))
+            addSaved(child);
+
+        showReady();
+    }
+
+    void SceneShaders::addSaved(const std::filesystem::path& material)
+    {
         m_saved.erase(material);
 
         engine::assets::MaterialFile file;
 
-        if(!engine::assets::loadMaterial(material, file) || !file.shader)
+        if(!engine::assets::loadMaterial(m_database.getMaterialPath(material), file) || !file.shader)
         {
             onReady(material);
             return;
@@ -96,7 +113,6 @@ namespace vlx::editor
         const std::string setup = SceneProgram::makeSetup(ShaderPlan(*file.shader), file.surface);
         m_failed.erase(setup);
         m_saved.emplace(material, Saved{setup, std::move(file)});
-        showReady();
     }
 
     void SceneShaders::update()
@@ -120,12 +136,12 @@ namespace vlx::editor
 
     engine::ProgramMaker SceneShaders::getProgramMaker() const
     {
-        return [compiler = m_compiler, cache = ShaderCache(m_database.getCacheDirectory())](const std::filesystem::path& material, const std::string& setup)
+        return [compiler = m_compiler, cache = ShaderCache(m_database.getCacheDirectory())](const engine::assets::MaterialPath& material, const std::string& setup)
         {
             Result result = compile(*compiler, cache, material, setup);
 
             if(!result.error.empty())
-                VLX_ERROR("The shader of the material {} could not be made:\n{}", core::toUtf8(material), result.error);
+                VLX_ERROR("The shader of the material {} could not be made:\n{}", core::toUtf8(material.file), result.error);
 
             return std::move(result.program);
         };
@@ -192,7 +208,7 @@ namespace vlx::editor
             Job job = std::move(m_waiting.front());
             m_waiting.pop_front();
 
-            job.result = m_threadPool.submit([compiler = m_compiler, cache = ShaderCache(m_database.getCacheDirectory()), material = job.material, setup = job.setup]
+            job.result = m_threadPool.submit([compiler = m_compiler, cache = ShaderCache(m_database.getCacheDirectory()), material = m_database.getMaterialPath(job.material), setup = job.setup]
             {
                 return compile(*compiler, cache, material, setup);
             });
@@ -214,7 +230,15 @@ namespace vlx::editor
         return std::ranges::any_of(m_saved, [&setup](const auto& saved) { return saved.second.setup == setup; });
     }
 
-    SceneShaders::Result SceneShaders::compile(const ShaderCompiler& compiler, const ShaderCache& cache, const std::filesystem::path& material, const std::string& setup)
+    bool SceneShaders::isUsed(const gpu::Shader& shader) const
+    {
+        return std::ranges::any_of(m_programs.getAll(), [&](ProgramId id)
+        {
+            return std::ranges::any_of(k_passes, [&](const ScenePass& pass) { return m_programs.get(id)->*pass.shader == shader; });
+        });
+    }
+
+    SceneShaders::Result SceneShaders::compile(const ShaderCompiler& compiler, const ShaderCache& cache, const engine::assets::MaterialPath& material, const std::string& setup)
     {
         engine::assets::MaterialFile file;
 
@@ -227,14 +251,14 @@ namespace vlx::editor
             return {};
 
         const ShaderWriter writer(plan);
-        const bool isTranslucent = file.surface == AlphaMode::Translucent;
+        const AlphaMode surface = file.surface == AlphaMode::Mask ? AlphaMode::Opaque : file.surface;
 
         Result result{.cached = true};
-        result.program = SceneProgram{.setup = setup, .valueCount = plan.getValueNodes().size(), .hasSubsurface = file.shader->isJoined(SurfaceInput::Subsurface), .hasRoughness = file.shader->isJoined(SurfaceInput::Roughness)};
+        result.program = SceneProgram{.setup = setup, .valueCount = plan.getValues().size(), .hasSubsurface = file.shader->isJoined(SurfaceInput::Subsurface), .hasRoughness = file.shader->isJoined(SurfaceInput::Roughness), .movesHoles = plan.usesTime(SurfaceInput::CutOut)};
 
         for(const ScenePass& pass : k_passes)
         {
-            if(pass.isTranslucent != isTranslucent)
+            if(pass.surface != surface || (pass.onlyForHoles && !plan.isJoined(SurfaceInput::CutOut)))
                 continue;
 
             CompiledShader shader = compiler.load(cache, setup, pass.file, writer.getText());

@@ -37,6 +37,7 @@ namespace vlx::engine
         enum class Purpose
         {
             Scene,
+            FarMeshes,
             Preview
         };
 
@@ -45,6 +46,8 @@ namespace vlx::engine
             math::Vec3 value{0.0f};
             std::optional<uint32_t> texture;
             assets::TextureContent content{assets::TextureContent::Color};
+            float smallestRepeat{1.0f};
+            bool cutsHoles{false};
         };
 
         struct UsedMaterial
@@ -59,6 +62,7 @@ namespace vlx::engine
             math::Vec3 tint{1.0f};
             float refraction{assets::MaterialData::k_usualRefraction};
             float thickness{0.0f};
+            assets::DecalChanges decalChanges;
             bool hasFile{false};
             std::string shader;
             std::vector<BoxValue> boxValues;
@@ -81,7 +85,7 @@ namespace vlx::engine
         };
 
         MaterialTextures(const assets::AssetDatabase& database, const assets::ModelData& source, const assets::ImportSettings& settings, const assets::MaterialFiles& files, Purpose purpose = Purpose::Scene);
-        MaterialTextures(const assets::AssetDatabase& database, ReadyMaterials ready);
+        MaterialTextures(const assets::AssetDatabase& database, ReadyMaterials ready, Purpose purpose = Purpose::Scene);
 
         void setMaterials(const assets::ImportSettings& settings, const assets::MaterialFiles& files);
 

@@ -15,6 +15,7 @@
 #include "vellumix/gpu/device.hpp"
 #include "vellumix/ui/widget.hpp"
 
+#include <chrono>
 #include <memory>
 
 namespace vlx::editor
@@ -42,13 +43,18 @@ namespace vlx::editor
         void render(gpu::CommandList& commands, engine::MaterialPreviewRenderer& renderer);
 
     private:
+        using Clock = std::chrono::steady_clock;
+
         class Picture;
+
+        float takePassedSeconds();
 
         PreviewDesc m_desc;
         engine::assets::MaterialFile m_material;
         std::shared_ptr<const engine::MaterialProgram> m_program;
         engine::PreviewLight m_light;
         std::unique_ptr<engine::MaterialPreview> m_preview;
+        Clock::time_point m_lastUpdate;
 
         Picture* m_picture{nullptr};
         PropertyList* m_properties{nullptr};

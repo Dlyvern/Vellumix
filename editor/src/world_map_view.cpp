@@ -47,6 +47,8 @@ namespace vlx::editor
         m_text->setStretch(1.0f);
         m_text->setTooltip("The world from above, bright = high, dark = not loaded.\nDrag over the map = select cells, Ctrl adds to the selection.\nDouble click = go there and load the cells around it.\nWheel = zoom, middle mouse button = move the map.\nThe number of MB is the size of the meshes, each model counted once.");
 
+        addLoading();
+
         m_map = &add<WorldMap>();
         m_map->setStretch(1.0f);
         m_map->onSelectionChanged = [this]
@@ -61,9 +63,53 @@ namespace vlx::editor
         };
     }
 
+    void WorldMapView::addLoading()
+    {
+        constexpr float k_gap = 8.0f;
+        constexpr float k_fieldWidth = 90.0f;
+
+        auto& row = add<ui::Widget>();
+        row.setLayout({ui::Direction::Row, k_gap, {}, ui::Align::Center});
+        row.add<ui::Label>("Load distance").setStyle(ui::TextStyle::Dim);
+
+        m_loadDistance = &row.add<ui::NumberField>();
+        m_loadDistance->setRange(engine::WorldSettings::k_minDistance, engine::WorldSettings::k_maxDistance);
+        m_loadDistance->setSpeed(1.0f);
+        m_loadDistance->setDecimals(0);
+        m_loadDistance->setSuffix(" m");
+        m_loadDistance->setSize({k_fieldWidth, 0.0f});
+        m_loadDistance->setTooltip("Play and the finished game load the cells around the camera up to this distance\nand take them out of memory behind it. Saved in the scene.\nPlayers can lower it with the setting World distance.");
+        m_loadDistance->onChanged = [this](float value) { changeWorld([value](engine::WorldSettings& world) { world.loadDistance = value; }); };
+
+        m_loadEverything = &row.add<ui::Checkbox>("Load everything");
+        m_loadEverything->setTooltip("Play and the finished game load the whole world at the start and keep it.\nOnly for worlds that fit into the memory of every player.");
+        m_loadEverything->onChanged = [this](bool checked) { changeWorld([checked](engine::WorldSettings& world) { world.loadEverything = checked; }); };
+
+        m_farVersions = &row.add<ui::Checkbox>("Far versions");
+        m_farVersions->setTooltip("Show simple versions of the cells that are not loaded.\nThey are made when the scene is opened or saved and can not be selected.\nPlay always shows them.");
+        m_farVersions->onChanged = [this](bool checked) { m_document.setFarVersions(checked); };
+    }
+
+    void WorldMapView::changeWorld(const std::function<void(engine::WorldSettings&)>& change)
+    {
+        engine::Scene* scene = m_document.getScene();
+
+        if(!scene || m_document.isLocked())
+            return;
+
+        engine::WorldSettings world = scene->getWorldSettings();
+        change(world);
+        scene->setWorldSettings(world);
+    }
+
     void WorldMapView::setCamera(const engine::Camera* camera)
     {
         m_camera = camera;
+    }
+
+    void WorldMapView::setPlayedWorld(const engine::PlayedWorld* playedWorld)
+    {
+        m_playedWorld = playedWorld;
     }
 
     void WorldMapView::showAll()
@@ -73,13 +119,17 @@ namespace vlx::editor
 
     void WorldMapView::update()
     {
-        const Content content = findContent();
+        Content content = findContent();
 
         if(m_camera)
             m_map->setCamera(m_camera->getPosition(), m_camera->getForward());
 
         updateShapes(content);
         showButtons();
+        showLoading();
+
+        if(m_playedWorld)
+            content.playedCells = m_playedWorld->getRevision();
 
         if(content == m_shownCells)
             return;
@@ -100,7 +150,7 @@ namespace vlx::editor
     WorldMapView::Content WorldMapView::findContent() const
     {
         const engine::Scene* scene = m_document.getScene();
-        return {scene ? scene->getRevision() : 0, m_history.getRevision(), m_document.getCells().getRevision(), m_models.isLoading()};
+        return {scene ? scene->getRevision() : 0, m_history.getRevision(), m_document.getCells().getRevision(), m_models.isLoading() && !m_playedWorld, std::nullopt};
     }
 
     void WorldMapView::updateShapes(const Content& content)
@@ -111,7 +161,7 @@ namespace vlx::editor
         const Clock::time_point now = Clock::now();
         engine::Scene* scene = m_document.getScene();
 
-        if(scene && content != m_shownShapes && !m_shapes.isBuilding() && !m_document.isLocked() && now - m_lastShapes >= k_pause)
+        if(scene && content != m_shownShapes && !m_shapes.isBuilding() && now - m_lastShapes >= k_pause)
         {
             const std::vector<CellStatus> cells = m_document.getCells().getCells();
             const auto loadedCount = static_cast<size_t>(std::ranges::count(cells, CellState::Loaded, &CellStatus::state));
@@ -146,6 +196,12 @@ namespace vlx::editor
 
     void WorldMapView::showCells()
     {
+        if(m_playedWorld)
+        {
+            m_map->setCells(m_playedWorld->getCells());
+            return;
+        }
+
         WorldMap::Cells cells;
 
         for(const CellStatus& cell : m_document.getCells().getCells())
@@ -164,8 +220,32 @@ namespace vlx::editor
         m_loadAll->setEnabled(canChange && !m_document.getCells().isComplete());
     }
 
+    void WorldMapView::showLoading()
+    {
+        const engine::Scene* scene = m_document.getScene();
+        const engine::WorldSettings world = scene ? scene->getWorldSettings() : engine::WorldSettings{};
+        const bool canChange = scene && !m_document.isLocked();
+
+        m_loadDistance->setValue(world.loadDistance);
+        m_loadDistance->setEnabled(canChange && !world.loadEverything);
+        m_loadEverything->setChecked(world.loadEverything);
+        m_loadEverything->setEnabled(canChange);
+        m_farVersions->setChecked(m_document.showsFarVersions());
+        m_farVersions->setEnabled(!m_document.isLocked());
+    }
+
     void WorldMapView::showText()
     {
+        if(m_playedWorld)
+        {
+            const WorldMap::Cells played = m_playedWorld->getCells();
+            const auto loadedCount = std::ranges::count(played, CellState::Loaded, &WorldMap::Cells::value_type::second);
+
+            m_text->setStyle(ui::TextStyle::Dim);
+            m_text->setText(std::format("Playing: {} of {} loaded", loadedCount, countCells(played.size())));
+            return;
+        }
+
         const engine::WorldCells& cells = m_document.getCells();
         const std::vector<CellStatus> all = cells.getCells();
         const size_t refused = m_showsProblems ? cells.getRefused().size() : 0;

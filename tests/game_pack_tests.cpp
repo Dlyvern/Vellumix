@@ -11,10 +11,14 @@
 #include "engine/game_packer.hpp"
 #include "engine/saved_light.hpp"
 #include "engine/scene_programs.hpp"
+#include "engine/script/script_materials.hpp"
+#include "engine/script/script_registry.hpp"
 
 #include "assets/imported_texture.hpp"
 #include "assets/texture_cache.hpp"
 #include "assets/texture_file.hpp"
+#include "cell_content.hpp"
+#include "far/far_cache.hpp"
 #include "material_textures.hpp"
 #include "model_reader.hpp"
 #include "model_settings.hpp"
@@ -36,6 +40,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -138,6 +143,17 @@ namespace vlx::tests
             addBoxes(k_green, "green", {.type = ShaderNodeType::Color, .color = {0.0f, 1.0f, 0.0f}}, SurfaceInput::BaseColor);
             addBoxes(k_rough, "rough", {.type = ShaderNodeType::Number, .number = 0.5f}, SurfaceInput::Roughness);
             addScene(makeLamp(k_lamp, std::format(R"({{"Wood": {{"asset": "{}"}}, "Paint": {{"asset": "{}"}}, "Bark": {{"asset": "{}"}}}})", k_red.toString(), k_green.toString(), k_rough.toString())));
+        }
+
+        void addWorld(const std::string& world = "{}")
+        {
+            const std::string cells = std::format(R"({{"folder": "room.cells", "list": [{{"name": "2_0", "min": [156, 0, 0], "max": [356, 50, 9], "models": ["{}"]}}, {{"name": "9_0", "min": [0, 0, 0], "max": [0, 0, 0]}}]}})", k_lamp.toString());
+            const std::string lamp = std::format(R"("staticMesh": {{"asset": "{}", "mesh": "Quad", "lastPath": "secret folder/lamp.fbx"}}, "materials": {{"Wood": {{"asset": "{}"}}}})", k_lamp.toString(), k_paint.toString());
+            folder.write("assets/room.cells/2_0.vlxcell", std::format(R"({{"formatVersion": 2, "entities": [{{"id": "0000000000000001", "transform": {{"position": [256, 0, 0], "scale": [200, 200, 200]}}, {}}}]}})", lamp));
+            folder.write("assets/room.cells/9_0.vlxcell", R"({"formatVersion": 2, "entities": [{"id": "0000000000000003", "name": "Empty", "transform": {}}]})");
+            folder.write("assets/room.vlxscene", std::format(R"({{"formatVersion": 2, "world": {}, "entities": [{{"id": "0000000000000002", "transform": {{}}, "camera": {{}}}}], "cells": {}}})", world, cells));
+            add("room.vlxscene", {.id = k_room});
+            REQUIRE(database.scan(assets));
         }
 
         void addScene(const std::string& entities)
@@ -267,10 +283,12 @@ namespace vlx::tests
         material.tint = {0.4f, 0.5f, 0.6f};
         material.refraction = 1.7f;
         material.thickness = 0.8f;
+        material.decalChanges = {.color = true, .normal = false, .roughness = false, .glow = true};
         material.hasFile = true;
         material.shader = "color\nsurface 0.0";
         material.boxValues.push_back({.value = {0.7f, 0.8f, 0.9f}});
-        material.boxValues.push_back({.texture = 1, .content = engine::assets::TextureContent::Normal});
+        material.boxValues.push_back({.texture = 1, .content = engine::assets::TextureContent::Normal, .smallestRepeat = 0.25f});
+        material.boxValues.push_back({.texture = 0, .cutsHoles = true});
 
         std::vector<std::byte> bytes = model.write();
         const std::optional<PackModel> read = PackModel::read(bytes);
@@ -303,13 +321,17 @@ namespace vlx::tests
         CHECK(same.tint == material.tint);
         CHECK(same.refraction == 1.7f);
         CHECK(same.thickness == 0.8f);
+        CHECK(same.decalChanges == material.decalChanges);
         CHECK(same.hasFile);
         CHECK(same.shader == material.shader);
-        REQUIRE(same.boxValues.size() == 2);
+        REQUIRE(same.boxValues.size() == 3);
         CHECK(same.boxValues[0].value == material.boxValues[0].value);
         CHECK_FALSE(same.boxValues[0].texture.has_value());
         CHECK(same.boxValues[1].texture == 1u);
         CHECK(same.boxValues[1].content == engine::assets::TextureContent::Normal);
+        CHECK(same.boxValues[1].smallestRepeat == 0.25f);
+        CHECK_FALSE(same.boxValues[1].cutsHoles);
+        CHECK(same.boxValues[2].cutsHoles);
 
         bytes[bytes.size() / 2] ^= std::byte{1};
         CHECK_FALSE(PackModel::read(bytes));
@@ -372,6 +394,56 @@ namespace vlx::tests
         CHECK(paint->textures.at(paint->materials[0].data.baseColorTexture).number == wood);
     }
 
+    TEST_CASE("Game pack: a decal brings its material")
+    {
+        PackedProject project;
+        project.addLamp();
+        project.addPaint();
+        project.addScene(std::format(R"({{"name": "Dirt", "transform": {{}}, "decal": {{"size": [1, 1, 0.5], "material": {{"asset": "{}", "lastPath": "secret folder/paint.vlxmaterial"}}}}}})", k_paint.toString()));
+
+        const GamePacker::Result result = project.pack();
+        REQUIRE(result.problem == GamePacker::Problem::None);
+        CHECK(result.contents.materialCount == 1);
+        CHECK(result.contents.textureCount == 1);
+        CHECK(result.contents.missingCount == 0);
+
+        const std::optional<PackFile> pack = PackFile::open(project.file);
+        REQUIRE(pack);
+        CHECK(PackModel::read(pack->read(engine::pack::getModelName(k_paint))));
+        CHECK(toString(pack->read(engine::pack::getSceneName(k_room))).find(k_paint.toString()) != std::string::npos);
+        CHECK(readFile(project.file).find("secret") == std::string::npos);
+    }
+
+    TEST_CASE("Game pack: materials that only scripts use come along with their names")
+    {
+        PackedProject project;
+        project.addLamp();
+        project.addPaint();
+        project.addScene(R"({"name": "Eye", "transform": {}, "camera": {}})");
+
+        engine::script::ScriptRegistry scripts;
+        scripts.addMaterial("Foot print", "secret folder/paint.vlxmaterial");
+        scripts.addMaterial("Lost", "secret folder/lost.vlxmaterial");
+
+        GamePacker packer(project.threadPool, project.database, {.startScene = k_room, .file = project.file, .materials = engine::script::ScriptMaterials::find(scripts, project.database)});
+        const GamePacker::Result result = packer.take();
+        REQUIRE(result.problem == GamePacker::Problem::None);
+        CHECK(result.contents.materialCount == 1);
+        CHECK(result.contents.textureCount == 1);
+        CHECK(result.contents.missingCount == 1);
+
+        const std::unique_ptr<GamePack> pack = GamePack::open(project.file);
+        REQUIRE(pack);
+        CHECK(pack->readScriptMaterials().get("Foot print").asset == k_paint);
+        CHECK(pack->readScriptMaterials().getIds() == std::vector{k_paint});
+        CHECK_FALSE(pack->readScriptMaterials().get("Lost").asset.isValid());
+        CHECK(PackModel::read(pack->getFile()->read(engine::pack::getModelName(k_paint))));
+        CHECK(readFile(project.file).find("secret") == std::string::npos);
+
+        REQUIRE(project.pack().problem == GamePacker::Problem::None);
+        CHECK(GamePack::open(project.file)->readScriptMaterials().getFiles().empty());
+    }
+
     TEST_CASE("Game pack: a texture has the same bytes as in the editor")
     {
         PackedProject project;
@@ -405,7 +477,7 @@ namespace vlx::tests
         }
     }
 
-    TEST_CASE("Game pack: a scene in cells is packed as a whole")
+    TEST_CASE("Game pack: every cell of a scene can be read on its own")
     {
         PackedProject project;
         project.addLamp();
@@ -413,7 +485,8 @@ namespace vlx::tests
 
         const std::string lamp = PackedProject::makeLamp(k_lamp, std::format(R"({{"Wood": {{"asset": "{}", "lastPath": "secret folder/paint.vlxmaterial"}}}})", k_paint.toString()));
         project.folder.write("assets/room.cells/2_0.vlxcell", std::format(R"({{"formatVersion": 2, "entities": [{{"id": "0000000000000001", {}]}})", lamp.substr(1)));
-        project.folder.write("assets/room.vlxscene", R"({"formatVersion": 2, "entities": [{"id": "0000000000000002", "transform": {}, "camera": {}}], "cells": {"folder": "room.cells", "list": [{"name": "2_0", "min": [0, 0, 0], "max": [0, 0, 0]}]}})");
+        project.folder.write("assets/room.cells/-1_3.vlxcell", R"({"formatVersion": 2, "entities": [{"id": "0000000000000003", "name": "Far", "transform": {}}]})");
+        project.folder.write("assets/room.vlxscene", R"({"formatVersion": 2, "world": {"loadDistance": 64.0}, "entities": [{"id": "0000000000000002", "transform": {}, "camera": {}}], "cells": {"folder": "room.cells", "list": [{"name": "-1_3", "min": [0, 0, 0], "max": [0, 0, 0]}, {"name": "2_0", "min": [0, 0, 0], "max": [0, 0, 0]}]}})");
         project.add("room.vlxscene", {.id = k_room});
         REQUIRE(project.database.scan(project.assets));
 
@@ -427,9 +500,143 @@ namespace vlx::tests
         REQUIRE(pack);
 
         const std::string scene = pack->readScene(k_room);
-        CHECK(scene.find(k_lamp.toString()) != std::string::npos);
+        CHECK(scene.find("staticMesh") == std::string::npos);
+        CHECK(scene.find("camera") != std::string::npos);
+        CHECK(scene.find("loadDistance") != std::string::npos);
         CHECK(scene.find("room.cells") == std::string::npos);
-        CHECK(scene.find("secret folder") == std::string::npos);
+
+        const std::vector<engine::PlayedCell> cells = pack->findCells(k_room);
+        REQUIRE(cells.size() == 2);
+        CHECK(pack->findCells(k_lamp).empty());
+
+        const auto lampCell = std::ranges::find(cells, engine::CellPlace{2, 0}, &engine::PlayedCell::place);
+        REQUIRE(lampCell != cells.end());
+        CHECK(lampCell->objects.empty());
+        CHECK(lampCell->file.path == project.file);
+
+        const std::string text = readFile(project.file).substr(lampCell->file.offset, lampCell->file.size);
+        CHECK(text.find(k_lamp.toString()) != std::string::npos);
+        CHECK(text.find(k_paint.toString()) != std::string::npos);
+        CHECK(text.find("secret folder") == std::string::npos);
+
+        const std::unique_ptr<engine::CellContent> content = engine::CellContent::read(std::as_bytes(std::span(text)), "2_0");
+        REQUIRE(content);
+        CHECK(content->objects.size() == 1);
+    }
+
+    TEST_CASE("Game pack: objects in cell files that the scene does not list are always loaded")
+    {
+        PackedProject project;
+        project.addLamp();
+        project.folder.write("assets/room.cells/2_0.vlxcell", R"({"formatVersion": 2, "entities": [{"id": "0000000000000001", "name": "Known", "transform": {}}]})");
+        project.folder.write("assets/room.cells/5_5.vlxcell", R"({"formatVersion": 2, "entities": [{"id": "0000000000000004", "name": "Unknown", "transform": {}}]})");
+        project.folder.write("assets/room.vlxscene", R"({"formatVersion": 2, "entities": [{"id": "0000000000000002", "transform": {}, "camera": {}}], "cells": {"folder": "room.cells", "list": [{"name": "2_0", "min": [0, 0, 0], "max": [0, 0, 0]}]}})");
+        project.add("room.vlxscene", {.id = k_room});
+        REQUIRE(project.database.scan(project.assets));
+        REQUIRE(project.pack().problem == GamePacker::Problem::None);
+
+        const std::unique_ptr<GamePack> pack = GamePack::open(project.file);
+        REQUIRE(pack);
+        CHECK(pack->readScene(k_room).find("Unknown") != std::string::npos);
+        CHECK(pack->findCells(k_room).size() == 1);
+    }
+
+    TEST_CASE("Game pack: the far versions of the cells come along, with everything the game needs to show them")
+    {
+        PackedProject project;
+        project.addLamp();
+        project.addPaint();
+        project.addWorld();
+
+        const GamePacker::Result result = project.pack();
+        REQUIRE(result.problem == GamePacker::Problem::None);
+        CHECK(result.contents.farCellCount == 1);
+        CHECK(result.contents.missingCount == 0);
+
+        const std::unique_ptr<GamePack> pack = GamePack::open(project.file);
+        REQUIRE(pack);
+        CHECK(pack->findFarCells(k_lamp).empty());
+
+        const std::vector<engine::FarCell> cells = pack->findFarCells(k_room);
+        REQUIRE(cells.size() == 1);
+        CHECK(cells.front().place == engine::CellPlace{2, 0});
+        CHECK(cells.front().bounds.min == math::Vec3(156.0f, 0.0f, 0.0f));
+        CHECK(cells.front().bounds.max == math::Vec3(356.0f, 50.0f, 9.0f));
+        CHECK(cells.front().file.path == project.file);
+        CHECK(cells.front().file.size == result.contents.farBytes);
+
+        const std::vector<engine::PlayedCell> played = pack->findCells(k_room);
+        REQUIRE(played.size() == 2);
+
+        for(const engine::PlayedCell& cell : played)
+        {
+            REQUIRE(cell.bounds.has_value() == (cell.place == cells.front().place));
+
+            if(!cell.bounds)
+                continue;
+
+            CHECK(cell.bounds->min == cells.front().bounds.min);
+            CHECK(cell.bounds->max == cells.front().bounds.max);
+        }
+
+        const std::string bytes = readFile(project.file).substr(cells.front().file.offset, cells.front().file.size);
+        const std::optional<engine::FarVersion> version = engine::FarCache::read(std::as_bytes(std::span(bytes)));
+        REQUIRE(version);
+        CHECK_FALSE(version->isEmpty());
+
+        for(const engine::FarMaterial& material : version->materials)
+        {
+            ModelReader reader(project.threadPool, {.id = material.model, .pack = pack->getFile(), .onlyMaterials = true});
+            const std::optional<ModelReader::Result> read = reader.take();
+            REQUIRE(read);
+            CHECK(read->model.packedMeshes.empty());
+            REQUIRE(read->packed);
+            CHECK(std::ranges::any_of(read->packed->materials.materials, [&](const MaterialTextures::UsedMaterial& known) { return known.data.name == material.name; }));
+            CHECK(read->packed->materials.textures.size() == 2);
+            CHECK((!material.file.isValid() || pack->getDatabase().findPath(material.file)));
+        }
+
+        CHECK(project.readForGame(k_lamp, *pack).model.packedMeshes.size() == 1);
+        CHECK(readFile(project.file).find("secret") == std::string::npos);
+    }
+
+    TEST_CASE("Game pack: a far version is made once, not for every build")
+    {
+        PackedProject project;
+        project.addLamp();
+        project.addPaint();
+        project.addWorld();
+        REQUIRE(project.pack().contents.farCellCount == 1);
+
+        const std::filesystem::path file = engine::FarCache(project.database.getCacheDirectory(), k_room).getFile({2, 0});
+        const std::filesystem::file_time_type time = std::filesystem::last_write_time(file);
+        CHECK(project.pack().contents.farCellCount == 1);
+        CHECK(std::filesystem::last_write_time(file) == time);
+
+        std::filesystem::resize_file(file, std::filesystem::file_size(file) - 8);
+        CHECK(project.pack().contents.missingCount == 1);
+        CHECK(project.pack().contents.missingCount == 0);
+    }
+
+    TEST_CASE("Game pack: a world that is loaded completely brings no far versions, also no old ones")
+    {
+        PackedProject project;
+        project.addLamp();
+        project.addPaint();
+        project.addWorld();
+        REQUIRE(project.pack().contents.farCellCount == 1);
+
+        project.addWorld(R"({"loadEverything": true})");
+        const GamePacker::Result result = project.pack();
+        CHECK(result.problem == GamePacker::Problem::None);
+        CHECK(result.contents.farCellCount == 0);
+        CHECK(result.contents.missingCount == 0);
+
+        const std::unique_ptr<GamePack> pack = GamePack::open(project.file);
+        REQUIRE(pack);
+        CHECK(pack->findCells(k_room).size() == 2);
+        CHECK(pack->findFarCells(k_room).empty());
+        CHECK_FALSE(pack->getFile()->find(engine::pack::getMaterialsName(k_lamp)));
     }
 
     TEST_CASE("Game pack: the game finds its start scene, its models and the settings of the project")
@@ -585,9 +792,10 @@ namespace vlx::tests
     {
         const SceneProgram program
         {
-            .setup = "color\nsurface 0.0", .valueCount = 3, .hasSubsurface = true, .hasRoughness = true,
+            .setup = "color\nsurface 0.0", .valueCount = 3, .hasSubsurface = true, .hasRoughness = true, .movesHoles = true,
             .lit = gpu::Shader({1}), .surface = gpu::Shader({2, 2}), .surfaceWithSubsurface = gpu::Shader({3}), .probeLook = gpu::Shader({4}),
-            .translucent = gpu::Shader({5}), .translucentAsSolid = gpu::Shader({6}), .translucentMotion = gpu::Shader({7})
+            .cutOut = gpu::Shader({9}), .cutOutMotion = gpu::Shader({10}), .cutOutMask = gpu::Shader({11}),
+            .translucent = gpu::Shader({5}), .translucentAsSolid = gpu::Shader({6}), .translucentMotion = gpu::Shader({7}), .decal = gpu::Shader({8})
         };
 
         std::vector<std::byte> bytes = engine::writePackProgram(program);
@@ -597,14 +805,19 @@ namespace vlx::tests
         CHECK(read->valueCount == 3);
         CHECK(read->hasSubsurface);
         CHECK(read->hasRoughness);
+        CHECK(read->movesHoles);
         CHECK(read->lit == program.lit);
         CHECK(read->surface == program.surface);
         CHECK(read->surfaceWithSubsurface == program.surfaceWithSubsurface);
         CHECK(read->probeLook == program.probeLook);
+        CHECK(read->cutOut == program.cutOut);
+        CHECK(read->cutOutMotion == program.cutOutMotion);
+        CHECK(read->cutOutMask.empty());
         CHECK(read->translucent == program.translucent);
         CHECK(read->translucentAsSolid == program.translucentAsSolid);
         CHECK(read->translucentMotion == program.translucentMotion);
         CHECK(read->backgroundScatter.empty());
+        CHECK(read->decal == program.decal);
 
         bytes[bytes.size() / 2] ^= std::byte{1};
         CHECK_FALSE(engine::readPackProgram(bytes));
@@ -618,10 +831,10 @@ namespace vlx::tests
         std::mutex mutex;
         std::map<std::string, std::string> asked;
 
-        const GamePacker::Result result = project.packShaders([&](const std::filesystem::path& material, const std::string& setup)
+        const GamePacker::Result result = project.packShaders([&](const engine::assets::MaterialPath& material, const std::string& setup)
         {
             const std::lock_guard lock(mutex);
-            const std::string name = asked[setup] = material.stem().string();
+            const std::string name = asked[setup] = material.file.stem().string();
             return name == "rough" ? std::nullopt : std::optional(SceneProgram{.setup = setup, .valueCount = 1, .lit = gpu::Shader({1, 2, 3})});
         });
 
@@ -648,6 +861,55 @@ namespace vlx::tests
         }
     }
 
+    TEST_CASE("Game pack: a child material brings its own values and shares the shader of its parent")
+    {
+        using engine::assets::ShaderNodeType;
+        using engine::assets::SurfaceInput;
+
+        constexpr math::Vec3 k_color{0.0f, 1.0f, 0.0f};
+
+        PackedProject project;
+        project.addLamp();
+        project.addBoxes(k_red, "red", {.type = ShaderNodeType::Color, .name = "Paint color", .color = {1.0f, 0.0f, 0.0f}}, SurfaceInput::BaseColor);
+
+        engine::assets::MaterialFile child;
+        child.parent = engine::assets::MaterialParent{.file = {k_red, "red.vlxmaterial"}, .changes = {{.name = "Paint color", .value = k_color}}};
+        REQUIRE(engine::assets::saveMaterial(project.assets / "green.vlxmaterial", child));
+        project.add("green.vlxmaterial", {.id = k_green});
+        project.addScene(PackedProject::makeLamp(k_lamp, std::format(R"({{"Wood": {{"asset": "{}"}}, "Paint": {{"asset": "{}"}}}})", k_red.toString(), k_green.toString())));
+
+        std::mutex mutex;
+        std::vector<std::string> asked;
+
+        const GamePacker::Result result = project.packShaders([&](const engine::assets::MaterialPath&, const std::string& setup)
+        {
+            const std::lock_guard lock(mutex);
+            asked.push_back(setup);
+            return std::optional(SceneProgram{.setup = setup, .valueCount = 1, .lit = gpu::Shader({1, 2, 3})});
+        });
+
+        REQUIRE(result.problem == GamePacker::Problem::None);
+        CHECK(asked.size() == 1);
+        CHECK(result.contents.shaderCount == 1);
+        CHECK(result.contents.brokenMaterialCount == 0);
+        CHECK(result.contents.missingCount == 0);
+
+        const std::unique_ptr<GamePack> pack = GamePack::open(project.file);
+        REQUIRE(pack);
+
+        for(const auto& [id, color] : {std::pair{k_red, math::Vec3(1.0f, 0.0f, 0.0f)}, std::pair{k_green, k_color}})
+        {
+            CAPTURE(id.toString());
+            const std::optional<PackModel> paint = PackModel::read(pack->getFile()->read(engine::pack::getModelName(id)));
+            REQUIRE(paint);
+
+            const MaterialTextures::UsedMaterial& material = paint->materials.at(0);
+            CHECK(material.shader == asked.at(0));
+            REQUIRE(material.boxValues.size() == 1);
+            CHECK(material.boxValues[0].value == color);
+        }
+    }
+
     TEST_CASE("Game pack: without custom shaders nothing is asked for and nothing is written")
     {
         PackedProject project;
@@ -655,7 +917,7 @@ namespace vlx::tests
         project.addPaint();
         project.addScene(PackedProject::makeLamp(k_lamp));
 
-        const GamePacker::Result result = project.packShaders([](const std::filesystem::path&, const std::string&) -> std::optional<SceneProgram>
+        const GamePacker::Result result = project.packShaders([](const engine::assets::MaterialPath&, const std::string&) -> std::optional<SceneProgram>
         {
             FAIL_CHECK("no material has boxes");
             return std::nullopt;
@@ -671,7 +933,7 @@ namespace vlx::tests
     {
         PackedProject project;
         project.addBoxPaints();
-        project.packShaders([](const std::filesystem::path&, const std::string& setup) { return std::optional(SceneProgram{.setup = setup, .lit = gpu::Shader({1, 2, 3})}); });
+        project.packShaders([](const engine::assets::MaterialPath&, const std::string& setup) { return std::optional(SceneProgram{.setup = setup, .lit = gpu::Shader({1, 2, 3})}); });
 
         const std::optional<PackFile> original = PackFile::open(project.file);
         REQUIRE(original);

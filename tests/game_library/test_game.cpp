@@ -13,5 +13,6 @@ public:
 void registerGame(vlx::engine::Game& game)
 {
     game.scripts.add<Rename>("Rename");
+    game.scripts.addMaterial("Footprint", "decals/footprint.vlxmaterial");
     game.input.addButton("Jump").bind(vlx::platform::Key::Space);
 }

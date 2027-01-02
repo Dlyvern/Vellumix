@@ -6,6 +6,7 @@
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -117,6 +118,17 @@ namespace vlx::physics
         }
 
         return result.Get();
+    }
+
+    uint32_t getShapeIndex(const JPH::Body& body, const JPH::SubShapeID& part)
+    {
+        const JPH::Shape& shape = *body.GetShape();
+
+        if(shape.GetType() != JPH::EShapeType::Compound)
+            return 0;
+
+        JPH::SubShapeID rest;
+        return static_cast<const JPH::CompoundShape&>(shape).GetSubShapeIndexFromID(part, rest);
     }
 
     Surface getSurface(const JPH::Body& body, const JPH::SubShapeID& part)

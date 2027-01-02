@@ -1,11 +1,13 @@
 #ifndef VLX_ENGINE_SHADOW_RENDERER_HPP
 #define VLX_ENGINE_SHADOW_RENDERER_HPP
 
+#include "detail_limit.hpp"
 #include "draw_counters.hpp"
 #include "draw_list.hpp"
 #include "gpu_draw_list.hpp"
 #include "kept_shadow.hpp"
 #include "look_pipelines.hpp"
+#include "program_pipelines.hpp"
 #include "render_scene.hpp"
 #include "shadow_receivers.hpp"
 #include "wide_sun_shadow.hpp"
@@ -58,7 +60,7 @@ namespace vlx::engine
         {
             float probeRadius{0.0f};
             float fogRadius{0.0f};
-            bool plantsMove{false};
+            bool shadowsMove{false};
             bool isOnlySun{false};
         };
 
@@ -77,6 +79,8 @@ namespace vlx::engine
         bool keepsShadows() const;
         void markChanged(const RenderScene& scene, std::span<const math::AABB> sceneChanges);
 
+        void setSurfaceDetail(const DetailLimit& detail);
+        void updatePrograms(const RenderScene& scene, const ScenePrograms& programs);
         void update(const Camera& camera, const RenderSun& sun, std::span<const RenderLight> lights, size_t visibleLights, const WideSunNeed& wideSun);
         void findReceivers(gpu::CommandList& commands, const Camera& camera, const SceneDepth& depth, uint64_t shadowData);
         void addSunViews(GpuDrawList& drawList, const DrawCounters& counters, const RenderScene& scene);
@@ -141,8 +145,8 @@ namespace vlx::engine
         graph::RenderGraph* m_graph{nullptr};
         graph::TargetHandle m_sunAtlas;
         graph::TargetHandle m_localAtlas;
-        MeshPipelines m_sunPipelines;
-        MeshPipelines m_localPipelines;
+        ProgramPipelines m_sunPipelines;
+        ProgramPipelines m_localPipelines;
         ShadowSettings m_settings;
         Stats m_stats;
 
@@ -154,6 +158,7 @@ namespace vlx::engine
         math::Vec4 m_cascadeRanges{1.0f};
         math::Vec4 m_cascadeWidestRadii{0.0f};
         float m_sunTangent{0.0f};
+        float m_surfaceError{0.0f};
         bool m_softSunActive{false};
         bool m_sunActive{false};
         std::unique_ptr<ShadowReceivers> m_receivers;

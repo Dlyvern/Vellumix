@@ -86,6 +86,12 @@ namespace vlx::editor::tools
         if(m_editor.isLoadingCells())
             unfinished["cells"] = "still loading";
 
+        if(m_editor.isLoadingFarVersions())
+            unfinished["far_versions"] = "still being made or loading";
+
+        if(m_editor.isLoadingModels())
+            unfinished["models"] = "still loading";
+
         if(m_editor.isSharpeningTextures())
             unfinished["textures"] = "still loading";
 

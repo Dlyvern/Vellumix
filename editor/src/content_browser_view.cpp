@@ -65,11 +65,16 @@ namespace vlx::editor
         m_browser->setVisible(project != nullptr);
     }
 
+    void ContentBrowserView::setNewScriptAction(ui::Action& action)
+    {
+        m_newScript = &action;
+    }
+
     void ContentBrowserView::showItem(const std::filesystem::path& path)
     {
         refresh();
 
-        const std::string key = core::toUtf8(path.lexically_relative(m_database.getRoot()).generic_u8string());
+        const std::string key = m_folders.getKey(path);
         const std::string folder = AssetFolders::getParent(key);
 
         if(!m_folders.contains(folder))
@@ -110,7 +115,7 @@ namespace vlx::editor
         if(!m_project)
             return;
 
-        m_import->setEnabled(!m_document.isLocked());
+        m_import->setEnabled(!m_document.isLocked() && !AssetFolders::isInScripts(m_current));
 
         if(m_revision != m_database.getRevision())
             refresh();
@@ -153,11 +158,10 @@ namespace vlx::editor
         };
 
         auto& refreshButton = bar.add<ui::Button>("Refresh");
-        refreshButton.setTooltip("Look for new and moved files in the assets folder");
+        refreshButton.setTooltip("Look for new and moved files in the assets and scripts folders");
         refreshButton.onClicked = [this] { m_database.scan(m_project->getAssetsDirectory()); };
 
         m_search = &bar.add<ui::TextField>();
-        m_search->setPlaceholder("Search assets...");
         m_search->setSize({k_searchWidth, 0.0f});
         m_search->onChanged = [this](const std::string&) { showItems(); };
 
@@ -203,7 +207,7 @@ namespace vlx::editor
         {
             const AssetFolders::Item& item = m_items[tiles.front()->getId()];
 
-            if(item.type == AssetFolders::ItemType::Texture)
+            if(item.type == AssetFolders::ItemType::Texture || item.type == AssetFolders::ItemType::Material)
                 data.value = item;
         };
 
@@ -228,8 +232,11 @@ namespace vlx::editor
 
     void ContentBrowserView::refresh()
     {
+        if(!m_project)
+            return;
+
         m_revision = m_database.getRevision();
-        m_folders.rebuild(m_database);
+        m_folders.rebuild(m_database, m_project->getScriptsDirectory());
 
         while(!m_folders.contains(m_current))
             m_current = AssetFolders::getParent(m_current);
@@ -274,8 +281,11 @@ namespace vlx::editor
         m_folderItems.clear();
         m_folderKeys = std::move(keys);
 
-        addFolderItem("", nullptr);
-        m_folderItems.at("")->setOpen(true);
+        for(const char* key : {AssetFolders::k_contentKey, AssetFolders::k_scriptsKey})
+        {
+            addFolderItem(key, nullptr);
+            m_folderItems.at(key)->setOpen(true);
+        }
 
         for(const std::string& key : open)
             if(const auto item = m_folderItems.find(key); item != m_folderItems.end())
@@ -314,7 +324,7 @@ namespace vlx::editor
                 const AssetFolders::Item& item = m_items[i];
                 ui::GridItem& tile = m_grid->addItem(item.name);
                 tile.setId(i);
-                tile.setTooltip(item.key);
+                tile.setTooltip(getTooltip(item));
 
                 switch(item.type)
                 {
@@ -339,8 +349,13 @@ namespace vlx::editor
                         break;
 
                     case AssetFolders::ItemType::Material:
-                        tile.setNote("Material");
+                        tile.setNote(m_database.isChildMaterial(item.path) ? "Child material" : "Material");
                         tile.setIcon(icons::drawMaterial);
+                        break;
+
+                    case AssetFolders::ItemType::Script:
+                        tile.setNote("Script");
+                        tile.setIcon(icons::drawScript);
                         break;
                 }
 
@@ -392,10 +407,7 @@ namespace vlx::editor
             const AssetFolders::Item& item = m_items[selected->getId()];
             text += std::format(" \xC2\xB7 Selected: {} ({})", item.name, selected->getNote());
 
-            std::error_code error;
-            const uintmax_t size = item.type != AssetFolders::ItemType::Folder ? std::filesystem::file_size(item.path, error) : 0;
-
-            if(size > 0 && !error)
+            if(const uintmax_t size = getSizeOnDisk(item); size > 0)
                 text += std::format(" \xC2\xB7 {} on disk", formatBytes(size));
         }
 
@@ -406,7 +418,7 @@ namespace vlx::editor
     {
         std::vector<PathBar::Part> parts{{m_current, m_folders.get(m_current).name}};
 
-        while(!parts.back().key.empty())
+        while(!AssetFolders::isTopFolder(parts.back().key))
         {
             const std::string parent = AssetFolders::getParent(parts.back().key);
             parts.push_back({parent, m_folders.get(parent).name});
@@ -417,7 +429,8 @@ namespace vlx::editor
 
         m_back->setEnabled(m_historyIndex > 0);
         m_forward->setEnabled(m_historyIndex + 1 < m_history.size());
-        m_up->setEnabled(!m_current.empty());
+        m_up->setEnabled(!AssetFolders::isTopFolder(m_current));
+        m_search->setPlaceholder(AssetFolders::isInScripts(m_current) ? "Search scripts..." : "Search assets...");
     }
 
     void ContentBrowserView::goTo(const std::string& key)
@@ -460,6 +473,8 @@ namespace vlx::editor
             onMaterialChosen(item.path);
         else if(item.type == AssetFolders::ItemType::Texture && onTextureChosen)
             onTextureChosen(item.path);
+        else if(item.type == AssetFolders::ItemType::Script && onScriptChosen)
+            onScriptChosen(item.path);
     }
 
     void ContentBrowserView::openMenu(const AssetFolders::Item& item, math::Vec2 position)
@@ -485,17 +500,64 @@ namespace vlx::editor
             };
         }
 
+        if(item.type == AssetFolders::ItemType::Material)
+        {
+            const bool isChild = m_database.isChildMaterial(item.path);
+            ui::MenuItem& child = m_menu->addItem("Make Child Material", isChild ? "is a child itself" : "");
+            child.setEnabled(!isChild);
+            child.setTooltip("A new material that follows this one. Only the values that you change in it are its own.");
+            child.onClicked = [this, path = item.path]
+            {
+                if(onChildMaterialRequested)
+                    onChildMaterialRequested(path);
+            };
+        }
+
+        if(item.type == AssetFolders::ItemType::Script)
+            addScriptItems(item);
+
         m_menu->openAt(position);
+    }
+
+    void ContentBrowserView::addScriptItems(const AssetFolders::Item& script)
+    {
+        if(!script.header.empty())
+        {
+            m_menu->addItem("Open Header").onClicked = [this, header = script.header]
+            {
+                if(onScriptChosen)
+                    onScriptChosen(header);
+            };
+        }
+
+        m_menu->addItem("Show in Explorer").onClicked = [this, path = script.path]
+        {
+            if(onShowInFolderRequested)
+                onShowInFolderRequested(path);
+        };
     }
 
     void ContentBrowserView::openFolderMenu(math::Vec2 position)
     {
+        const bool isInScripts = AssetFolders::isInScripts(m_current);
+
+        if(isInScripts && !m_newScript)
+            return;
+
         m_menu->clear();
-        m_menu->addItem("New Material").onClicked = [this]
+
+        if(isInScripts)
         {
-            if(onNewMaterialRequested)
-                onNewMaterialRequested(getCurrentFolder());
-        };
+            m_menu->addItem(*m_newScript);
+        }
+        else
+        {
+            m_menu->addItem("New Material").onClicked = [this]
+            {
+                if(onNewMaterialRequested)
+                    onNewMaterialRequested(getCurrentFolder());
+            };
+        }
 
         m_menu->openAt(position);
     }
@@ -523,6 +585,35 @@ namespace vlx::editor
         if(!m_search->getText().empty())
             return "Nothing found";
 
+        if(m_current == AssetFolders::k_scriptsKey)
+            return "No scripts yet. Right click here to create one.";
+
         return m_current.empty() ? "No models, scenes or textures in the assets folder" : "This folder is empty";
+    }
+
+    std::string ContentBrowserView::getTooltip(const AssetFolders::Item& item)
+    {
+        if(item.type != AssetFolders::ItemType::Script)
+            return item.key.substr(item.key.starts_with('/') ? 1 : 0);
+
+        const std::string file = core::toUtf8(item.path.filename());
+        return item.header.empty() ? file : file + "\n" + core::toUtf8(item.header.filename());
+    }
+
+    uintmax_t ContentBrowserView::getSizeOnDisk(const AssetFolders::Item& item)
+    {
+        uintmax_t total = 0;
+
+        if(item.type == AssetFolders::ItemType::Folder)
+            return total;
+
+        for(const std::filesystem::path& file : {item.path, item.header})
+        {
+            std::error_code error;
+            const uintmax_t size = std::filesystem::file_size(file, error);
+            total += error ? 0 : size;
+        }
+
+        return total;
     }
 } //namespace vlx::editor

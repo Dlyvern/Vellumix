@@ -17,7 +17,8 @@
 #include "probe_tour.hpp"
 #include "program_pipelines.hpp"
 #include "render_scene.hpp"
-#include "scene_look.hpp"
+#include "world_gaps.hpp"
+#include "world_look.hpp"
 
 #include "engine/camera.hpp"
 #include "engine/components/light_probes.hpp"
@@ -39,6 +40,11 @@
 #include <span>
 #include <vector>
 
+namespace vlx::core
+{
+    class ThreadPool;
+}
+
 namespace vlx::graph
 {
     class RenderGraph;
@@ -51,6 +57,8 @@ namespace vlx::engine
     class ProbeRenderer
     {
     public:
+        static constexpr float k_viewDistance = 200.0f;
+
         struct Stats
         {
             uint32_t probes{0};
@@ -64,7 +72,7 @@ namespace vlx::engine
             uint64_t savedBytes{0};
         };
 
-        static std::unique_ptr<ProbeRenderer> create(gpu::Device& device, gpu::Format colorFormat, gpu::Format depthFormat);
+        static std::unique_ptr<ProbeRenderer> create(gpu::Device& device, core::ThreadPool& threadPool, gpu::Format colorFormat, gpu::Format depthFormat);
         void preparePipelines(gpu::Device& device) const;
         void addPipelines(LookPipelines& looks) const;
 
@@ -81,13 +89,15 @@ namespace vlx::engine
 
         void setSceneBounds(const std::optional<math::AABB>& bounds);
         void setWaiting(bool waiting);
+        void setGaps(WorldGaps gaps);
+        math::AABB getArea() const;
         void setStorage(ProbeStorage* storage);
         void forget(std::span<const math::AABB> changedObjects);
         void forgetPictures();
 
-        void savePictures(const SceneLook& scene);
+        void savePictures(const WorldLook& scene);
         bool wantsToSaveSettled() const;
-        void saveSettled(const SceneLook& scene);
+        void saveSettled(const WorldLook& scene);
 
         void startSceneFill(const math::Vec3& viewer, const SceneLook& scene);
         void stopSceneFill();
@@ -128,6 +138,7 @@ namespace vlx::engine
             math::Vec3 position{0.0f};
             float padding{0.0f};
             uint64_t boxValues{0};
+            GroundGpuData ground;
             uint64_t end{0};
         };
 
@@ -165,9 +176,10 @@ namespace vlx::engine
             uint32_t manyBounces{0};
         };
 
-        explicit ProbeRenderer(gpu::Device& device);
+        ProbeRenderer(gpu::Device& device, core::ThreadPool& threadPool);
 
         double getTime() const;
+        void mergeChanges();
         void resetGrids();
         void resizeTargets();
         gpu::Extent2D getBlockExtent(uint32_t columns, uint32_t count) const;
@@ -220,6 +232,7 @@ namespace vlx::engine
         bool beginTargets(gpu::CommandList& commands, std::span<const graph::TargetHandle> targets, bool clear) const;
         void endTargets(gpu::CommandList& commands, std::span<const graph::TargetHandle> targets) const;
 
+        core::ThreadPool& m_threadPool;
         graph::RenderGraph* m_graph{nullptr};
 
         SurfaceTargets m_lookTargets;
@@ -253,6 +266,7 @@ namespace vlx::engine
         bool m_waiting{false};
 
         ProbeGrids m_grids;
+        WorldGaps m_gaps;
         ProbeCache m_cache;
         ProbeStorage* m_storage{nullptr};
         std::vector<ProbeWish> m_wishes;

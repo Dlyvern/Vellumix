@@ -4,6 +4,7 @@
 #include "engine/assets/material_file.hpp"
 #include "engine/assets/texture_data.hpp"
 #include "engine/assets/texture_import.hpp"
+#include "engine/far_versions.hpp"
 #include "engine/saved_light.hpp"
 
 #include "assets/binary_file.hpp"
@@ -14,9 +15,11 @@
 #include "assets/texture_cache.hpp"
 #include "assets/texture_file.hpp"
 #include "assets/texture_source.hpp"
+#include "far/far_cache.hpp"
 #include "material_textures.hpp"
 #include "model_reader.hpp"
 #include "model_settings.hpp"
+#include "pack/pack_far_cell.hpp"
 #include "pack/pack_file.hpp"
 #include "pack/pack_model.hpp"
 #include "pack/pack_names.hpp"
@@ -36,12 +39,14 @@
 #include <optional>
 #include <span>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
 namespace vlx::engine
 {
-    static constexpr float k_planShare = 0.1f;
+    static constexpr float k_modelShare = 0.1f;
+    static constexpr float k_planShare = 0.2f;
     static constexpr double k_programCost = 32.0 * 1024.0 * 1024.0;
 
     static std::vector<std::byte> readFile(const std::filesystem::path& file)
@@ -105,6 +110,9 @@ namespace vlx::engine
         std::vector<Program> programs;
         std::vector<Texture> textures;
         std::map<std::string, uint32_t> textureNumbers;
+        std::vector<PackFarCell> farCells;
+        uint64_t farBytes{0};
+        size_t missingFarCount{0};
         SavedLight light;
         double cost{0.0};
     };
@@ -185,15 +193,19 @@ namespace vlx::engine
         if(m_job.includesLight)
             plan.light = SavedLight::find(m_database, m_job.startScene);
 
-        planModels(*scene, plan);
+        const std::vector<assets::AssetId> models = findModels(*scene);
+        planModels(models, plan);
+        makeFarVersions(*path, *scene);
+        planFarVersions(*scene, plan);
         planTextures(plan);
 
         if(m_cancelled)
             return stop(Problem::Cancelled);
 
         contents.hasCamera = scene->hasCamera;
-        contents.missingCount = scene->missingCount + scene->models.size() - plan.models.size();
-        result.neededBytes = plan.light.bytes;
+        contents.missingCount = scene->missingCount + models.size() - plan.models.size() + plan.missingFarCount;
+        contents.missingCount += std::ranges::count_if(m_job.materials.getFiles(), [](const auto& material) { return !material.second.isValid(); });
+        result.neededBytes = plan.light.bytes + plan.farBytes;
 
         for(const Model& model : plan.models)
             result.neededBytes += model.bytes;
@@ -215,6 +227,9 @@ namespace vlx::engine
         writer.add(std::string(pack::k_startScene), std::as_bytes(std::span(&m_job.startScene.value, 1)));
         writer.add(pack::getSceneName(m_job.startScene), std::as_bytes(std::span(scene->text)));
 
+        for(const auto& [place, cell] : scene->cells)
+            writer.add(pack::getCellName(m_job.startScene, place), std::as_bytes(std::span(cell.text)));
+
         if(const std::vector<std::byte> settings = readFile(m_job.settings); !settings.empty())
             writer.add(std::string(pack::k_settings), settings);
 
@@ -226,7 +241,21 @@ namespace vlx::engine
         if(!libraries.empty())
             writer.add(std::string(pack::k_libraries), std::as_bytes(std::span(libraries)));
 
-        if(!writePrograms(plan, writer, contents) || !writeModels(plan, writer, contents) || !writeTextures(plan, writer, contents) || !writeLight(plan, writer, contents))
+        std::string materials;
+
+        for(const auto& [name, id] : m_job.materials.getFiles())
+        {
+            if(id.isValid())
+                materials += id.toString() + ' ' + name + '\n';
+        }
+
+        if(!materials.empty())
+            writer.add(std::string(pack::k_scriptMaterials), std::as_bytes(std::span(materials)));
+
+        const bool isWritten = writePrograms(plan, writer, contents) && writeModels(plan, writer, contents) && writeTextures(plan, writer, contents)
+            && writeFarVersions(plan, writer, contents) && writeLight(plan, writer, contents);
+
+        if(!isWritten)
             return stop(Problem::NotWritten);
 
         setStep("Finishing the file");
@@ -240,23 +269,36 @@ namespace vlx::engine
         contents.totalBytes = writer.getSize();
         m_fraction = 1.0f;
 
-        VLX_INFO("Packed {}: {} models, {} materials, {} textures, {} custom shaders, {} places with saved light, {:.1f} MB in {:.1f} s", core::toUtf8(m_job.file.filename()), contents.modelCount, contents.materialCount, contents.textureCount, contents.shaderCount,
-            contents.lightPlaceCount, static_cast<double>(contents.totalBytes) / (1024.0 * 1024.0), std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        VLX_INFO("Packed {}: {} models, {} materials, {} textures, {} custom shaders, {} far versions, {} places with saved light, {:.1f} MB in {:.1f} s", core::toUtf8(m_job.file.filename()), contents.modelCount, contents.materialCount, contents.textureCount, contents.shaderCount,
+            contents.farCellCount, contents.lightPlaceCount, static_cast<double>(contents.totalBytes) / (1024.0 * 1024.0), std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
 
         return result;
     }
 
-    void GamePacker::planModels(const PackScene& scene, Plan& plan)
+    std::vector<assets::AssetId> GamePacker::findModels(const PackScene& scene) const
     {
-        for(size_t i = 0; i < scene.models.size() && !m_cancelled; ++i)
+        std::vector<assets::AssetId> models = scene.models;
+
+        for(const assets::AssetId material : m_job.materials.getIds())
+        {
+            if(std::ranges::find(models, material) == models.end())
+                models.push_back(material);
+        }
+
+        return models;
+    }
+
+    void GamePacker::planModels(std::span<const assets::AssetId> models, Plan& plan)
+    {
+        for(size_t i = 0; i < models.size() && !m_cancelled; ++i)
         {
             Model model;
-            model.id = scene.models[i];
+            model.id = models[i];
             model.path = m_database.findPath(model.id).value_or(std::filesystem::path());
             model.settings = readModelSettings(m_database, model.path);
-            m_fraction = k_planShare * static_cast<float>(i) / static_cast<float>(scene.models.size());
+            m_fraction = k_modelShare * static_cast<float>(i) / static_cast<float>(models.size());
 
-            if(!readModel(model, k_planShare / static_cast<float>(scene.models.size())))
+            if(!readModel(model, k_modelShare / static_cast<float>(models.size())))
                 continue;
 
             const assets::ModelData& data = model.read->model;
@@ -356,6 +398,64 @@ namespace vlx::engine
         }
     }
 
+    void GamePacker::makeFarVersions(const std::filesystem::path& path, const PackScene& scene)
+    {
+        constexpr std::chrono::milliseconds k_pause{30};
+
+        if(scene.cells.empty() || scene.loadsEverything || m_cancelled)
+            return;
+
+        setStep("Checking the far versions");
+        FarVersions::Job job{path, m_job.startScene, m_database.getCacheDirectory(), {}};
+
+        for(const auto& [place, cell] : scene.cells)
+            job.addModels(cell.info, m_database);
+
+        FarVersions versions(m_threadPool);
+        versions.start(std::move(job));
+
+        while(versions.isBusy())
+        {
+            if(m_cancelled)
+                versions.cancel();
+
+            if(const auto [madeCount, count] = versions.getProgress(); count > 0)
+            {
+                setStep(std::format("Making far version {} of {}", std::min(madeCount + 1, count), count));
+                m_fraction = k_modelShare + (k_planShare - k_modelShare) * static_cast<float>(madeCount) / static_cast<float>(count);
+            }
+
+            std::this_thread::sleep_for(k_pause);
+        }
+
+        versions.finish();
+    }
+
+    void GamePacker::planFarVersions(const PackScene& scene, Plan& plan) const
+    {
+        if(scene.loadsEverything || m_cancelled)
+            return;
+
+        const FarCache cache(m_database.getCacheDirectory(), m_job.startScene);
+
+        for(const auto& [place, cell] : scene.cells)
+        {
+            const std::optional<assets::FileStamp> stamp = assets::readFileStamp(cache.getFile(place));
+
+            if(!stamp)
+            {
+                VLX_WARN("The far version of the area {} could not be made, the game shows nothing there from far away", place.getName());
+                ++plan.missingFarCount;
+                continue;
+            }
+
+            plan.farCells.push_back({place, cell.info.bounds});
+            plan.farBytes += stamp->size;
+        }
+
+        plan.cost += static_cast<double>(plan.farBytes);
+    }
+
     void GamePacker::planTextures(Plan& plan)
     {
         setStep("Measuring textures");
@@ -414,7 +514,7 @@ namespace vlx::engine
 
         for(const Program& program : plan.programs)
         {
-            making.push_back(m_threadPool.submit([this, setup = program.setup, material = findPath(program.materials.front())]
+            making.push_back(m_threadPool.submit([this, setup = program.setup, material = m_database.getMaterialPath(findPath(program.materials.front()))]
             {
                 const std::optional<SceneProgram> made = m_job.makeProgram && !m_cancelled ? m_job.makeProgram(material, setup) : std::nullopt;
                 return made ? writePackProgram(*made) : std::vector<std::byte>();
@@ -483,6 +583,9 @@ namespace vlx::engine
             const std::vector<std::byte> bytes = packed.write();
             writer.add(pack::getModelName(model.id), bytes);
 
+            if(!plan.farCells.empty() && !packed.meshes.empty())
+                writer.add(pack::getMaterialsName(model.id), PackModel{.materials = packed.materials, .textures = packed.textures}.write());
+
             contents.modelCount += model.path.extension() != assets::k_materialExtension;
             contents.materialCount += packed.materials.size();
             contents.modelBytes += bytes.size();
@@ -533,6 +636,43 @@ namespace vlx::engine
             ++contents.textureCount;
         }
 
+        return true;
+    }
+
+    bool GamePacker::writeFarVersions(const Plan& plan, PackWriter& writer, PackContents& contents)
+    {
+        const FarCache cache(m_database.getCacheDirectory(), m_job.startScene);
+        std::vector<PackFarCell> written;
+        setStep("Writing the far versions");
+
+        for(const PackFarCell& cell : plan.farCells)
+        {
+            if(m_cancelled || !writer.isGood())
+                return false;
+
+            const std::optional<FarVersion> version = cache.load(cell.place);
+
+            if(!version)
+            {
+                ++contents.missingCount;
+                continue;
+            }
+
+            const std::vector<std::byte> bytes = readFile(cache.getFile(cell.place));
+            addProgress(static_cast<double>(bytes.size()), plan);
+
+            if(version->isEmpty())
+                continue;
+
+            writer.add(pack::getFarName(m_job.startScene, cell.place), bytes);
+            contents.farBytes += bytes.size();
+            written.push_back(cell);
+        }
+
+        if(!written.empty())
+            writer.add(pack::getFarListName(m_job.startScene), PackFarCell::write(written));
+
+        contents.farCellCount = written.size();
         return true;
     }
 

@@ -5,6 +5,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "ambient_occlusion.glsl"
+#include "decals.glsl"
 #include "static_mesh.glsl"
 
 layout(location = 0) out vec4 outColor;
@@ -112,6 +113,7 @@ vec3 shadeLit(MeshSurface mesh)
 vec3 shadeMesh()
 {
     MeshSurface mesh = loadMeshSurface();
+    applyDecals(mesh);
     applyScreenOcclusion(mesh.surface);
 
     switch(pc.scene.debugView)

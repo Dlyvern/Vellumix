@@ -1,5 +1,7 @@
 #include "material_graph.hpp"
 
+#include "surface_numbers.hpp"
+
 #include "vellumix/math/math.hpp"
 
 #include <algorithm>
@@ -16,7 +18,10 @@ namespace vlx::editor
         const bool hasTexture = material.baseColorTexture.has_value();
         const bool hasColor = hasColorNode || needsColorNode(material);
         const bool isCutOut = material.surface == AlphaMode::Mask;
-        const bool isTranslucent = material.surface == AlphaMode::Translucent;
+        const bool isDecal = material.surface == AlphaMode::Decal;
+        const bool hasOpacity = isDecal || material.surface == AlphaMode::Translucent;
+        const bool hasSubsurface = !isDecal && material.subsurface > 0.0f;
+        const bool hasGlow = isSurfaceInputUsed(material, engine::assets::SurfaceInput::Glow);
         const float glow = getGlowStrength(material);
 
         const auto formatFactor = [](float factor) { return factor == 1.0f ? std::string() : std::format("\xC3\x97 {:.2f}", factor); };
@@ -25,8 +30,9 @@ namespace vlx::editor
         const std::optional<MaterialNode> roughness = findSource(material, MaterialNode::RoughnessTexture);
         const std::optional<MaterialNode> metallic = material.metallic > 0.0f ? findSource(material, MaterialNode::MetallicTexture) : std::nullopt;
         const std::optional<MaterialNode> occlusion = material.occlusion > 0.0f ? findSource(material, MaterialNode::OcclusionTexture) : std::nullopt;
-        const bool joinsGlow = material.glowTexture && glow > 0.0f;
+        const bool joinsGlow = hasGlow && material.glowTexture && glow > 0.0f;
         const bool joinsCutOut = isCutOut && hasTexture;
+        const bool joinsOpacity = isDecal && hasTexture;
 
         MaterialGraph graph;
         graph.nodes.push_back({MaterialNode::Surface,
@@ -36,10 +42,10 @@ namespace vlx::editor
             {"Roughness", formatNumber(material.roughness, roughness.has_value())},
             {"Metallic", formatNumber(material.metallic, metallic.has_value())},
             {"Occlusion", occlusion ? formatFactor(material.occlusion) : std::string(), occlusion.has_value()},
-            {"Glow", formatNumber(glow, joinsGlow)},
+            {"Glow", hasGlow ? formatNumber(glow, joinsGlow) : std::string(), hasGlow},
             {"Cut-out", isCutOut && !hasTexture ? std::format("{:.2f}", material.color.a) : std::string(), isCutOut},
-            {"Opacity", isTranslucent ? std::format("{:.2f}", material.opacity) : std::string(), isTranslucent},
-            {"Subsurface", material.subsurface > 0.0f ? std::format("{:.2f}", material.subsurface) : std::string(), material.subsurface > 0.0f}
+            {"Opacity", hasOpacity ? formatNumber(material.opacity, joinsOpacity) : std::string(), hasOpacity},
+            {"Subsurface", hasSubsurface ? std::format("{:.2f}", material.subsurface) : std::string(), hasSubsurface}
         }, {}});
 
         if(hasTexture)
@@ -75,6 +81,9 @@ namespace vlx::editor
 
         if(joinsCutOut)
             graph.wires.push_back({MaterialNode::BaseColorTexture, "Alpha", MaterialNode::Surface, "Cut-out"});
+
+        if(joinsOpacity)
+            graph.wires.push_back({MaterialNode::BaseColorTexture, "Alpha", MaterialNode::Surface, "Opacity"});
 
         if(hasColor)
             graph.nodes.push_back({MaterialNode::Color, {}, {{"Color"}}});

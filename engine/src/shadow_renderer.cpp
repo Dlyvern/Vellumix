@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iterator>
+#include <utility>
 
 namespace vlx::engine
 {
@@ -82,12 +83,15 @@ namespace vlx::engine
         if(!renderer->m_receivers)
             return nullptr;
 
-        renderer->m_localPipelines = pipelines;
-        renderer->m_localPipelines.opaque.depthClamp = false;
-        renderer->m_localPipelines.masked.depthClamp = false;
-        renderer->m_localPipelines.addSwaying();
-        renderer->m_sunPipelines = std::move(pipelines);
-        renderer->m_sunPipelines.addSwaying();
+        MeshPipelines localPipelines = pipelines;
+        localPipelines.opaque.depthClamp = false;
+        localPipelines.masked.depthClamp = false;
+
+        localPipelines.addSwaying();
+        pipelines.addSwaying();
+
+        renderer->m_localPipelines = {std::move(localPipelines), &SceneProgram::cutOut};
+        renderer->m_sunPipelines = {std::move(pipelines), &SceneProgram::cutOut};
         return renderer;
     }
 
@@ -254,6 +258,17 @@ namespace vlx::engine
         return 1;
     }
 
+    void ShadowRenderer::setSurfaceDetail(const DetailLimit& detail)
+    {
+        m_surfaceError = detail.errorPerMetre;
+    }
+
+    void ShadowRenderer::updatePrograms(const RenderScene& scene, const ScenePrograms& programs)
+    {
+        m_sunPipelines.update(scene.getBatches(), programs);
+        m_localPipelines.update(scene.getBatches(), programs);
+    }
+
     void ShadowRenderer::update(const Camera& camera, const RenderSun& sun, std::span<const RenderLight> lights, size_t visibleLights, const WideSunNeed& wideSun)
     {
         ++m_frame;
@@ -275,8 +290,8 @@ namespace vlx::engine
         const float fogRadius = m_settings.enabled ? need.fogRadius : 0.0f;
         const float probeRadius = m_settings.enabled ? need.probeRadius : 0.0f;
 
-        m_wideSun.update(camera, sun, need.plantsMove ? probeRadius : std::max(probeRadius, fogRadius), getWindInterval());
-        m_windySun.update(camera, sun, need.plantsMove ? fogRadius : 0.0f, getWindInterval());
+        m_wideSun.update(camera, sun, need.shadowsMove ? probeRadius : std::max(probeRadius, fogRadius), getWindInterval());
+        m_windySun.update(camera, sun, need.shadowsMove ? fogRadius : 0.0f, getWindInterval());
     }
 
     void ShadowRenderer::assignTiles(const Camera& camera, std::span<const RenderLight> lights, size_t visibleLights)
@@ -401,9 +416,15 @@ namespace vlx::engine
             return false;
 
         KeptShadow& shadow = m_slots[tile.slot].shadow;
-        const bool isItsTurn = (m_frame + tile.slot) % getWindInterval() == 0;
 
-        return !shadow.isDrawn() || (isItsTurn && shadow.hasOutdatedPlants(scene, math::makeFrustum(tile.matrix)));
+        if(!shadow.isDrawn())
+            return true;
+
+        if((m_frame + tile.slot) % getWindInterval() != 0)
+            return false;
+
+        const math::Frustum area = math::makeFrustum(tile.matrix);
+        return shadow.hasOutdatedPlants(scene, area) || shadow.hasOutdatedHoles(scene, area);
     }
 
     gpu::Rect2D ShadowRenderer::getLocalRect(uint32_t slot) const
@@ -451,7 +472,7 @@ namespace vlx::engine
             for(uint32_t cascade = 0; cascade < k_cascadeCount; ++cascade)
             {
                 const std::array<math::Frustum, 2> frustums{makeSunFrustum(m_cascadeMatrices[cascade]), m_cascadeCasterFrustums[cascade]};
-                const DetailLimit detail{.error = m_cascadeTexelSizes[cascade]};
+                const DetailLimit detail{.viewer = getSunPosition(scene.getSun().direction), .error = m_cascadeTexelSizes[cascade]};
                 m_cascadeViews[cascade] = drawList.addView(frustums, detail.at(m_settings.detail), DrawFilter::SolidObjects, counters.getAddress(DrawGroup::SunShadows), eye);
 
                 if(m_receiversFound)
@@ -539,7 +560,7 @@ namespace vlx::engine
             commands.clearDepth(rect);
 
             const bool succeeded = drawList.record(commands, scene, i, tiles[i].matrix, m_localPipelines);
-            m_slots[tiles[i].slot].shadow.finishDrawing(succeeded, scene.getWindRevision());
+            m_slots[tiles[i].slot].shadow.finishDrawing(succeeded, scene);
             ++m_stats.redrawnTiles;
         }
 
@@ -557,6 +578,7 @@ namespace vlx::engine
         ShadowGpuData data;
         data.normalBias = getNormalBias();
         data.filterRadius = m_settings.filterRadius;
+        data.surfaceError = m_surfaceError;
 
         if(m_sunActive)
         {

@@ -1,0 +1,10 @@
+{
+    "cmake.configureOnOpen": false,
+    "cmake.configureOnEdit": false,
+    "files.watcherExclude": {
+        "**/.vlxcache/**": true
+    },
+    "search.exclude": {
+        "**/.vlxcache": true
+    }
+}

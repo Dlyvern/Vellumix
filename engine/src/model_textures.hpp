@@ -113,6 +113,8 @@ namespace vlx::engine
         static SmallVersion readSmallVersion(const assets::TextureCache& cache, const assets::TextureSource& source, const assets::TextureImport& settings);
         static std::optional<assets::TextureFile> findFile(const assets::TextureCache& cache, const assets::TextureSource& source, const assets::TextureImport& settings);
 
+        bool alwaysStreams() const;
+        bool isStreaming() const;
         bool startsSmall(size_t index) const;
         void stream(size_t index, TextureId texture, assets::TextureFile file);
 

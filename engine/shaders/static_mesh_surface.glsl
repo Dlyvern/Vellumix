@@ -1,6 +1,7 @@
 #ifndef VLX_STATIC_MESH_SURFACE_GLSL
 #define VLX_STATIC_MESH_SURFACE_GLSL
 
+#include "decals.glsl"
 #include "static_mesh.glsl"
 
 struct MeshPixel
@@ -26,6 +27,8 @@ vec3 packColor(vec3 color)
 MeshPixel shadeMeshSurface()
 {
     MeshSurface mesh = loadMeshSurface();
+    applyDecals(mesh);
+
     Surface surface = mesh.surface;
     Shading shading = makeShading(surface, pc.scene.cameraPosition);
     vec3 light = evaluateDirectLight(shading, surface, pc.scene, sunShadowOn(surface), gl_FragCoord.xy);

@@ -8,12 +8,14 @@
 #include <cstdint>
 #include <iterator>
 #include <random>
+#include <span>
 #include <vector>
 
 namespace vlx::tests
 {
     constexpr uint64_t k_masked = uint64_t(1) << 63;
     constexpr uint64_t k_translucent = uint64_t(1) << 57;
+    constexpr uint64_t k_ground = uint64_t(1) << 56;
 
     const engine::GeometryBuffer* getAnyGeometry()
     {
@@ -157,6 +159,27 @@ namespace vlx::tests
             CHECK(before.getSlot(i) == after.getSlot(i));
     }
 
+    TEST_CASE("Draw items: the ground gets its own group, because it draws with its own pipeline")
+    {
+        std::vector<engine::DrawItem> items;
+
+        for(uint32_t i = 0; i < 100; ++i)
+            items.push_back(makeItem(i, i % 5, i % 4 == 0 ? k_ground : 0));
+
+        engine::DrawItems table;
+        table.rebuild(items);
+        checkTable(table, items);
+
+        CHECK(table.getBatches().size() == 2);
+        CHECK(std::ranges::count_if(table.getBatches(), [](const engine::DrawBatch& batch) { return batch.ground; }) == 1);
+
+        for(uint32_t i = 0; i < items.size(); ++i)
+        {
+            const uint32_t group = table.getSlot(i) / engine::DrawItems::k_itemsPerGroup;
+            CHECK(table.getBatches()[table.getGroups()[group].batch].ground == (i % 4 == 0));
+        }
+    }
+
     TEST_CASE("Draw items: a removed item leaves an empty place and the next item takes it")
     {
         std::vector<engine::DrawItem> items = makeItems(100);
@@ -179,6 +202,22 @@ namespace vlx::tests
 
         CHECK(table.getChanges().slots.back() == slot);
         CHECK_FALSE(table.getChanges().everything);
+    }
+
+    TEST_CASE("Draw items: an empty batch has no geometry, because it may be gone")
+    {
+        std::vector<engine::DrawItem> items{makeItem(0, 1), makeItem(1, 2)};
+
+        engine::DrawItems table;
+        table.rebuild(items);
+        table.remove(items, 0);
+
+        REQUIRE(table.getBatches().size() == 1);
+        CHECK(table.getBatches().front().findGeometry() == getAnyGeometry());
+
+        table.remove(items, 1);
+        CHECK(table.getBatches().front().itemCount == 0);
+        CHECK(table.getBatches().front().findGeometry() == nullptr);
     }
 
     TEST_CASE("Draw items: a full batch and a new batch get room")
@@ -214,6 +253,51 @@ namespace vlx::tests
 
         for(uint32_t i = 0; i < items.size(); ++i)
             CHECK(table.getInstances()[table.getSlot(i)].objectIndex == i);
+    }
+
+    TEST_CASE("Draw items: a mesh section keeps its own bounds, and sections without them stay without")
+    {
+        const std::array<math::AABB, 2> bounds{{{{0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}}, {{1.0f, 0.0f, 0.0f}, {2.0f, 1.0f, 1.0f}}}};
+        std::vector<engine::DrawItem> items = makeItems(10);
+
+        for(uint32_t i = 0; i < 4; ++i)
+        {
+            items.push_back(makeItem(10 + i, 9));
+            items.back().section = i % 2;
+            items.back().ownBounds = &bounds[i % 2];
+        }
+
+        const auto checkBounds = [&](const engine::DrawItems& table)
+        {
+            CHECK(table.getOwnBounds().size() == 2);
+
+            for(uint32_t i = 0; i < 10; ++i)
+                CHECK(table.getItems()[table.getSlot(i)].ownBounds == engine::DrawItems::k_noBounds);
+
+            for(uint32_t i = 10; i < 14; ++i)
+            {
+                const uint32_t own = table.getItems()[table.getSlot(i)].ownBounds;
+                REQUIRE(own < 2);
+                CHECK(table.getOwnBounds()[own].min == bounds[i % 2].min);
+            }
+        };
+
+        engine::DrawItems whole;
+        whole.rebuild(items);
+        CHECK(whole.getChanges().firstNewBounds == 0);
+        checkBounds(whole);
+
+        engine::DrawItems grown;
+        grown.rebuild(std::span(items).first(10));
+        grown.forgetChanges();
+        CHECK(grown.getOwnBounds().empty());
+
+        grown.add(items, std::array{10u, 11u, 12u, 13u});
+        CHECK(grown.getChanges().firstNewBounds == 0);
+        checkBounds(grown);
+
+        grown.forgetChanges();
+        CHECK(grown.getChanges().firstNewBounds == 2);
     }
 
     TEST_CASE("Draw items: the simplest level that is still good enough")

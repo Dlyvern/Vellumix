@@ -28,19 +28,44 @@ namespace vlx::engine
         swayingMaskedSubsurface = makeSwaying(maskedSubsurface);
     }
 
+    void MeshPipelines::addGround()
+    {
+        const auto makeGround = [](gpu::GraphicsPipelineDesc pipeline)
+        {
+            pipeline.constants.push_back({k_groundConstant, 1});
+            return pipeline;
+        };
+
+        ground = makeGround(opaque);
+        maskedGround = makeGround(masked);
+
+        if(subsurface.vertexShader.empty())
+            return;
+
+        subsurfaceGround = makeGround(subsurface);
+        maskedSubsurfaceGround = makeGround(maskedSubsurface);
+    }
+
     void MeshPipelines::setFragmentShader(const gpu::Shader& shader)
     {
-        for(gpu::GraphicsPipelineDesc* pipeline : {&opaque, &masked, &subsurface, &maskedSubsurface, &swayingOpaque, &swayingMasked, &swayingSubsurface, &swayingMaskedSubsurface})
+        for(gpu::GraphicsPipelineDesc* pipeline : {&opaque, &masked, &subsurface, &maskedSubsurface, &swayingOpaque, &swayingMasked, &swayingSubsurface, &swayingMaskedSubsurface, &ground, &maskedGround, &subsurfaceGround, &maskedSubsurfaceGround})
         {
-            if(!pipeline->vertexShader.empty())
+            if(!pipeline->fragmentShader.empty())
                 pipeline->fragmentShader = shader;
         }
     }
 
-    const gpu::GraphicsPipelineDesc& MeshPipelines::get(bool isMasked, bool hasSubsurface, bool sways) const
+    const gpu::GraphicsPipelineDesc& MeshPipelines::get(bool isMasked, bool hasSubsurface, bool sways, bool isGround) const
     {
         const bool usesSubsurface = hasSubsurface && !subsurface.vertexShader.empty();
         const bool usesSway = sways && !swayingOpaque.vertexShader.empty();
+        const bool usesGround = isGround && !ground.vertexShader.empty();
+
+        if(usesGround && usesSubsurface)
+            return isMasked ? maskedSubsurfaceGround : subsurfaceGround;
+
+        if(usesGround)
+            return isMasked ? maskedGround : ground;
 
         if(usesSway && usesSubsurface)
             return isMasked ? swayingMaskedSubsurface : swayingSubsurface;

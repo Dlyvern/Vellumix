@@ -16,8 +16,9 @@ layout(location = 0) out vec2 outUv;
 layout(location = 1) out vec3 outNormal;
 layout(location = 2) out vec3 outWorldPosition;
 layout(location = 3) flat out uint outMaterialIndex;
-layout(location = 4) out vec3 outNow;
-layout(location = 5) out vec3 outBefore;
+layout(location = 4) flat out uint outObjectFlags;
+layout(location = 5) out vec3 outNow;
+layout(location = 6) out vec3 outBefore;
 
 layout(push_constant) uniform PushConstants
 {
@@ -40,6 +41,7 @@ void main()
     outNormal = moved.normal;
     outWorldPosition = moved.position.xyz;
     outMaterialIndex = instance.materialIndex;
+    outObjectFlags = pc.objects.items[instance.objectIndex].swayAndFlags;
     outNow = (motion.viewProjection * moved.position).xyw;
     outBefore = (motion.previousViewProjection * moved.previousPosition).xyw;
 }

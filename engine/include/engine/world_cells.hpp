@@ -6,8 +6,10 @@
 #include "engine/assets/asset_id.hpp"
 #include "engine/cell_info.hpp"
 #include "engine/cell_place.hpp"
+#include "engine/played_world.hpp"
 #include "engine/scene.hpp"
 #include "engine/streaming/file_streamer.hpp"
+#include "engine/world_settings.hpp"
 
 #include "vellumix/math/math.hpp"
 
@@ -27,6 +29,8 @@
 
 namespace vlx::engine
 {
+    enum class FarUse;
+    class FarWorld;
     class SceneWriter;
     struct ArrangedObject;
     struct ArrangedScene;
@@ -37,6 +41,9 @@ namespace vlx::engine
         std::function<MeshId(Primitive)> loadPrimitive;
         std::function<void(std::span<const assets::AssetId>)> loadModels;
         std::function<void()> cancelLoading;
+        std::function<void(std::span<const Entity>)> loadFor;
+        std::function<bool(Entity)> isLoadingFor;
+        FarWorld* farWorld{nullptr};
     };
 
     struct CellStatus
@@ -77,6 +84,7 @@ namespace vlx::engine
         bool isComplete() const;
         std::vector<CellStatus> getCells() const;
         CellState getState(const CellPlace& place) const;
+        std::vector<PlayedCell> findPlayedCells() const;
         uint64_t getRevision() const;
 
         bool takeUnloaded();
@@ -103,12 +111,17 @@ namespace vlx::engine
         void advance(Clock::time_point end);
         bool continueLoading(const CellPlace& place, Cell& cell, Clock::time_point end);
         void addObject(const CellPlace& place, Cell& cell, const ArrangedObject& object);
-        size_t findSiblingIndex(Entity parent, double order) const;
         void loadMeshes(std::span<const Entity> entities) const;
 
         bool isChanged(const CellPlace& place, const Cell& cell) const;
         bool isOwnChild(const CellPlace& place, Entity child) const;
         void removeObjects(Cell& cell);
+
+        void finishObjects(const CellPlace& place, Cell& cell);
+        void updatePresentCells(bool isReassigned = false);
+        void updateFarWorld();
+        FarUse findFarUse(const CellPlace& place, const Cell& cell) const;
+        bool canUnload(const CellPlace& place, Clock::time_point end) const;
 
         double findLastOrder() const;
         std::unordered_set<assets::AssetId> findKeptGroups() const;
@@ -128,9 +141,11 @@ namespace vlx::engine
         std::unordered_map<assets::AssetId, Saved> m_saved;
         std::unordered_map<assets::AssetId, math::Mat4> m_groups;
         std::optional<assets::AssetId> m_savedCamera;
+        WorldSettings m_savedWorld;
 
         uint64_t m_revision{0};
         bool m_unloaded{false};
+        bool m_hasNewCells{true};
         std::vector<CellPlace> m_refused;
         std::vector<CellPlace> m_damaged;
     };

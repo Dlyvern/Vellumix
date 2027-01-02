@@ -45,7 +45,7 @@ namespace vlx::engine
         void setReceivers(uint32_t view, const ReceiverMap& receivers);
 
         bool cull(gpu::CommandList& commands, const RenderScene& scene, bool usesWind = true);
-        bool record(gpu::CommandList& commands, const RenderScene& scene, uint32_t view, const math::Mat4& viewProjection, const MeshPipelines& pipelines, uint64_t sceneData = 0, const ProgramPipelines* programs = nullptr) const;
+        bool record(gpu::CommandList& commands, const RenderScene& scene, uint32_t view, const math::Mat4& viewProjection, const ProgramPipelines& pipelines, uint64_t sceneData = 0) const;
 
     private:
         static constexpr uint32_t k_minViews = 6;
@@ -151,6 +151,7 @@ namespace vlx::engine
             uint32_t slotGroupsPerView{0};
             uint32_t hasWind{0};
             uint64_t wind{0};
+            uint64_t ownBounds{0};
         };
 
         struct PushConstants

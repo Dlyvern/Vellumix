@@ -4,7 +4,7 @@
 
 namespace vlx::engine
 {
-    ProbeIndex::ProbeIndex(const ProbeKind& kind, SceneLook scene) : m_kind(kind), m_scene(std::move(scene))
+    ProbeIndex::ProbeIndex(const ProbeKind& kind, WorldLook scene) : m_kind(kind), m_scene(std::move(scene))
     {
 
     }
@@ -28,7 +28,7 @@ namespace vlx::engine
         count(content, true);
     }
 
-    void ProbeIndex::setScene(SceneLook scene)
+    void ProbeIndex::setScene(WorldLook scene)
     {
         if(m_scene == scene)
             return;
@@ -101,7 +101,7 @@ namespace vlx::engine
         return m_kind;
     }
 
-    const SceneLook& ProbeIndex::getScene() const
+    const WorldLook& ProbeIndex::getScene() const
     {
         return m_scene;
     }

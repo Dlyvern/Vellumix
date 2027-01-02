@@ -12,6 +12,7 @@
 #include "probe_light.hpp"
 #include "probe_storage.hpp"
 #include "scene_look.hpp"
+#include "world_look.hpp"
 
 #include "vellumix/core/thread_pool.hpp"
 #include "vellumix/math/aabb.hpp"
@@ -194,7 +195,7 @@ namespace vlx::tests
         ProbeFile file;
         ProbeKind kind{k_kind};
         ProbeLighting lighting;
-        SceneLook look{{{7, {math::Vec3(1.0f), math::Vec3(2.0f)}}}};
+        engine::WorldLook look{SceneLook({{7, {math::Vec3(1.0f), math::Vec3(2.0f)}}})};
         ProbeCache cache;
         std::unique_ptr<ProbeStorage> storage;
         double time{0.0};
@@ -243,6 +244,21 @@ namespace vlx::tests
         CHECK(scene.cache.find(k_first)->position == getPosition(k_first));
         CHECK_FALSE(scene.cache.contains(k_inOtherBlock));
         CHECK(scene.cache.getNewBytes() == 0);
+    }
+
+    TEST_CASE("Light probe storage: it remembers every cell of the scene on its own")
+    {
+        const SceneLook cell({{9, {math::Vec3(200.0f), math::Vec3(201.0f)}}});
+
+        SavedScene scene;
+        scene.look = engine::WorldLook(SceneLook({{7, {math::Vec3(1.0f), math::Vec3(2.0f)}}}), {{{1, 1}, cell}, {{2, 1}, SceneLook()}, {{3, -1}, std::nullopt}});
+        scene.photograph(k_first, 10);
+        scene.save();
+
+        scene.open();
+        CHECK(scene.getIndex().getScene() == scene.look);
+        CHECK(scene.getIndex().getScene().getCells().at({1, 1}) == cell);
+        CHECK_FALSE(scene.getIndex().getScene().getCells().at({3, -1}).has_value());
     }
 
     TEST_CASE("Light probe storage: one new photo writes only its own block and keeps the places around it")
@@ -509,7 +525,7 @@ namespace vlx::tests
         scene.photograph(k_coarse, 20);
         scene.startSaving();
 
-        engine::ProbeFillResult fill{.kind = scene.kind, .scene = scene.look};
+        engine::ProbeFillResult fill{.kind = scene.kind, .scene = scene.look.flatten()};
         fill.add(std::array{k_first, k_coarse});
         scene.storage->saveFill(fill);
         CHECK(scene.storage->isWriting());
@@ -518,7 +534,7 @@ namespace vlx::tests
         const std::optional<engine::ProbeFillResult> saved = scene.file.readFill();
         REQUIRE(saved);
         CHECK(saved->kind == scene.kind);
-        CHECK(saved->scene == scene.look);
+        CHECK(saved->scene == scene.look.flatten());
         CHECK(saved->getPlaceCount() == 2);
         CHECK(saved->countMissing(scene.getIndex()) == 0);
 

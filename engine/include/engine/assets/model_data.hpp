@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -61,6 +62,8 @@ namespace vlx::engine::assets
         float textureDensity{0.0f};
         GroupRange groups;
         std::vector<MeshLevel> levels;
+        uint32_t vertexOffset{0};
+        std::optional<math::AABB> bounds;
     };
 
     struct MeshData

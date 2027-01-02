@@ -1,8 +1,12 @@
 vlx_add_engine_library(vellumix_physics
     src/body.cpp
+    src/character.cpp
+    src/character_mover.cpp
     src/jolt_library.cpp
     src/jolt_shape.cpp
+    src/touch_tracker.cpp
     src/world.cpp
+    src/world_queries.cpp
 )
 add_library(vellumix::physics ALIAS vellumix_physics)
 

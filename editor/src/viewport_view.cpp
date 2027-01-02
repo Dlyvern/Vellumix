@@ -8,7 +8,7 @@
 
 namespace vlx::editor
 {
-    ViewportView::ViewportView(graph::RenderGraph& renderGraph, float scale, SceneSelection& selection, history::History& history, const EditorSettings& settings) : m_renderGraph(renderGraph), m_scale(scale), m_gizmo(selection, history, settings)
+    ViewportView::ViewportView(graph::RenderGraph& renderGraph, float scale, SceneSelection& selection, history::History& history, DecalPlacer& decalPlacer, const EditorSettings& settings) : m_renderGraph(renderGraph), m_scale(scale), m_decalPlacer(decalPlacer), m_gizmo(selection, history, settings), m_volumeOutline(selection)
     {
         m_loadingNotice = &add<LoadingNotice>();
     }
@@ -32,6 +32,8 @@ namespace vlx::editor
     void ViewportView::setCamera(const engine::Camera* camera)
     {
         m_gizmo.setCamera(camera);
+        m_volumeOutline.setCamera(camera);
+        m_decalPlacer.setCamera(camera);
     }
 
     void ViewportView::setFrameColor(std::optional<ui::Color> color)
@@ -64,9 +66,14 @@ namespace vlx::editor
         else
             m_gizmo.hover(m_hovered && m_editable ? std::optional(m_mouse) : std::nullopt);
 
+        m_volumeOutline.setDraggedDecal(m_decalPlacer.getBox());
+
         const Picture picture = getPicture();
 
-        if(m_gizmo.update(picture.position, picture.size))
+        const bool hasGizmoChanged = m_gizmo.update(picture.position, picture.size);
+        const bool hasOutlineChanged = m_volumeOutline.update(picture.position, picture.size);
+
+        if(hasGizmoChanged || hasOutlineChanged)
             requestRedraw();
     }
 
@@ -118,6 +125,7 @@ namespace vlx::editor
         if(const ui::Font* font = getFont(); font && m_editable)
         {
             canvas.pushClip(picture.position, picture.size);
+            m_volumeOutline.draw(canvas, getTheme());
             m_gizmo.draw(canvas, *font, getTheme());
             canvas.popClip();
         }
@@ -186,6 +194,30 @@ namespace vlx::editor
         return m_gameInput && !(isEditorKey && isEditorKey(event));
     }
 
+    bool ViewportView::onDragOver(const ui::DragData& data, math::Vec2 position)
+    {
+        const std::optional<math::Vec2> place = findPlace(position);
+
+        if(m_editable && place)
+            return m_decalPlacer.aim(data, *place);
+
+        m_decalPlacer.cancel();
+        return false;
+    }
+
+    void ViewportView::onDragLeave()
+    {
+        m_decalPlacer.cancel();
+    }
+
+    void ViewportView::onDrop(const ui::DragData& data, math::Vec2 position)
+    {
+        const std::optional<math::Vec2> place = findPlace(position);
+
+        if(m_editable && place)
+            m_decalPlacer.drop(data, *place);
+    }
+
     ViewportView::Picture ViewportView::getPicture() const
     {
         const gpu::Extent2D extent = m_renderGraph.getExtent(m_target);
@@ -202,16 +234,29 @@ namespace vlx::editor
         return {corner - origin, size};
     }
 
-    void ViewportView::pick(math::Vec2 position)
+    std::optional<math::Vec2> ViewportView::findPlace(math::Vec2 position) const
     {
+        if(!m_target.valid())
+            return std::nullopt;
+
         const Picture picture = getPicture();
         const math::Vec2 place = (position - picture.position) / picture.size;
 
-        if(!onPicked || place.x < 0.0f || place.y < 0.0f || place.x >= 1.0f || place.y >= 1.0f)
+        if(place.x < 0.0f || place.y < 0.0f || place.x >= 1.0f || place.y >= 1.0f)
+            return std::nullopt;
+
+        return place;
+    }
+
+    void ViewportView::pick(math::Vec2 position)
+    {
+        const std::optional<math::Vec2> place = findPlace(position);
+
+        if(!onPicked || !place)
             return;
 
         const gpu::Extent2D extent = m_renderGraph.getExtent(m_target);
-        const math::Vec2 pixel = place * math::Vec2(extent.width, extent.height);
+        const math::Vec2 pixel = *place * math::Vec2(extent.width, extent.height);
 
         onPicked(static_cast<uint32_t>(pixel.x), static_cast<uint32_t>(pixel.y), m_doubleClicked);
     }

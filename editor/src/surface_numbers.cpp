@@ -29,7 +29,16 @@ namespace vlx::editor
 
     bool isSurfaceInputUsed(const MaterialFile& material, SurfaceInput input)
     {
-        return input != SurfaceInput::Opacity || material.surface == engine::assets::AlphaMode::Translucent;
+        const bool isDecal = material.surface == engine::assets::AlphaMode::Decal;
+
+        switch(input)
+        {
+            case SurfaceInput::Opacity: return isDecal || material.surface == engine::assets::AlphaMode::Translucent;
+            case SurfaceInput::Glow: return !isDecal || material.decalChanges.glow;
+            case SurfaceInput::Subsurface: return !isDecal;
+            case SurfaceInput::CutOut: return material.surface == engine::assets::AlphaMode::Mask;
+            default: return true;
+        }
     }
 
     std::optional<ui::NodeNumber> findSurfaceNumber(const MaterialDocument& document, SurfaceInput input)

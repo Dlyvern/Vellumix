@@ -11,6 +11,7 @@
 
 #include "engine/asset_store.hpp"
 #include "engine/assets/asset_database.hpp"
+#include "engine/assets/asset_reference.hpp"
 #include "engine/components/transform.hpp"
 #include "engine/model_loader.hpp"
 #include "engine/scene.hpp"
@@ -61,6 +62,7 @@ namespace vlx::editor
         void addTransform();
         void addAlwaysLoaded(PropertyList& list);
         void addStaticMesh();
+        void addReceivesDecals(PropertyList& list);
         void addMaterials();
         void addCamera();
         void addDirectionalLight();
@@ -71,10 +73,19 @@ namespace vlx::editor
         void addProbeFill(PropertyList& list);
         void addFog();
         void addWind();
+        void addTerrain();
+        void addTerrainGenerator();
+        void addTerrainShape();
+        void addPostProcessVolume();
+        void addDecal();
+        void addDecalMaterial(PropertyList& list);
+        std::string findDecalProblem(const engine::assets::AssetReference& material) const;
+        void addLifeSpan();
         void addRigidBody();
         void addBoxCollider();
         void addSphereCollider();
         void addCapsuleCollider();
+        void addCharacter();
         void addScripts();
         void addComponentButton();
         void fillComponentMenu(ui::Menu& menu);
@@ -84,6 +95,7 @@ namespace vlx::editor
         void removeScript(size_t index);
 
         ui::Section& addSection(const std::string& title, ui::IconFunction icon);
+        ui::Section& addSection(ui::Widget& parent, const std::string& title, ui::IconFunction icon);
         PropertyList& addProperties(ui::Section& section);
 
         template<typename Component>

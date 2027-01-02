@@ -157,6 +157,7 @@ namespace vlx::editor
         MaterialView& view = panel.getContent().add<MaterialView>(m_desc.preview, m_desc.pictures, m_desc.compiler);
         view.setStretch(1.0f);
         view.onNormalRequested = [this, &view] { askToTurnNormal(view); };
+        view.onParentRequested = [this](const std::filesystem::path& parent) { open(parent); };
         panel.addAction("Show All Nodes", {platform::Key::Home}).onTriggered = [&view] { view.showAllNodes(); };
         view.onSaveRequested = [this, &view]
         {
@@ -263,11 +264,21 @@ namespace vlx::editor
         }
 
         m_desc.sceneShaders.showSaved(document.getPath());
+        refreshChildren(document.getPath());
 
         if(onSaved)
             onSaved();
 
         return true;
+    }
+
+    void MaterialTabs::refreshChildren(const std::filesystem::path& parent)
+    {
+        for(const Tab& tab : m_tabs)
+        {
+            if(m_desc.preview.database.getMaterialPath(tab.view->getDocument().getPath()).parent == parent)
+                tab.view->refresh();
+        }
     }
 
     void MaterialTabs::updateCurrent()

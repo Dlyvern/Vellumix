@@ -1,11 +1,13 @@
 #ifndef VLX_EDITOR_VIEWPORT_VIEW_HPP
 #define VLX_EDITOR_VIEWPORT_VIEW_HPP
 
+#include "decal_placer.hpp"
 #include "editor_settings.hpp"
 #include "gizmo.hpp"
 #include "history/history.hpp"
 #include "loading_notice.hpp"
 #include "scene_selection.hpp"
+#include "volume_outline.hpp"
 
 #include "engine/camera.hpp"
 #include "vellumix/graph/render_graph.hpp"
@@ -22,7 +24,7 @@ namespace vlx::editor
     class ViewportView : public ui::Widget
     {
     public:
-        ViewportView(graph::RenderGraph& renderGraph, float scale, SceneSelection& selection, history::History& history, const EditorSettings& settings);
+        ViewportView(graph::RenderGraph& renderGraph, float scale, SceneSelection& selection, history::History& history, DecalPlacer& decalPlacer, const EditorSettings& settings);
 
         void setTarget(graph::TargetHandle target);
         void setFixedSize(std::optional<gpu::Extent2D> size);
@@ -55,6 +57,10 @@ namespace vlx::editor
         void onDoubleClick(math::Vec2 position) override;
         bool onKeyPress(const ui::KeyEvent& event) override;
 
+        bool onDragOver(const ui::DragData& data, math::Vec2 position) override;
+        void onDragLeave() override;
+        void onDrop(const ui::DragData& data, math::Vec2 position) override;
+
     private:
         struct Picture
         {
@@ -63,6 +69,7 @@ namespace vlx::editor
         };
 
         Picture getPicture() const;
+        std::optional<math::Vec2> findPlace(math::Vec2 position) const;
         void placeLoadingNotice();
         void pick(math::Vec2 position);
 
@@ -71,7 +78,9 @@ namespace vlx::editor
         std::optional<gpu::Extent2D> m_fixedSize;
         std::optional<ui::Color> m_frameColor;
         float m_scale{1.0f};
+        DecalPlacer& m_decalPlacer;
         Gizmo m_gizmo;
+        VolumeOutline m_volumeOutline;
         LoadingNotice* m_loadingNotice{nullptr};
         bool m_gameInput{false};
         bool m_editable{true};

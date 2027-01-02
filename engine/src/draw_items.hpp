@@ -8,6 +8,7 @@
 #include "engine/scene_programs.hpp"
 
 #include "vellumix/gpu/command_list.hpp"
+#include "vellumix/math/aabb.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +24,7 @@ namespace vlx::engine
         uint64_t sortKey{0};
         const GeometryBuffer* geometry{nullptr};
         const SectionLevel* levels{nullptr};
+        const math::AABB* ownBounds{nullptr};
         uint32_t levelCount{0};
         uint32_t firstVertex{0};
         uint32_t firstIndex{0};
@@ -45,6 +47,7 @@ namespace vlx::engine
         bool hasSubsurface() const { return ((sortKey >> 59) & 1) != 0; }
         bool sways() const { return ((sortKey >> 58) & 1) != 0; }
         bool isTranslucent() const { return ((sortKey >> 57) & 1) != 0; }
+        bool isGround() const { return ((sortKey >> 56) & 1) != 0; }
 
         bool operator==(const DrawItem&) const = default;
     };
@@ -58,14 +61,17 @@ namespace vlx::engine
         gpu::IndexType indexType{gpu::IndexType::Uint32};
         bool subsurface{false};
         bool sways{false};
+        bool ground{false};
         ProgramId program;
         uint32_t firstItem{0};
         uint32_t itemCount{0};
         uint64_t triangleGroupCount{0};
 
+        const GeometryBuffer* findGeometry() const;
+
         bool drawsLike(const DrawBatch& other) const
         {
-            return geometry == other.geometry && masked == other.masked && mirrored == other.mirrored && doubleSided == other.doubleSided && indexType == other.indexType && subsurface == other.subsurface && sways == other.sways && program == other.program;
+            return geometry == other.geometry && masked == other.masked && mirrored == other.mirrored && doubleSided == other.doubleSided && indexType == other.indexType && subsurface == other.subsurface && sways == other.sways && ground == other.ground && program == other.program;
         }
     };
 
@@ -73,6 +79,7 @@ namespace vlx::engine
     {
     public:
         static constexpr uint32_t k_itemsPerGroup = 64;
+        static constexpr uint32_t k_noBounds = UINT32_MAX;
 
         struct Item
         {
@@ -80,6 +87,7 @@ namespace vlx::engine
             uint32_t flags{0};
             uint32_t firstLevel{0};
             uint32_t levelCount{0};
+            uint32_t ownBounds{k_noBounds};
         };
 
         struct Level
@@ -101,6 +109,7 @@ namespace vlx::engine
         {
             bool everything{false};
             size_t firstNewLevel{0};
+            size_t firstNewBounds{0};
             std::vector<uint32_t> slots;
         };
 
@@ -113,6 +122,7 @@ namespace vlx::engine
         std::span<const DrawBatch> getBatches() const;
         std::span<const Item> getItems() const;
         std::span<const Level> getLevels() const;
+        std::span<const math::AABB> getOwnBounds() const;
         std::span<const InstanceGpuData> getInstances() const;
         std::span<const Group> getGroups() const;
 
@@ -149,11 +159,17 @@ namespace vlx::engine
             size_t operator()(const SectionKey& key) const { return std::hash<uint64_t>{}((uint64_t(key.mesh.index) << 32 | key.mesh.generation) * 31 + key.section); }
         };
 
+        struct SectionPlace
+        {
+            uint32_t firstLevel{0};
+            uint32_t ownBounds{k_noBounds};
+        };
+
         static DrawBatch makeBatch(const DrawItem& item);
         static uint32_t roundToGroups(uint32_t itemCount);
 
         uint32_t findBatch(const DrawItem& item);
-        uint32_t findFirstLevel(const DrawItem& item);
+        SectionPlace findSection(const DrawItem& item);
         void makeRoom();
         void makeGroups();
         void write(const DrawItem& item, const Place& place);
@@ -164,11 +180,12 @@ namespace vlx::engine
         std::vector<Item> m_items;
         std::vector<Level> m_levels;
         size_t m_neededLevels{0};
+        std::vector<math::AABB> m_ownBounds;
         std::vector<InstanceGpuData> m_instances;
         std::vector<Group> m_groups;
-        std::unordered_map<SectionKey, uint32_t, SectionHash> m_firstLevels;
+        std::unordered_map<SectionKey, SectionPlace, SectionHash> m_sections;
         SectionKey m_lastSection;
-        uint32_t m_lastFirstLevel{0};
+        SectionPlace m_lastPlace;
         std::vector<uint32_t> m_order;
         Changes m_changes;
     };

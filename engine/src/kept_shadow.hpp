@@ -15,15 +15,18 @@ namespace vlx::engine
     public:
         bool isDrawn() const;
         void forget();
-        void finishDrawing(bool succeeded, uint64_t windRevision);
+        void finishDrawing(bool succeeded, const RenderScene& scene);
 
-        bool mayHoldPlants() const;
+        bool mayMove() const;
         bool hasOutdatedPlants(const RenderScene& scene, const math::Frustum& area);
+        bool hasOutdatedHoles(const RenderScene& scene, const math::Frustum& area);
 
     private:
         bool m_drawn{false};
         std::optional<bool> m_holdsPlants;
+        std::optional<bool> m_holdsHoles;
         uint64_t m_windRevision{0};
+        float m_materialTime{0.0f};
     };
 } //namespace vlx::engine
 

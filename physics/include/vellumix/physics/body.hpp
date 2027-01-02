@@ -33,6 +33,8 @@ namespace vlx::physics
         float linearDamping{0.05f};
         float angularDamping{0.05f};
         float gravityScale{1.0f};
+        bool isTrigger{false};
+        bool locksRotation{false};
         bool continuousCollision{false};
         bool canSleep{true};
     };

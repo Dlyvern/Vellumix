@@ -85,7 +85,7 @@ namespace vlx::editor
         };
 
         static Result readTexture(const engine::assets::PictureCache& cache, const std::filesystem::path& texture, std::optional<uint64_t> known);
-        static Result readMaterial(const std::filesystem::path& material);
+        static Result readMaterial(const engine::assets::MaterialPath& material);
         std::future<Result> checkMaterial(const std::filesystem::path& asset, engine::assets::MaterialFile material);
 
         void collectResults();
